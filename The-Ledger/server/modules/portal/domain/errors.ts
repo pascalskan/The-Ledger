@@ -1,0 +1,32 @@
+// The refusals of the portal (Phase 6a spec §6.3). The API layer gives each its status and
+// message. Messages are fixed British English and never hold the refused value.
+
+export type RefusalCode =
+  | "CLIENT_HAS_ACCOUNT"
+  | "ADDRESS_IN_USE"
+  | "ACCOUNT_DEACTIVATED"
+  | "STEP_NOT_ALLOWED"
+  | "CLIENT_INACTIVE"
+  | "TOO_MANY_ATTEMPTS";
+
+export class RefusedError extends Error {
+  override readonly name = "RefusedError";
+  readonly retryAfterSeconds: number | undefined;
+  constructor(
+    readonly code: RefusalCode,
+    detail: { readonly retryAfterSeconds?: number } = {},
+  ) {
+    super(code);
+    this.retryAfterSeconds = detail.retryAfterSeconds;
+  }
+}
+
+export class InvalidValueError extends Error {
+  override readonly name = "InvalidValueError";
+  constructor(
+    readonly field: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}

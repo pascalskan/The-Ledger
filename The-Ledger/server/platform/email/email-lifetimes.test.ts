@@ -27,10 +27,21 @@ describe("the lifetimes in the e-mail texts are Identity's", () => {
     expect(text).toContain(`The link lasts ${words("password-link.ts", purpose)} and works once.`);
   });
 
+  // Phase 6a §3.1: the portal's links have the same two lifetimes as Identity's.
+  it.each([
+    ["portal_invitation", "invitation"],
+    ["portal_reset", "reset"],
+  ] as const)("the %s link lasts as Identity's %s", (kind, purpose) => {
+    const { subject, text } = linkEmail(kind, "https://x.invalid/l");
+    expect(text).toContain(`The link lasts ${words("password-link.ts", purpose)} and works once.`);
+    expect(`${subject} ${text}`).toContain("client portal");
+  });
+
   it("the sign-in code", async () => {
     const sent: OutgoingEmail[] = [];
     const email = createEmailCapability({
       appOrigin: "https://x.invalid",
+      kinds: ["sign_in_code"],
       transport: { send: async (message) => void sent.push(message) },
     });
     await email.send({ kind: "sign_in_code", to: "a@x.invalid", code: "123456" });

@@ -27,7 +27,7 @@ import { createWorkerTaskList } from "../tasks/task-registry";
 import type { RegisteredWorkerTask } from "../tasks/types";
 import { createTenantStatusLookup } from "../tenant-status/tenant-status-lookup";
 import { guardUserAuthority } from "./user-authority-guard";
-import { CAPABILITY_MODULES, type AuthCapability, type Capability, type EmailCapability } from "./capabilities";
+import { CAPABILITY_MODULES, EMAIL_KINDS, type AuthCapability, type Capability, type EmailCapability } from "./capabilities";
 import {
   PLATFORM_REQUIRER,
   tenantStatusPort,
@@ -230,8 +230,8 @@ function checkPublicRoutes(modules: readonly ModuleRegistration[]): void {
       if (route.origin !== undefined && route.origin !== "required" && route.origin !== "same_if_sent") {
         throw new RegistryError(`Module "${module.name}" declares the public route ${label} with an unknown origin rule`);
       }
-      // case aside, as the router matches it
-      if (route.surface === "api" && route.origin === undefined && /^\/auth(\/|$)/i.test(route.path)) {
+      // case aside, as the router matches it; both surfaces (PA6a-05)
+      if (route.origin === undefined && /^\/auth(\/|$)/i.test(route.path)) {
         throw new RegistryError(
           `Module "${module.name}" declares the public route ${label}, which is under /auth and declares no origin`,
         );
@@ -511,7 +511,7 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
           `Module "${module.name}" declares the capability "email", which needs the application origin and an e-mail transport`,
         );
       }
-      email = createEmailCapability({ appOrigin, transport: emailTransport });
+      email = createEmailCapability({ appOrigin, transport: emailTransport, kinds: EMAIL_KINDS[module.name]! });
     }
 
     return Object.freeze({

@@ -3,7 +3,11 @@
 
 /** What a transport receives. The platform has already built the link, or the subject and text. */
 export type OutgoingEmail =
-  | { readonly kind: "invitation" | "reset" | "two_factor"; readonly to: string; readonly link: string }
+  | {
+      readonly kind: "invitation" | "reset" | "two_factor" | "portal_invitation" | "portal_reset";
+      readonly to: string;
+      readonly link: string;
+    }
   | {
       readonly kind: "sign_in_code";
       readonly to: string;

@@ -505,6 +505,34 @@
       "when": 1798742439077,
       "tag": "0071_operational_switch_offs",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1798742912121,
+      "tag": "0072_portal_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1798742946066,
+      "tag": "0073_portal_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1798742948872,
+      "tag": "0074_portal_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1798742951654,
+      "tag": "0075_portal_rules",
+      "breakpoints": true
     }
   ]
 }

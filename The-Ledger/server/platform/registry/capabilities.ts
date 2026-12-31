@@ -9,9 +9,15 @@ import type { DbTransaction } from "../db/unit-of-work";
 
 export type Capability = "auth" | "email";
 
+/** The message kinds each module may send: its own, and no other (PA6a-06). */
+export const EMAIL_KINDS: Readonly<Record<string, readonly EmailMessage["kind"][]>> = Object.freeze({
+  identity: Object.freeze(["invitation", "reset", "two_factor", "sign_in_code"] as const),
+  portal: Object.freeze(["portal_invitation", "portal_reset"] as const),
+});
+
 export const CAPABILITY_MODULES: Readonly<Record<Capability, readonly string[]>> = Object.freeze({
   auth: Object.freeze(["identity"]),
-  email: Object.freeze(["identity"]),
+  email: Object.freeze(Object.keys(EMAIL_KINDS)),
 });
 
 /** A user whose password or token the module has just verified. */
@@ -70,7 +76,11 @@ export interface Passwords {
 }
 
 export type EmailMessage =
-  | { readonly kind: "invitation" | "reset" | "two_factor"; readonly to: string; readonly token: string }
+  | {
+      readonly kind: "invitation" | "reset" | "two_factor" | "portal_invitation" | "portal_reset";
+      readonly to: string;
+      readonly token: string;
+    }
   | { readonly kind: "sign_in_code"; readonly to: string; readonly code: string };
 
 export interface EmailCapability {

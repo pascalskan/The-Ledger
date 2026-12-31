@@ -17,8 +17,9 @@ const codeText = (code: string) =>
   ].join("\n\n");
 
 /**
- * The words of the three link messages (Phase 0 §4.11.3), for a transport: the message it is
- * handed holds the link alone. The lifetimes are Phase 2's (identity's `domain/password-link.ts`).
+ * The words of the five link messages (Phase 0 §4.11.3), for a transport: the message it is
+ * handed holds the link alone. The lifetimes are Phase 2's (identity's `domain/password-link.ts`),
+ * the portal's two included (Phase 6a §3.1).
  * No company, no person, nothing about the business.
  */
 const LINK_EMAILS = {
@@ -40,6 +41,18 @@ const LINK_EMAILS = {
     lasts: "1 hour",
     unexpected: "If you did not expect this, do not open the link. Use Forgot password on the sign-in page.",
   },
+  portal_invitation: {
+    subject: "Set your password for The Ledger client portal",
+    what: "You have been invited to The Ledger client portal. Open this link to set your password:",
+    lasts: "72 hours",
+    unexpected: "If you did not expect this, ignore this message.",
+  },
+  portal_reset: {
+    subject: "Reset your password for The Ledger client portal",
+    what: "Open this link to set a new password for The Ledger client portal:",
+    lasts: "1 hour",
+    unexpected: "If you did not ask for this, ignore this message. Your password has not changed.",
+  },
 } as const;
 
 export function linkEmail(kind: keyof typeof LINK_EMAILS, link: string): { subject: string; text: string } {
@@ -48,7 +61,13 @@ export function linkEmail(kind: keyof typeof LINK_EMAILS, link: string): { subje
   return { subject, text: [what, link, rules, unexpected].join("\n\n") };
 }
 
-const LINK_PATHS = { invitation: "set-password", reset: "set-password", two_factor: "two-factor" } as const;
+const LINK_PATHS = {
+  invitation: "set-password",
+  reset: "set-password",
+  two_factor: "two-factor",
+  portal_invitation: "portal/set-password",
+  portal_reset: "portal/set-password",
+} as const;
 
 /** Built from configuration and the message alone, never from a request. Throws if it cannot be. */
 function compose(appOrigin: string, message: EmailMessage): OutgoingEmail {
@@ -65,13 +84,19 @@ function compose(appOrigin: string, message: EmailMessage): OutgoingEmail {
   return Object.freeze({ kind, to, link: `${appOrigin}/${LINK_PATHS[kind]}#token=${encodeURIComponent(token)}` });
 }
 
-export function createEmailCapability(input: { readonly appOrigin: string; readonly transport: EmailTransport }): EmailCapability {
-  const { appOrigin, transport } = input;
+export function createEmailCapability(input: {
+  readonly appOrigin: string;
+  readonly transport: EmailTransport;
+  /** The kinds this module may send; any other is refused and nothing is handed over. */
+  readonly kinds: readonly EmailMessage["kind"][];
+}): EmailCapability {
+  const { appOrigin, transport, kinds } = input;
   return Object.freeze({
     isConfigured: () => transport !== noProviderEmailTransport,
     async send(message: EmailMessage): Promise<void> {
       let outgoing: OutgoingEmail;
       try {
+        if (!kinds.includes(message.kind)) throw new Error("not this module's message");
         outgoing = compose(appOrigin, message);
       } catch {
         throw new EmailDeliveryError(true); // nothing was handed over

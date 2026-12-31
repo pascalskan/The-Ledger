@@ -11,7 +11,14 @@ import type { ModuleRegistration, PublicRoute } from "../registry/types";
 import { stubTenantModule } from "../testing/stub-tenant-module";
 import { testKeyEnv } from "../testing/test-env";
 import { createApiApp } from "./app";
-import { clearRefreshCookie, readRefreshCookie, setRefreshCookie } from "./refresh-cookie";
+import {
+  clearPortalRefreshCookie,
+  clearRefreshCookie,
+  readPortalRefreshCookie,
+  readRefreshCookie,
+  setPortalRefreshCookie,
+  setRefreshCookie,
+} from "./refresh-cookie";
 
 // PA2-04, G2-145, Phase 0 §4.11.4: the Origin rule of a public route, and the refresh cookie.
 
@@ -59,7 +66,17 @@ describe("the origin field (G2-145)", () => {
     expect(() => build([module], "script")).not.toThrow();
   });
 
-  it("a portal route and a route elsewhere need declare none", () => {
+  it.each(["api", "worker", "script"] as const)("%s: a portal route at or under /auth declares one too (PA6a-05)", (process) => {
+    const portal = (origin?: PublicRoute["origin"]): ModuleRegistration => ({
+      name: "identity",
+      portalRouters: { "/auth": () => Router() },
+      publicRoutes: [route("/auth/login", origin, "portal")],
+    });
+    expect(() => build([portal()], process, { appOrigin: ORIGIN })).toThrow(/declares no origin/);
+    expect(() => build([portal("required")], process, { appOrigin: ORIGIN })).not.toThrow();
+  });
+
+  it("a route elsewhere need declare none", () => {
     const module: ModuleRegistration = {
       name: "identity",
       apiRouters: { "/authors": () => Router() },
@@ -136,6 +153,26 @@ describe("the refresh cookie", () => {
     const tail = "Path=/api/v1/auth/refresh; HttpOnly; Secure; SameSite=Strict";
     expect((await request(server).get("/set")).headers["set-cookie"]).toEqual([`ledger_refresh=tok.en; Max-Age=604800; ${tail}`]);
     expect((await request(server).get("/clear")).headers["set-cookie"]).toEqual([`ledger_refresh=; Max-Age=0; ${tail}`]);
+  });
+
+  it("(PA6a-04) the portal cookie has its own name and path, and neither surface reads the other's", async () => {
+    const server = express();
+    const now = new Date("2026-01-01T00:00:00Z");
+    server.get("/set", (_req, res) => {
+      setPortalRefreshCookie(res, "tok.en", new Date(now.getTime() + 604_800_000), now);
+      res.end();
+    });
+    server.get("/clear", (_req, res) => {
+      clearPortalRefreshCookie(res);
+      res.end();
+    });
+    const tail = "Path=/portal/v1/auth/refresh; HttpOnly; Secure; SameSite=Strict";
+    expect((await request(server).get("/set")).headers["set-cookie"]).toEqual([`ledger_portal_refresh=tok.en; Max-Age=604800; ${tail}`]);
+    expect((await request(server).get("/clear")).headers["set-cookie"]).toEqual([`ledger_portal_refresh=; Max-Age=0; ${tail}`]);
+    const both = { headers: { cookie: "ledger_refresh=staff; ledger_portal_refresh=portal" } } as never;
+    expect([readRefreshCookie(both), readPortalRefreshCookie(both)]).toEqual(["staff", "portal"]);
+    const staffOnly = { headers: { cookie: "ledger_refresh=staff" } } as never;
+    expect(readPortalRefreshCookie(staffOnly)).toBeUndefined();
   });
 
   it("refuses a value that could add an attribute, and an expiry that is not a date", () => {

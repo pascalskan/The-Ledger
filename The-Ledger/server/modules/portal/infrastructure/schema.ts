@@ -1,0 +1,259 @@
+import { sql, type SQL } from "drizzle-orm";
+import {
+  boolean,
+  check,
+  customType,
+  foreignKey,
+  index,
+  integer,
+  pgSchema,
+  primaryKey,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+  uuid,
+  type AnyPgColumn,
+} from "drizzle-orm/pg-core";
+
+// The portal schema (Phase 6a spec §3.1 and §3.2): accounts and sign-in, copies of Identity's
+// tables in a store of their own, and what staff write for clients. Every constraint is named, and
+// every table but sign_in_attempts has a key that starts with company_id. The keys into
+// tenant, identity and operational are in a custom migration: a module imports no other module's
+// tables. Check expressions use plain column names, with backslashes doubled.
+
+export const portalSchema = pgSchema("portal");
+
+const bytea = customType<{ data: Buffer }>({ dataType: () => "bytea" });
+
+const forbiddenCharacters = sql`'[\\u0001-\\u001f\\u007f-\\u009f\\u2028\\u2029]'`;
+// A summary also allows a line feed (U+000A), as Operational's multi-line columns do.
+const forbiddenInLines = sql`'[\\u0001-\\u0009\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029]'`;
+
+// `max` is a fragment such as sql`200`: module code may not use sql.raw.
+const textRule = (column: SQL, max: SQL, forbidden: SQL = forbiddenCharacters): SQL =>
+  sql`length(${column}) BETWEEN 1 AND ${max} AND ${column} = btrim(${column}) AND ${column} !~ ${forbidden}`;
+
+const emailRule = (column: SQL): SQL =>
+  sql`length(${column}) <= 254 AND ${column} ~ '^[!-~]+$' AND ${column} = lower(${column} COLLATE "C") AND ${column} ~ '^[^@[:space:]]+@[^@[:space:]]+\\.[^@[:space:]]+$'`;
+
+const at = (name: string) => timestamp(name, { withTimezone: true });
+// A column default and never granted: it runs at the insert, so after the caller's locks.
+const stamped = (name: string) => at(name).notNull().default(sql`clock_timestamp()`);
+const companyId = () => uuid("company_id").notNull();
+const accountId = () => uuid("account_id").notNull();
+const id = (name: string) => uuid(name).notNull().defaultRandom();
+const hashLength = (name: string, column: SQL) => check(name, sql`octet_length(${column}) = 32`);
+
+/** A child of an account names the company too, so it can never point across companies. */
+function accountKey(name: string, table: { companyId: AnyPgColumn; accountId: AnyPgColumn }) {
+  return foreignKey({
+    name,
+    columns: [table.companyId, table.accountId],
+    foreignColumns: [accounts.companyId, accounts.accountId],
+  }).onDelete("restrict");
+}
+
+export const accounts = portalSchema.table(
+  "accounts",
+  {
+    accountId: id("account_id"),
+    companyId: companyId(),
+    clientId: uuid("client_id").notNull(),
+    email: text("email").notNull(),
+    contactName: text("contact_name").notNull(),
+    status: text("status").notNull().default("invited"),
+    allSites: boolean("all_sites").notNull().default(true),
+    lastLoginAt: at("last_login_at"),
+    deactivatedAt: at("deactivated_at"),
+    deactivatedBy: uuid("deactivated_by"),
+    createdBy: uuid("created_by").notNull(),
+    createdAt: stamped("created_at"),
+    updatedAt: stamped("updated_at"),
+  },
+  (table) => [
+    primaryKey({ name: "accounts_pkey", columns: [table.companyId, table.accountId] }),
+    // One account for a client: reactivated, never replaced.
+    unique("accounts_client_id_key").on(table.companyId, table.clientId),
+    // Across companies: sign-in knows no company.
+    uniqueIndex("accounts_email_key").on(table.email).where(sql`status <> 'deactivated'`),
+    check("accounts_email_check", emailRule(sql`email`)),
+    check("accounts_contact_name_check", textRule(sql`contact_name`, sql`100`)),
+    check("accounts_status_check", sql`status IN ('invited','active','deactivated')`),
+    check(
+      "accounts_deactivated_check",
+      sql`(status = 'deactivated') = (deactivated_at IS NOT NULL) AND (deactivated_at IS NULL) = (deactivated_by IS NULL)`,
+    ),
+    index("accounts_company_id_created_at_account_id_idx").on(table.companyId, table.createdAt, table.accountId),
+  ],
+);
+
+export const accountSites = portalSchema.table(
+  "account_sites",
+  {
+    companyId: companyId(),
+    accountId: accountId(),
+    siteId: uuid("site_id").notNull(),
+    addedBy: uuid("added_by").notNull(),
+    addedAt: stamped("added_at"),
+    removedAt: at("removed_at"),
+    removedBy: uuid("removed_by"),
+  },
+  (table) => [
+    primaryKey({ name: "account_sites_pkey", columns: [table.companyId, table.accountId, table.siteId, table.addedAt] }),
+    accountKey("account_sites_account_id_fkey", table),
+    uniqueIndex("account_sites_live_key")
+      .on(table.companyId, table.accountId, table.siteId)
+      .where(sql`removed_at IS NULL`),
+    check("account_sites_removed_check", sql`(removed_at IS NULL) = (removed_by IS NULL)`),
+  ],
+);
+
+/** Kept apart so that account reads never select the hash. */
+export const credentials = portalSchema.table(
+  "credentials",
+  {
+    companyId: companyId(),
+    accountId: accountId(),
+    passwordHash: text("password_hash"),
+    changedAt: stamped("changed_at"),
+  },
+  (table) => [
+    primaryKey({ name: "credentials_pkey", columns: [table.companyId, table.accountId] }),
+    accountKey("credentials_account_id_fkey", table),
+    check("credentials_password_hash_check", sql`password_hash ~ '^\\$2[aby]\\$12\\$[./A-Za-z0-9]{53}$'`),
+  ],
+);
+
+export const passwordTokens = portalSchema.table(
+  "password_tokens",
+  {
+    tokenId: id("token_id"),
+    companyId: companyId(),
+    accountId: accountId(),
+    purpose: text("purpose").notNull(),
+    tokenHash: bytea("token_hash").notNull(),
+    addressHash: bytea("address_hash").notNull(),
+    createdAt: at("created_at").notNull().defaultNow(),
+    expiresAt: at("expires_at").notNull(),
+    usedAt: at("used_at"),
+    supersededAt: at("superseded_at"),
+  },
+  (table) => [
+    primaryKey({ name: "password_tokens_pkey", columns: [table.companyId, table.tokenId] }),
+    accountKey("password_tokens_account_id_fkey", table),
+    unique("password_tokens_token_hash_key").on(table.tokenHash),
+    hashLength("password_tokens_token_hash_check", sql`token_hash`),
+    hashLength("password_tokens_address_hash_check", sql`address_hash`),
+    check("password_tokens_purpose_check", sql`purpose IN ('invitation','reset')`),
+    check("password_tokens_ended_check", sql`used_at IS NULL OR superseded_at IS NULL`),
+    check("password_tokens_lifetime_check", sql`expires_at <= created_at + interval '72 hours'`),
+    uniqueIndex("password_tokens_live_link_key")
+      .on(table.companyId, table.accountId)
+      .where(sql`used_at IS NULL AND superseded_at IS NULL`),
+    index("password_tokens_account_id_expires_at_idx").on(table.companyId, table.accountId, table.expiresAt),
+  ],
+);
+
+export const sessions = portalSchema.table(
+  "sessions",
+  {
+    sessionId: id("session_id"),
+    companyId: companyId(),
+    accountId: accountId(),
+    createdAt: at("created_at").notNull().defaultNow(),
+    absoluteExpiresAt: at("absolute_expires_at").notNull(),
+    lifecycleVersion: integer("lifecycle_version").notNull(),
+    clientSwitchOffs: integer("client_switch_offs").notNull(),
+    revokedAt: at("revoked_at"),
+    revokedReason: text("revoked_reason"),
+  },
+  (table) => [
+    primaryKey({ name: "sessions_pkey", columns: [table.companyId, table.sessionId] }),
+    accountKey("sessions_account_id_fkey", table),
+    check(
+      "sessions_revoked_reason_check",
+      sql`revoked_reason IN ('logout','password_reset','address_changed','deactivated','reactivated','sessions_ended','tenant_suspended','tenant_terminated','token_reuse','session_limit')`,
+    ),
+    check("sessions_revoked_at_check", sql`(revoked_at IS NULL) = (revoked_reason IS NULL)`),
+    index("sessions_company_id_account_id_idx")
+      .on(table.companyId, table.accountId)
+      .where(sql`revoked_at IS NULL`),
+  ],
+);
+
+export const refreshTokens = portalSchema.table(
+  "refresh_tokens",
+  {
+    tokenId: id("token_id"),
+    companyId: companyId(),
+    sessionId: uuid("session_id").notNull(),
+    tokenHash: bytea("token_hash").notNull(),
+    issuedAt: at("issued_at").notNull().defaultNow(),
+    expiresAt: at("expires_at").notNull(),
+    rotatedAt: at("rotated_at"),
+  },
+  (table) => [
+    primaryKey({ name: "refresh_tokens_pkey", columns: [table.companyId, table.tokenId] }),
+    foreignKey({
+      name: "refresh_tokens_session_id_fkey",
+      columns: [table.companyId, table.sessionId],
+      foreignColumns: [sessions.companyId, sessions.sessionId],
+    }).onDelete("restrict"),
+    unique("refresh_tokens_token_hash_key").on(table.tokenHash),
+    hashLength("refresh_tokens_token_hash_check", sql`token_hash`),
+    uniqueIndex("refresh_tokens_live_token_key")
+      .on(table.companyId, table.sessionId)
+      .where(sql`rotated_at IS NULL`),
+  ],
+);
+
+/** Counters for an address, known or not: no company_id. The portal's own, never Identity's. */
+export const signInAttempts = portalSchema.table(
+  "sign_in_attempts",
+  {
+    addressHash: bytea("address_hash").notNull(),
+    purpose: text("purpose").notNull(),
+    failureCount: integer("failure_count").notNull(),
+    windowStartedAt: at("window_started_at").notNull(),
+    blockedUntil: at("blocked_until"),
+  },
+  (table) => [
+    primaryKey({ name: "sign_in_attempts_pkey", columns: [table.addressHash, table.purpose] }),
+    hashLength("sign_in_attempts_address_hash_check", sql`address_hash`),
+    check("sign_in_attempts_purpose_check", sql`purpose IN ('sign_in','reset','invitation')`),
+    check("sign_in_attempts_failure_count_check", sql`failure_count >= 0`),
+  ],
+);
+
+export const jobSummaries = portalSchema.table(
+  "job_summaries",
+  {
+    companyId: companyId(),
+    jobId: uuid("job_id").notNull(),
+    summary: text("summary").notNull(),
+    writtenBy: uuid("written_by").notNull(),
+    updatedAt: stamped("updated_at"),
+  },
+  (table) => [
+    primaryKey({ name: "job_summaries_pkey", columns: [table.companyId, table.jobId] }),
+    check("job_summaries_summary_check", textRule(sql`summary`, sql`2000`, forbiddenInLines)),
+  ],
+);
+
+export const staffClientNames = portalSchema.table(
+  "staff_client_names",
+  {
+    companyId: companyId(),
+    userId: uuid("user_id").notNull(),
+    firstName: text("first_name").notNull(),
+    roleLabel: text("role_label").notNull(),
+    setBy: uuid("set_by").notNull(),
+    updatedAt: stamped("updated_at"),
+  },
+  (table) => [
+    primaryKey({ name: "staff_client_names_pkey", columns: [table.companyId, table.userId] }),
+    check("staff_client_names_first_name_check", textRule(sql`first_name`, sql`50`)),
+    check("staff_client_names_role_label_check", textRule(sql`role_label`, sql`50`)),
+  ],
+);
