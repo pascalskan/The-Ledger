@@ -237,7 +237,11 @@ describe("refused or unknown", () => {
 
 describe("through the e-mail capability", () => {
   const send = (endpoint: string) => {
-    const email = createEmailCapability({ appOrigin: "https://app.example.invalid", transport: transportTo(endpoint).transport });
+    const email = createEmailCapability({
+      appOrigin: "https://app.example.invalid",
+      kinds: ["invitation"],
+      transport: transportTo(endpoint).transport,
+    });
     expect(email.isConfigured()).toBe(true);
     return email.send({ kind: "invitation", to, token: "MARKERtoken" });
   };
