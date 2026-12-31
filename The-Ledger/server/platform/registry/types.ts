@@ -79,8 +79,8 @@ export interface ModuleDeps {
   /** The authenticated request's context. Throws MissingRequestContextError where there is none. */
   readonly contextOf: (req: Request) => ExecutionContext;
   /**
-   * The session id of the authenticated `/api/v1` request, after it passed the user authority check
-   * (Phase 0 §4.11.5). Throws MissingRequestContextError on a public or portal route.
+   * The session id of the authenticated request, after it passed the authority check of its surface
+   * (Phase 0 §4.11.5). Throws MissingRequestContextError on a public route.
    */
   readonly sessionIdOf: (req: Request) => string;
   readonly logger: Logger;

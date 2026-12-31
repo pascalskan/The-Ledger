@@ -15,9 +15,16 @@ import { requestLogger } from "../http/request-logger";
 import { securityHeaders } from "../http/security-headers";
 import { createLogger } from "../logging/logger";
 import { buildRegistries } from "../registry/build-registries";
-import { stubTenantModule, TEST_SESSION_IDS, withoutStatusLookup } from "../testing/stub-tenant-module";
+import {
+  stubTenantModule,
+  TEST_PORTAL_CLIENT_ID,
+  TEST_PORTAL_SESSION_ID,
+  TEST_SESSION_IDS,
+  withoutStatusLookup,
+} from "../testing/stub-tenant-module";
 import { importAuthKeys, type AuthKeys } from "./keys";
 import { signPlatformToken, signPortalToken } from "./jwt";
+import { createPortalRequestLimit } from "../http/portal-request-limit";
 import { createPlatformAuth, createPortalAuth } from "./tenant-context";
 
 // PS-10 and PS-11 (G0-31 to G0-35 at unit level).
@@ -26,7 +33,7 @@ const MARK = "MARKER-3e8b70";
 const company = randomUUID();
 const user = randomUUID();
 const portalAccount = randomUUID();
-const client = randomUUID();
+const client = TEST_PORTAL_CLIENT_ID;
 
 let config: FullApiConfig;
 let auth: AuthKeys;
@@ -53,7 +60,7 @@ beforeAll(async () => {
 const platformToken = (role: "ceo" | "pm" | "worker" = "pm") =>
   signPlatformToken({ sub: user, company_id: company, role, email: "pm@example.test", sid: TEST_SESSION_IDS[role] }, auth.platform);
 const portalToken = () =>
-  signPortalToken({ sub: portalAccount, company_id: company, client_id: client, role: "client", sid: randomUUID() }, auth.portal);
+  signPortalToken({ sub: portalAccount, company_id: company, client_id: client, role: "client", sid: TEST_PORTAL_SESSION_ID }, auth.portal);
 
 function capture() {
   const lines: string[] = [];
@@ -67,6 +74,7 @@ function capture() {
 /** The status check is not what these tests are about (see tenant-status-check.test.ts). */
 const anyTenant = async () => 1;
 const anyUser = async () => undefined;
+const anyAccount = async () => undefined;
 
 /** The platform and portal pipelines with a probe route that returns what `contextOf(req)` gives. */
 function build() {
@@ -94,7 +102,7 @@ function build() {
   };
   const errorHandler = createErrorHandler(logger);
   app.use("/api/v1", securityHeaders, express.json(), createPlatformAuth(auth, anyTenant, anyUser), probe("api"), notFoundHandler, errorHandler);
-  app.use("/portal/v1", securityHeaders, express.json(), createPortalAuth(auth, anyTenant), probe("portal"), notFoundHandler, errorHandler);
+  app.use("/portal/v1", securityHeaders, express.json(), createPortalAuth(auth, anyTenant, anyAccount, createPortalRequestLimit()), probe("portal"), notFoundHandler, errorHandler);
   return { app, out, captured };
 }
 

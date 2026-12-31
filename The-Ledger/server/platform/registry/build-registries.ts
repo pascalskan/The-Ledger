@@ -38,8 +38,10 @@ import {
 } from "./capabilities";
 import {
   PLATFORM_REQUIRER,
+  portalAuthorityPort,
   tenantStatusPort,
   userAuthorityPort,
+  type PortalAuthorityPort,
   type TenantStatusPort,
   type UserAuthorityPort,
 } from "./platform-ports";
@@ -112,6 +114,11 @@ export interface PlatformPorts {
   tenantStatus(): TenantStatusPort;
   /** The bound `platform.userAuthority` implementation, on the same terms as `tenantStatus`. */
   userAuthority(): UserAuthorityPort;
+  /**
+   * The bound `platform.portalAuthority` implementation, or undefined when no module provides it,
+   * which an API with portal routers refuses at start-up. Throws in a script runtime.
+   */
+  portalAuthority(): PortalAuthorityPort | undefined;
 }
 
 export interface Registries {
@@ -318,7 +325,8 @@ function creationOrder(provided: PortPlan["provided"]): string[] {
   return order;
 }
 
-function planPorts(modules: readonly ModuleRegistration[], requireWiring: boolean): PortPlan {
+/** `servesPortal`: this process mounts portal routers, so it must be able to check their requests. */
+function planPorts(modules: readonly ModuleRegistration[], requireWiring: boolean, servesPortal: boolean): PortPlan {
   const tokens = new Map<string, PortToken<unknown>>();
   const remember = (token: PortToken<unknown>) => {
     const known = tokens.get(token.name);
@@ -369,7 +377,11 @@ function planPorts(modules: readonly ModuleRegistration[], requireWiring: boolea
   // The platform requires its own ports in the api and worker: unbound is refused like any other port.
   // In this order, so that a missing status port is the one named when both are.
   if (requireWiring) {
-    for (const token of [tenantStatusPort, userAuthorityPort]) {
+    // The portal's check is optional (PA6a-03): a provider is never refused as unrequired, and only an
+    // API with portal routers requires one.
+    remember(portalAuthorityPort);
+    optional.add(portalAuthorityPort.name);
+    for (const token of [tenantStatusPort, userAuthorityPort, ...(servesPortal ? [portalAuthorityPort] : [])]) {
       remember(token);
       const entry = required.get(token.name) ?? { token, modules: [] };
       entry.modules.push(PLATFORM_REQUIRER);
@@ -405,7 +417,9 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
   checkNamespaces(modules, isVitest(options.env));
   checkPublicRoutes(modules);
   checkCapabilities(modules);
-  const plan = planPorts(modules, options.process !== "script");
+  const servesPortal =
+    options.process === "api" && modules.some((module) => Object.keys(module.portalRouters ?? {}).length > 0);
+  const plan = planPorts(modules, options.process !== "script", servesPortal);
 
   const runner = createUnitOfWorkRunner({
     pool,
@@ -438,6 +452,7 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
       platformPorts: Object.freeze({
         tenantStatus: noPlatformPorts,
         userAuthority: noPlatformPorts,
+        portalAuthority: noPlatformPorts,
       }),
       startPasswords: async () => undefined,
     });
@@ -687,6 +702,7 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
   const platformPorts: PlatformPorts = Object.freeze({
     tenantStatus: () => implementations.get(tenantStatusPort.name) as TenantStatusPort,
     userAuthority: () => implementations.get(userAuthorityPort.name) as UserAuthorityPort,
+    portalAuthority: () => implementations.get(portalAuthorityPort.name) as PortalAuthorityPort | undefined,
   });
   const taskList = createWorkerTaskList(workerTasks, subscribers.map((entry) => entry.subscriber.name));
   return Object.freeze({

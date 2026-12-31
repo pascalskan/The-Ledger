@@ -105,6 +105,18 @@ export class UserAuthorityCheckError extends Error {
   }
 }
 
+/**
+ * The portal's authority check could not be made (PA6a-03). Answered as UserAuthorityCheckError is,
+ * being one.
+ */
+export class PortalAuthorityCheckError extends UserAuthorityCheckError {
+  constructor(options: { cause: unknown }) {
+    super(options);
+    this.name = "PortalAuthorityCheckError";
+    this.message = "The portal authority check failed";
+  }
+}
+
 /** `append()` refused an unregistered entry type, a type owned by another module, or a missing `jobId` (§4.4). */
 export class AuditEntryTypeError extends Error {
   constructor(message: string) {
@@ -177,6 +189,15 @@ export class PoolBusyError extends ServiceBusyError {
     super(options);
     // As text: the production build minifies, and the class's own name does not survive it.
     this.name = "PoolBusyError";
+  }
+}
+
+/** 429 RATE_LIMITED with `Retry-After`: a portal account over its request limit (PA6a-09). */
+export class RateLimitedError extends AppError {
+  readonly retryAfterSeconds: number;
+  constructor(retryAfterSeconds: number) {
+    super("RATE_LIMITED", 429, "Too many requests. Please try again shortly.");
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 

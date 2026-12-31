@@ -15,7 +15,16 @@ import { createLogger } from "../logging/logger";
 import { buildRegistries } from "../registry/build-registries";
 import type { TenantStatus } from "../registry/platform-ports";
 import type { ModuleRegistration } from "../registry/types";
-import { stubStatusPort, stubTenantModule, stubUserAuthority, TEST_SESSION_IDS } from "../testing/stub-tenant-module";
+import {
+  stubPortalAuthority,
+  stubPortalModule,
+  stubStatusPort,
+  stubTenantModule,
+  stubUserAuthority,
+  TEST_PORTAL_CLIENT_ID,
+  TEST_PORTAL_SESSION_ID,
+  TEST_SESSION_IDS,
+} from "../testing/stub-tenant-module";
 import { testKeyEnv } from "../testing/test-env";
 
 // PA-02, Phase 1 spec section 5.6 (1), (4), (5): the check in PS-10 and PS-11, through createApiApp
@@ -45,7 +54,7 @@ beforeAll(async () => {
 const platformToken = () =>
   signPlatformToken({ sub: randomUUID(), company_id: company, role: "ceo", email: "ceo@example.test", sid: TEST_SESSION_IDS.ceo }, auth.platform);
 const portalToken = () =>
-  signPortalToken({ sub: randomUUID(), company_id: company, client_id: randomUUID(), role: "client", sid: randomUUID() }, auth.portal);
+  signPortalToken({ sub: randomUUID(), company_id: company, client_id: TEST_PORTAL_CLIENT_ID, role: "client", sid: TEST_PORTAL_SESSION_ID }, auth.portal);
 
 const SURFACES = [
   { mount: "/api/v1", token: platformToken },
@@ -71,7 +80,7 @@ function build(options: { cacheMs?: string; status?: () => Promise<TenantStatus 
   const lines: string[] = [];
   const logger = createLogger({ service: "api", level: "debug", destination: { write: (c: string) => void lines.push(c) } });
   const db: DbPool = { role: "ledger_app", withClient: async () => ({}) as never, end: async () => undefined };
-  const built = buildRegistries({ modules: [probe, stubTenantModule()], process: "api", pool: db, logger, nodeEnv: "test" });
+  const built = buildRegistries({ modules: [probe, stubTenantModule(), stubPortalModule()], process: "api", pool: db, logger, nodeEnv: "test" });
   const app = createApiApp({
     config: load(options.cacheMs ?? "5000"),
     logger,
@@ -87,6 +96,7 @@ function build(options: { cacheMs?: string; status?: () => Promise<TenantStatus 
             return state.status();
           }),
         userAuthority: () => stubUserAuthority,
+        portalAuthority: () => stubPortalAuthority,
       },
     },
   });

@@ -4,11 +4,17 @@ import { describe, expect, it, vi } from "vitest";
 import type { DbPool } from "../db/client";
 import { createLogger } from "../logging/logger";
 import { buildRegistries, type BuildRegistriesOptions, type ProcessKind } from "./build-registries";
-import { tenantStatusPort, userAuthorityPort } from "./platform-ports";
+import { portalAuthorityPort, tenantStatusPort, userAuthorityPort } from "./platform-ports";
 import { bind, definePort, type PortToken, type Ports } from "./ports";
 import { RegistryError } from "./registry-error";
 import type { ModuleDeps, ModuleRegistration } from "./types";
-import { stubStatusPort, stubTenantModule, stubUserAuthority } from "../testing/stub-tenant-module";
+import {
+  stubPortalAuthority,
+  stubPortalModule,
+  stubStatusPort,
+  stubTenantModule,
+  stubUserAuthority,
+} from "../testing/stub-tenant-module";
 
 // PS-15, PS-16 and the namespace rules of section 4.8 (G0-41), without a database: no
 // connection is ever made while registries are built.
@@ -32,13 +38,17 @@ const authorityOnly: ModuleRegistration = {
   providesPorts: [bind(userAuthorityPort, () => stubUserAuthority)],
 };
 
-/** The api and worker need both platform ports bound: each is added unless the test binds it itself. */
+/**
+ * The api and worker need both platform ports bound, and an API with portal routers the portal's too:
+ * each is added unless the test binds it itself.
+ */
 function wired(modules: readonly ModuleRegistration[]): ModuleRegistration[] {
   const bound = (name: string) => modules.some((m) => m.providesPorts?.some((p) => p.token.name === name));
   return [
     ...modules,
     ...(bound(tenantStatusPort.name) ? [] : [statusOnly]),
     ...(bound(userAuthorityPort.name) ? [] : [authorityOnly]),
+    ...(bound(portalAuthorityPort.name) || !modules.some((m) => m.portalRouters) ? [] : [stubPortalModule()]),
   ];
 }
 
@@ -1063,5 +1073,36 @@ describe("a port implementation that uses other ports", () => {
     const create = vi.fn();
     build([provider({ name: "first", provides: one, uses: [one], requires: [], create })], "script");
     expect(create).not.toHaveBeenCalled();
+  });
+});
+
+describe("the platform.portalAuthority port (PA6a-03)", () => {
+  const unwired = (modules: readonly ModuleRegistration[], process: ProcessKind) => () =>
+    buildRegistries({ modules: [...modules, stubTenantModule()], process, pool, logger, nodeEnv: "test" });
+  const served: ModuleRegistration = { name: "portal", portalRouters: { "/__portal": () => router() } };
+  const provider: ModuleRegistration = { name: "portal_provider", providesPorts: [bind(portalAuthorityPort, () => stubPortalAuthority)] };
+
+  it("an API with portal routers and no provider does not start", () => {
+    expectRegistryError(unwired([served], "api"), 'The port "platform.portalAuthority" is required by "platform"');
+    expect(unwired([served, provider], "api")).not.toThrow();
+  });
+
+  it("with no portal routers the API starts with no provider, or with one nothing else requires", () => {
+    for (const modules of [[], [{ name: "portal", portalRouters: {} }], [provider]]) {
+      expect(unwired(modules, "api")).not.toThrow();
+    }
+    expect(unwired([], "api")().platformPorts.portalAuthority()).toBeUndefined();
+    expect(unwired([served, provider], "api")().platformPorts.portalAuthority()).toBeDefined();
+  });
+
+  it("the worker mounts no routers: it starts without a provider, and accepts one", () => {
+    expect(unwired([served], "worker")).not.toThrow();
+    expect(unwired([served, provider], "worker")).not.toThrow();
+  });
+
+  it("a different token under its name is refused, and a script runtime wires none", () => {
+    const imposter = definePort<object>("platform.portalAuthority");
+    expectRegistryError(unwired([alpha({ providesPorts: [bind(imposter, () => ({}))] })], "api"), "more than one token");
+    expectRegistryError(() => unwired([provider], "script")().platformPorts.portalAuthority(), "script runtime");
   });
 });

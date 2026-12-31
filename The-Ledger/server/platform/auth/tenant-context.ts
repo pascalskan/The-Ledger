@@ -19,7 +19,9 @@ import {
   type PortalTokenClaims,
 } from "./jwt";
 import { EXPIRED, NOT_AUTHENTICATED } from "./refusals";
+import type { CheckPortalAccount } from "./portal-authority-check";
 import type { CheckUser } from "./user-authority-check";
+import type { PortalRequestLimit } from "../http/portal-request-limit";
 
 // PS-10 and PS-11, Phase 0 spec §4.3: the token middleware that builds the tenant context.
 //
@@ -28,8 +30,9 @@ import type { CheckUser } from "./user-authority-check";
 // any parsing (R2-14). Tokens are never read from a cookie or a query parameter, and never
 // logged. After verification and before any context exists, the tenant's status is checked
 // (PA-02, Phase 1 section 5.6); a token that fails verification causes no lookup. A platform token
-// then has its user and session checked (PA2-02, Phase 0 §4.11.5); a portal token has no such check
-// (Phase 6a). No context exists until every check has passed. Role checks belong to the routes.
+// then has its user and session checked (PA2-02, Phase 0 §4.11.5), a portal token its account and
+// session (PA6a-03), after which the account's request limit is applied (PA6a-09). No context exists
+// until every check has passed. Role checks belong to the routes.
 
 const BEARER = /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/;
 const MAX_HEADER_LENGTH = 4096;
@@ -157,7 +160,12 @@ export function createPlatformAuth(
 }
 
 /** PS-11: portal access tokens on `/portal/v1`. */
-export function createPortalAuth(keys: Pick<AuthKeys, "portal">, checkTenant: CheckTenant): RequestHandler {
+export function createPortalAuth(
+  keys: Pick<AuthKeys, "portal">,
+  checkTenant: CheckTenant,
+  checkAccount: CheckPortalAccount,
+  limit: PortalRequestLimit,
+): RequestHandler {
   return authenticator<PortalTokenClaims>(
     checkTenant,
     (token) => verifyPortalToken(token, keys.portal),
@@ -166,5 +174,20 @@ export function createPortalAuth(keys: Pick<AuthKeys, "portal">, checkTenant: Ch
       userId: claims.sub,
       actor: { kind: "portal_user", portalAccountId: claims.sub, clientId: claims.client_id, role: "client" },
     }),
+    async (claims, companyId, version, requestId) => {
+      await checkAccount(
+        {
+          companyId,
+          accountId: claims.sub,
+          sessionId: claims.sid,
+          clientId: claims.client_id,
+          ...(requestId === undefined ? {} : { requestId }),
+        },
+        version,
+      );
+      // After the check: a token whose session has ended cannot use up the account's allowance.
+      limit.take(`${companyId}:${claims.sub}`);
+      return claims.sid;
+    },
   );
 }
