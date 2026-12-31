@@ -1,8 +1,8 @@
-import { userAuthorityPort, type ModuleRegistration } from "../../platform";
+import { tenantStatusPort, userAuthorityPort, type ModuleRegistration } from "../../platform";
 import { createRouter } from "./api/router";
 import { createProviderUseCases } from "./application/providers";
 import { createSettingsUseCases } from "./application/settings";
-import { createDependencies } from "./dependencies";
+import { createDependencies, createTasks } from "./dependencies";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 import type { AccountingAdapter } from "./domain/providers";
 
@@ -27,7 +27,8 @@ export function createAccountingModule(options: AccountingModuleOptions = {}): M
     name: "accounting",
     auditEntryTypes: Object.values(AUDIT_CATALOGUE),
     producesEvents: Object.values(EVENT_CATALOGUE),
-    requiresPorts: [userAuthorityPort],
+    requiresPorts: [userAuthorityPort, tenantStatusPort],
+    workerTasks: (deps) => createTasks(deps, simulatedProvider),
     apiRouters: {
       "/accounting": (deps) => {
         const given = createDependencies(deps, simulatedProvider);

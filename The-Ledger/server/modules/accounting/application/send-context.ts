@@ -1,0 +1,117 @@
+import type { UnitOfWork } from "../../../platform";
+import { readAccountingFacts } from "../../financial_normalization";
+import { AUDIT_CATALOGUE } from "../domain/catalogue";
+import type { SettingsRepository } from "../domain/change-store";
+import { correctionNotice, type Held } from "../domain/differs";
+import type { Provider } from "../domain/providers";
+import type { Attempt, SendRepository, SendRow, StoredValues } from "../domain/send-store";
+import { isUnsettled, type RowFacts } from "../domain/state-machine";
+import type { RetryMinutes, SyncMode } from "../domain/values";
+
+// What the claim and the recording of an answer share (Phase 6 specification §4.5, §8).
+
+export interface Stores {
+  readonly settings: SettingsRepository<UnitOfWork>;
+  readonly store: SendRepository<UnitOfWork>;
+}
+
+export interface SendSettings {
+  /** Null while there is none, or it is not enabled. */
+  readonly defaultProvider: Provider | null;
+  readonly enabled: readonly Provider[];
+  readonly syncMode: SyncMode;
+  readonly retryEnabled: boolean;
+  readonly retryMinutes: RetryMinutes;
+  readonly sendFrom: string | null;
+}
+
+export async function settingsNow(stores: Stores, uow: UnitOfWork): Promise<SendSettings> {
+  const { defaultProvider, ...settings } = await stores.settings.read(uow);
+  const enabled = await stores.settings.enabledProviders(uow);
+  return {
+    ...settings,
+    enabled,
+    defaultProvider: defaultProvider !== null && enabled.includes(defaultProvider) ? defaultProvider : null,
+  };
+}
+
+/** What Financial answers now, as the row keeps it; null if it answers nothing. */
+export async function valuesNow(uow: UnitOfWork, recordId: string): Promise<StoredValues | null> {
+  const [facts] = await readAccountingFacts(uow, [recordId]);
+  if (facts === undefined) return null;
+  const { voided, amount, entryDate, category, sequence, correctionId } = facts;
+  return { voided, amount, entryDate, category, sequence, correctionId };
+}
+
+/** The row as the state machine judges it, with what Financial answers now. Built before any write. */
+export const factsOf = (
+  row: SendRow,
+  attempts: readonly Attempt[],
+  sendFrom: string | null,
+  current: StoredValues,
+): RowFacts => ({
+  status: row.status,
+  failureCode: row.failureCode,
+  needsCheck: row.needsCheck,
+  unsettled: attempts.some(isUnsettled),
+  excluded: row.excluded,
+  attemptCount: row.attemptCount,
+  held: row.held,
+  current,
+  neverAttempted: attempts.length === 0,
+  approvedOn: row.approvedOn,
+  sendFrom,
+});
+
+/** The object of every entry about a row: its record, its job. */
+export const about = (row: Pick<SendRow, "recordId" | "jobId">) => ({
+  sourceObjectType: "expense_entry",
+  sourceObjectId: row.recordId,
+  jobId: row.jobId,
+  externalReference: row.jobId,
+});
+
+/** A correction entry: from the original record to the correction. */
+export const towards = (correctionId: string) => ({
+  destinationObjectType: "correction_record",
+  destinationObjectId: correctionId,
+});
+
+/**
+ * What a unit that stores new values or sets what is held does about `correction_required_for`. A new
+ * correction is reported only when what is sent or held changed.
+ */
+export function noticeFor(
+  row: SendRow,
+  values: StoredValues,
+  held: Held,
+  changed: boolean,
+): { readonly requiredFor?: string | null; readonly report: boolean; readonly closed: string | null } {
+  const notice = correctionNotice(values, held, values.correctionId, row.correctionRequiredFor);
+  if (notice === "close") return { requiredFor: null, report: false, closed: row.correctionRequiredFor };
+  if (notice === "report" && changed) return { requiredFor: values.correctionId, report: true, closed: null };
+  return { report: false, closed: null };
+}
+
+export async function reportCorrection(
+  uow: UnitOfWork,
+  row: SendRow,
+  provider: Provider,
+  held: Held,
+  values: StoredValues,
+): Promise<void> {
+  if (values.correctionId === null) return;
+  await uow.audit.append({
+    ...about(row),
+    ...towards(values.correctionId),
+    entryType: AUDIT_CATALOGUE.correctionRequired.type,
+    previousValue: { amount: held.amount, entryDate: held.entryDate, category: held.category },
+    newValue: {
+      amount: values.voided ? "0.00" : values.amount,
+      entryDate: values.entryDate,
+      category: values.category,
+      voided: values.voided,
+      simulated: provider === "simulated",
+    },
+  });
+}
