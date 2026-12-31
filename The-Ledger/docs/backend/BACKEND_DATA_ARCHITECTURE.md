@@ -155,7 +155,7 @@ Each aggregate root is persisted in the schema owned by its module. No other mod
 | Portal access | portal.* | Client Portal Module only |
 | Client requests | portal.client_requests | Client Portal Module only |
 | Sync state | accounting.sync_records | Accounting Integration Module only |
-| Reconciliation state | accounting.reconciliation_records | Accounting Integration Module only (built with the first real accounting system, D-52) |
+| Reconciliation state | accounting.comparison_runs, accounting.comparison_findings | Accounting Integration Module only (built with the first real accounting system, D-52) |
 | Automation rules | intelligence.automation_rules | Intelligence & Automation Module only |
 | Notifications | notification.notification_records | Intelligence & Automation Module (Notification Centre sub-domain) only |
 | Reports and exports | reporting.* | Reporting Module only |
@@ -362,7 +362,7 @@ This is the central data flow of The Ledger:
    Payroll record contribution is recorded
 
 6. ACCOUNTING SYNC (accounting schema)
-   Accounting Integration Module finds approved expense entries by a repeated check (D-53)
+   Hours are not sent. Accounting Integration Module finds approved expense entries by a repeated check (D-53)
    Sync record queued
    On execution: exported to downstream accounting provider
    accounting.sync_records: status → synced

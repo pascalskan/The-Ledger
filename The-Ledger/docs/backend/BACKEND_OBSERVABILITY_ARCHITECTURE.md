@@ -204,7 +204,7 @@ Accounting integration is the primary external dependency. Integration health re
 | Provider API rate limit exceeded | MEDIUM |
 
 All sync failures produce:
-1. A `SyncRecord` with status `failed` in the `accounting.sync_records` table
+1. A row in `accounting.sync_records` with status `failed`, or `needs_attention` when no retry follows or the outcome is unknown
 2. An `AccountingSyncFailed` domain event
 3. An in-platform notification to the CEO (via Intelligence Module)
 4. A structured log entry at WARN level

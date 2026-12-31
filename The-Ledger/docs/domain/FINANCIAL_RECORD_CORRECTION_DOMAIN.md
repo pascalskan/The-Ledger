@@ -206,7 +206,7 @@ If the original financial record has already been synced to QuickBooks, Xero, or
 
 **The Ledger cannot automatically correct an accounting system record without the accounting system's cooperation.** Some accounting systems (QuickBooks, Xero) support API-based record correction or deletion. Others may require manual accounting system action. The accounting settings and sync engine must handle this per provider.
 
-The audit trail records: what was originally synced, that a correction was created, and whether the correction has been synced to the accounting system. If the correction sync fails, the record is listed as needing the CEO's attention.
+The audit trail records: what was originally synced, that a correction was created, and whether the correction has been synced to the accounting system. A refused send is retried if the CEO allows retries. The record is listed as needing the CEO's attention when no retry follows, when the outcome is unknown, or when the accounting system cannot make the change.
 
 **Decision:** The Ledger always creates its correction record regardless of whether the accounting sync succeeds. The correction is real in The Ledger from the moment of CEO approval. Whether the accounting system reflects it is a sync problem, not a correction domain problem.
 
