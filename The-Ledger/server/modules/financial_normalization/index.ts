@@ -7,8 +7,11 @@ import { createEffectsProvider, createUnfinishedCorrections } from "./dependenci
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 import { createCommands, createPayroll, createReads } from "./read-dependencies";
 
-// The Financial Normalization module's public surface (Phase 5 spec §4.12): its registration and
-// nothing else. No command and no read is exported.
+// The Financial Normalization module's public surface: its registration (Phase 5 spec §4.12) and the three
+// reads accounting asks within its own unit (Phase 6 spec §4.7). No command is exported.
+
+export { listExpenseChangesAfter, listExpensesApprovedAfter, readAccountingFacts } from "./infrastructure/accounting-reads";
+export type { AccountingFacts, ApprovedAfter, ExpenseApproved, ExpenseChange } from "./infrastructure/accounting-reads";
 
 export function createFinancialNormalizationModule(): ModuleRegistration {
   return {
