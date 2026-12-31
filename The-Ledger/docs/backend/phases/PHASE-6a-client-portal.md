@@ -50,7 +50,7 @@ Order: 6a.1 first; 6a.2 and 6a.3 in either order; 6a.3u after 6a.3; 6a.4 last.
 
 ## 2. SOURCES
 
-Used: the canonical context; `CLIENT_PORTAL_DOMAIN` 1.1 and `CLIENT_REQUEST_DOMAIN` 1.0 (frozen); the client-visibility parts of the Report, Job, Site, Issue and Rejection domains and `DOMAIN_MODEL_SUMMARY` invariants 25 and 27; the architecture documents' portal parts; D-07, D-08, D-18 to D-29, D-34, D-38, D-52 to D-58; Phases 0, 2, 3 (§1.5 obligations to 6a) and 4 (§4.16a).
+Used: the canonical context; the two frozen portal domains; the client-visibility parts of the other domains (invariants 25, 27); the decisions log; Phases 0, 2, 3 (§1.5) and 4 (§4.16a).
 
 ### 2.1 What the merged code does (checked)
 
@@ -144,7 +144,7 @@ Triggers (each raises `23514` or `55000`, as Phase 4's):
 - `messages`: no update. `uploads`: `storage_key` set once, on completion.
 - One exception everywhere, for erasure (§3.6): a free-text column may become exactly `[erased]`.
 
-Indexes: one for each list's keyset, by company and by client, every one ending in the id; `status`, `job_id` and `site_id` where a list filters or routes on them; `sessions (account_id) WHERE revoked_at IS NULL`; `link_waits (company_id, next_try_at)`.
+Indexes: one for each list's keyset, by company and by client, every one ending in the id; `status`, `job_id` and `site_id` where a list filters or routes on them; `sessions (account_id) WHERE revoked_at IS NULL`; `password_tokens (account_id, expires_at)`; `link_waits (company_id, next_try_at)`.
 
 | Role | Grants in `portal` |
 |---|---|
@@ -197,7 +197,7 @@ Module `server/modules/portal`. It uses the public surfaces of `identity`, `oper
 
 Phase 2 §4.4 to §4.7 apply to portal accounts, with these differences only:
 
-- One step: e-mail and password, then a session. As Identity's `sign-in.ts`, the hash is compared with no lock held, then **checked unchanged under the account lock** before a session is made. The client's `status` and `switch_offs` are read in one statement, and the session stores that value. No second step (question 1). No re-entry of the password inside a session.
+- One step: e-mail and password, then a session. As Identity's `sign-in.ts`, the hash is compared with no lock held, then **checked unchanged under the account lock** before a session is made. The client's `status` and `switch_offs` are read in one statement, and the session stores that value. Sign-in and reset look only at the account that is not deactivated. No second step (question 1). No re-entry of the password inside a session.
 - Access token: the portal token (HS256, `aud ledger-portal`, 15 minutes) with `sid`. Refresh: 7 days, 30 days at most, the reuse rule, 20 live sessions, cookie of PA6a-04. Every `/portal/v1/auth` route checks `Origin`.
 - One `401 INVALID_CREDENTIALS` for an unknown address, a wrong password, an invited or deactivated account and a client that is `inactive`. A suspended company is named only after a right password.
 - Links are asked for by the CEO (invitation) or by a signed-out person (reset), recorded as an event and sent by the worker. The reset answer is the same whatever the address. While an account is `invited`, every link is an invitation. While the client is `inactive`, none is asked for and none sets a password; one already waiting may still arrive (the worker cannot see the client), and does nothing. The worker gains no right in `operational`.
@@ -278,7 +278,7 @@ Every setting is at least 1, `R + C < T` and `S ≤ T−R−C`, else the start s
 
 - **A CEO's own reset:** `C` protects it from requests for other people's addresses, not from codes using up the day, nor from five requests for that CEO's own address. No operator command sends a reset to an active CEO, hence kept units.
 - **Public or person:** public means the event has no actor and its purpose is `reset`.
-- A counter error, a busy counter pool and a budget refusal leave as `EmailDeliveryError(refused)`, and a sign-in challenge ends as today. With `dayLimit` Identity answers `503 EMAIL_UNAVAILABLE`, saying that no more codes can be sent today, `Retry-After` to midnight UTC.
+- A counter error, a busy counter pool and a budget refusal leave as `EmailDeliveryError(refused)`, and a sign-in challenge ends as today. `dayLimit` is set when the budget refuses for the day or Resend's daily quota is spent, never for a counter fault. With it Identity answers `503 EMAIL_UNAVAILABLE`, saying that no more codes can be sent today, `Retry-After` to midnight UTC.
 
 **Waiting links.** The outbox does not change: a link event is tried once, at once, and is then finished. **Only** if the send fails as `EmailDeliveryError` does the subscriber write, in its own unit, one row in `identity.link_waits` or `portal.link_waits` (any other error keeps today's event retries). Columns: `asked_at` (the newest request's), `by_person` (asked by a signed-in person or the operator; it decides the budget class of a retry), `attempts integer`, `next_try_at?` (null: no longer tried), `leased_until?`, `closed_at?`. A newer request starts the tries again but never turns `by_person` off while the row is open; **reopening a closed row resets every column**.
 
@@ -466,7 +466,7 @@ Rows in `server/tests/gate/phase-6a-client-portal/`. **A** attack refused, **G**
 | G6a-27 | Reply or read a thread as a PM it is not routed to, or as a worker | `403`; nothing written | A |
 | G6a-28 | Upload: wrong type, false content type, over 10 MB, another company's or client's site, complete twice, share before completing | Refused; no stored copy | A |
 | G6a-29 | More than 60 requests a minute on one account; another account at the same time | `429`; the other unaffected | A |
-| G6a-30 | **Every** `/api/v1/client-portal` and `/client-requests` route as a worker, and as a PM who does not manage the job or site, crew names included | `403` or `404`, or an empty list; nothing written | A |
+| G6a-30 | **Every** `/api/v1/client-portal` and `/client-requests` route as a worker, and as a PM who does not manage the job or site, crew names included | Worker: `403`. Manager: `403`, `404` or an empty list. Nothing written | A |
 | G6a-31 | Client `inactive`, then `active`: old access and refresh tokens; the password; a set-password link used meanwhile; **a sign-in held across the switch off and on** | Old sessions dead; password works; link refused; the held session never works | A, G, R |
 | G6a-32 | Budget: parallel reservations at a limit; a refused and an unknown send; counter down; day spent at sign-in; impossible settings | Never over; refunded and kept; challenge ended; "today"; start refused | A, R |
 | G6a-33 | Waiting links: provider down, then up; day spent; a public reset while the CEO's invitation waits; two workers; a worker killed between send and store; user deactivated or address changed meanwhile; a password set during a send; a public reset after a CEO's row has closed; past 48 hours and 1 hour | Sent once; after midnight; the invitation still goes, as a person's; one sends; sent again, the second link works; none, or to the new address; nothing written; counted as public; not tried | A, R, G |
@@ -511,11 +511,11 @@ No screen may say that somebody "has been notified". Screens must also: say on e
 | Job | Agent | Contents | May change |
 |---|---|---|---|
 | P2 | platform | **First, after `email-and-clock` is merged:** PA6a-07 | `server/platform/**`, its migration |
-| I0 | module | **With P2:** Identity's part of §4.6 | `identity/**`, its migration |
+| I0 | module | **With P2:** Identity's part of §4.6 | `identity/**`, its migration, its pins in §11.2 |
 | G0 | test | 32, 33, the staff half of 12 | tests |
 | P1, T0 | platform, test | PA6a-01 to 06, 08, 09; port optional; §11.2. **Merged together** | `server/platform/**`, `server/tests/**` |
 | I1 | module | Identity's exports | `identity/**` |
-| O1 | module | Operational reads, column and key; tenant contact read | `operational/**`, `tenant/**`, migration |
+| O1 | module | Operational reads, column and key; tenant contact read | `operational/**`, `tenant/**`, migration, its pins in §11.2 |
 | M1a | module | Schema, triggers, grants for §3.1, 3.2; accounts, links, waiting links | `portal/**`, migrations, registry, `drizzle.config.ts` |
 | M1b | module | Sign-in, sessions, port provider | `portal/**` |
 | P3 | platform | Make the port required | `server/platform/**` |
@@ -537,7 +537,7 @@ The platform, module and test engineers are the roster's three. Each commit pass
 |---|---|---|
 | `platform/auth/jwt.test.ts`, `tenant-context.test.ts`; G0 `g0-31-35-tokens`, `g0-27-30`, `g0-37-38`; G1 `g1-28-31`; `platform/http/app.test.ts`, `testing-surface.test.ts`, `tenant-status-check.test.ts`, `user-authority-check.db.test.ts`, `modules-http.test.ts`, `tenant-api.db.test.ts`, `script-runtime.db.test.ts`; G3 `g3-400`, `g3-900`; G5 `g5-26` | Some sign or probe portal tokens with no `sid` and no account | P1, P3, T0 |
 | `registry/build-registries.test.ts`, `platform/index.test.ts` | Capability lists, port requirements, origin rule, the export allowlist | P1, P2, P3 |
-| `operational` and `identity` `infrastructure/schema.db.test.ts`; `g2-04-schema`; identity `grants.db.test.ts`; `g2-05-grants` | Columns, tables and grants, the worker's included | O1, I0, T0 |
+| `operational` and `identity` `infrastructure/schema.db.test.ts`; `g2-04-schema`, `g2-05-grants`, `g3-01-catalogue`, `g3-400-final`; identity `grants.db.test.ts` | Columns, tables and grants, the worker's included | O1, I0 |
 | `platform/process/worker-pool.test.ts`, `platform/email/email-capability.test.ts` | Pool sizes (the counter adds one); message kinds and failures | P1, P2 |
 | `platform/db/migrate.db.test.ts` | Schemas and `intelligence` tables | P2, M1a |
 | Identity's e-mail, link and user tests | Message shape, delivery, user answers | I0, P2 |
@@ -547,8 +547,6 @@ The platform, module and test engineers are the roster's three. Each commit pass
 ## 12. QUESTIONS
 
 ### For the owner
-
-"CEO" means the CEO of the company using The Ledger.
 
 **1. Is a password enough for clients to sign in?**
 We suggest yes: clients only read, and ask, the frozen document leaves a second step for later, and e-mailed codes would take from the 100 e-mails a day that workers need. But someone who stole a client's password could read that client's sites, jobs, crew first names, shared documents, past requests and messages (**including any door code typed into one**) and send requests in their name. A code by e-mail at each sign-in is safer, and changes the frozen document.
@@ -573,7 +571,7 @@ We suggest accepting it for now, as the frozen document says. Two people at a cl
 
 ### Settled by the architect (own)
 
-Phase 2's sessions and links, in the portal's own tables; invitation link only; an address serves one client, and may also be a staff address; `inactive` is read, never copied to the account; job descriptions never, a separate client summary; shares are copies, revocation final; a report photo is stripped, a PDF is not; visibility worked out on every read; requests and threads go to the routed PM, not every PM; the job link is on the request; every detail read audited; waiting links and budget figures of §4.6; the CEO alone manages accounts; a PM names only workers now on their jobs.
+Phase 2's sessions and links, in the portal's own tables; invitation link only; an address serves one client at a time, and may also be a staff address; `inactive` is read, never copied to the account; job descriptions never, a separate client summary; shares are copies, revocation final; a report photo is stripped, a PDF is not; visibility worked out on every read; requests and threads go to the routed PM, not every PM; the job link is on the request; every detail read audited; waiting links and budget figures of §4.6; the CEO alone manages accounts; a PM names only workers now on their jobs.
 
 ### Inherited by later phases
 
