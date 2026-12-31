@@ -140,7 +140,7 @@ describe('G6-01 the value rules of 3.2', () => {
   beforeAll(async () => {
     row = await seedRecord(h, b, 'expense');
     attemptId = await seedAttempt(h, row);
-    await h.ownerQuery('INSERT INTO accounting.settings (company_id, updated_by, updated_at) VALUES ($1, $2, now()) ON CONFLICT DO NOTHING', [row.companyId, row.ceo]);
+    await h.ownerQuery('INSERT INTO accounting.settings (company_id, version, updated_by, updated_at) VALUES ($1, 1, $2, now()) ON CONFLICT DO NOTHING', [row.companyId, row.ceo]);
     await h.ownerQuery(
       `INSERT INTO accounting.providers (company_id, provider, enabled, changed_by, changed_at) VALUES ($1, 'xero', false, $2, now())`, [row.companyId, row.ceo]);
     await h.ownerQuery(
@@ -159,6 +159,7 @@ describe('G6-01 the value rules of 3.2', () => {
   });
 
   const HELD = { held_state: 'present', held_amount: AMOUNT, held_entry_date: '2026-01-05', held_category: 'travel', held_sequence: 0, confirmed_how: 'by_hand' };
+  const EXCLUDED = { excluded_at: '2026-01-05', excluded_by: '00000000-0000-4000-8000-000000000001' };
   const BAD: Array<[string, Record<string, unknown>]> = [
     ['settings', { default_provider: 'sage' }], ['settings', { sync_mode: 'hourly' }], ['settings', { retry_minutes: 30 + 1 }],
     ['providers', { provider: 'sage' }],
@@ -167,9 +168,10 @@ describe('G6-01 the value rules of 3.2', () => {
     // values are set exactly when the state is not `nothing`
     ['sync_records', { held_amount: AMOUNT }],
     ['sync_records', { held_state: 'present' }],
-    ['sync_records', { ...HELD, held_state: 'removed' }],
-    ['sync_records', { confirmed_how: 'guess' }],
-    ['sync_records', { exclude_reason: 'x'.repeat(9) }], ['sync_records', { exclude_reason: 'x'.repeat(1001) }],
+    // confirmed, so that only the amount of a removed entry is wrong
+    ['sync_records', { ...HELD, held_state: 'removed', confirmed_by: '00000000-0000-4000-8000-000000000001', confirmed_at: '2026-01-05' }],
+    ['sync_records', { ...HELD, confirmed_how: 'guess', confirmed_at: '2026-01-05' }],
+    ['sync_records', { ...EXCLUDED, exclude_reason: 'x'.repeat(9) }], ['sync_records', { ...EXCLUDED, exclude_reason: 'x'.repeat(1001) }],
     ['sync_records', { answer_note: 'x'.repeat(9) }], ['sync_records', { answer_note: 'x'.repeat(501) }],
     ['sync_attempts', { provider: 'sage' }], ['sync_attempts', { operation: 'delete' }], ['sync_attempts', { outcome: 'sent' }],
     ['sync_attempts', { late_outcome: 'sent' }], ['sync_attempts', { settled_as: 'yes' }],
@@ -196,7 +198,7 @@ describe('G6-01 the value rules of 3.2', () => {
       ['settings', { sync_mode: 'automatic', retry_minutes: 1440, default_provider: 'zoho' }],
       ['providers', { provider: 'freshbooks' }], ['send_requests', { scope: 'records', ended_at: '2026-01-05', ended_how: 'provider_off' }],
       ['sync_records', { status: 'not_needed', exclude_reason: 'x'.repeat(10), answer_note: 'x'.repeat(500), excluded_at: '2026-01-05', excluded_by: row.ceo }],
-      ['sync_attempts', { operation: 'void', outcome: 'not_made', settled_as: 'another', settled_by: row.ceo, settled_at: '2026-01-05' }],
+      ['sync_attempts', { operation: 'void', outcome: 'unknown', settled_as: 'another', settled_by: row.ceo, settled_at: '2026-01-05' }],
     ] as Array<[string, Record<string, unknown>]>) {
       expect([table, set, await bare(table, set)]).toEqual([table, set, { ok: true }]);
     }

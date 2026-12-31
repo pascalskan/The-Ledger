@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { bounded, CYCLE_BOUND_MS, Latch, pollUntil } from '../../support/latch.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
+import { spyOnPgConstructors } from '../../support/pg-spy.ts';
 import { startTasks, taskModule, unit, type Job, type Task } from '../../support/phase6/tasks.ts';
 
 let h: Harness;
@@ -145,6 +146,17 @@ describe('G6-06 a failing and a slow task, and stop', () => {
 });
 
 describe('G6-07 the outbox and a task both holding connections', () => {
+  it('G6-07: the worker makes one pool, of 3', async () => {
+    const spy = spyOnPgConstructors();
+    try {
+      await started([{ name: 'gate_tasks.idle', everyMs: 1000, run: async () => undefined }]);
+      // only `max` is read: the options also hold the connection string
+      expect(spy.poolCalls.map((options) => (options as { max?: number }).max)).toEqual([3]);
+    } finally {
+      spy.restore();
+    }
+  });
+
   it('G6-07: a subscriber and a task each hold a unit at once, nothing waits for ever, and the worker takes at most 3', async () => {
     const company = await freshCompany(h);
     const inTask = latch();

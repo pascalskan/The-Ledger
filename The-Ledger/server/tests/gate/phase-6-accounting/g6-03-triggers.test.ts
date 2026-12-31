@@ -96,12 +96,16 @@ describe('G6-03 `sync_records_held_needs_evidence`', () => {
     for (const [label, change] of [
       ['by hand', { confirmed_how: 'by_hand', confirmed_by: r.ceo, held_amount: '99.00' }],
       ['nothing', NOTHING],
-      ['the prior of its attempt', NOTHING],
       ['only the external id', { external_id: 'ext-9' }],
       ['only the confirmation', { confirmed_at: '2027-01-01' }],
     ] as Array<[string, Held]>) {
       byRule(await as('ledger_worker', set(r, change)), 'sync_records_held_needs_evidence', `worker: ${label}`);
     }
+    // a prior that a person confirmed: rule (a) cannot reach it, so only the person's role restores it
+    const byHand: Held = { ...held, held_amount: '33.00', confirmed_how: 'by_hand', confirmed_by: r.ceo };
+    await seedAttempt(h, r, { attempt_no: 10, operation: 'update', outcome: 'unknown', prior: priorOf(byHand) });
+    byRule(await as('ledger_worker', set(r, byHand)), 'sync_records_held_needs_evidence', 'worker: the prior of its attempt');
+    allowed(await as('ledger_app', set(r, byHand)), 'app: the prior of its attempt');
     // controls: the person's role may
     allowed(await as('ledger_app', set(r, { confirmed_how: 'by_hand', confirmed_by: r.ceo, held_amount: '99.00' })), 'app by hand');
     allowed(await as('ledger_app', set(r, NOTHING)), 'app nothing');
@@ -118,9 +122,9 @@ describe('G6-03 `sync_records_held_needs_evidence`', () => {
   });
 
   it('G6-03: a late `accepted` is evidence, and a `void` holds 0.00 as removed', async () => {
-    const late = await seedAttempt(h, r, { attempt_no: 21, outcome: 'unknown', late_outcome: 'accepted', external_id: 'ext-1' });
+    const late = await seedAttempt(h, r, { attempt_no: 21, outcome: 'unknown', late_outcome: 'accepted', late_external_id: 'ext-1' });
     allowed(await as('ledger_worker', set(r, heldFrom(late))), 'late accepted');
-    const lateNo = await seedAttempt(h, r, { attempt_no: 22, outcome: 'unknown', late_outcome: 'refused', external_id: 'ext-1' });
+    const lateNo = await seedAttempt(h, r, { attempt_no: 22, outcome: 'unknown', late_outcome: 'refused', late_external_id: 'ext-1' });
     byRule(await as('ledger_worker', set(r, heldFrom(lateNo))), 'sync_records_held_needs_evidence', 'late refused');
     const voided = await seedAttempt(h, r, { attempt_no: 23, operation: 'void', outcome: 'accepted', external_id: 'ext-1' });
     allowed(await as('ledger_worker', set(r, heldFrom(voided, 'ext-1', { held_state: 'removed', held_amount: '0.00' }))), 'removed');
@@ -147,14 +151,17 @@ describe('G6-03 `sync_records_held_needs_evidence`', () => {
 
   it('G6-03: no row is born holding what nothing proves', async () => {
     const b = await books();
-    for (const who of ['ledger_worker', 'owner'] as const) {
+    const born = async (who: Who, held: Held, status: string) => {
       const row = { company_id: b.w.companyId, sync_id: randomUUID(), record_id: b.expense.recordId, job_id: b.w.j1, approved_on: '2026-01-05',
-        reference: `ledger:${b.expense.recordId}`, provider: 'simulated', status: 'synced', current_sequence: 0, current_amount: '40.00', currency: 'EUR',
+        reference: `ledger:${b.expense.recordId}`, provider: 'simulated', status, current_sequence: 0, current_amount: '40.00', currency: 'EUR',
         current_voided: false, current_entry_date: '2026-01-05', current_category: 'travel', queued_at: '2026-01-05', attempt_count: 0,
-        needs_check: false, created_at: '2026-01-05', updated_at: '2026-01-05', ...heldFrom(randomUUID()) };
+        needs_check: false, created_at: '2026-01-05', updated_at: '2026-01-05', ...held };
       const names = Object.keys(row);
-      const o = await as(who, [`INSERT INTO accounting.sync_records (${names.join(', ')}) VALUES (${names.map((_, i) => `$${i + 1}`).join(', ')})`, Object.values(row)]);
-      expect([who, o.ok], 'an inserted send with no evidence').toEqual([who, false]);
+      return as(who, [`INSERT INTO accounting.sync_records (${names.join(', ')}) VALUES (${names.map((_, i) => `$${i + 1}`).join(', ')})`, Object.values(row)]);
+    };
+    for (const who of ['ledger_worker', 'owner'] as const) {
+      allowed(await born(who, NOTHING, 'pending'), `${who}: a row that holds nothing`);
+      byRule(await born(who, heldFrom(randomUUID()), 'synced'), /^sync_records_/, `${who}: an inserted send with no evidence`);
     }
   });
 
@@ -176,6 +183,7 @@ describe('G6-03 `sync_records_held_needs_evidence`', () => {
 describe('G6-03 `sync_attempts_frozen`', () => {
   let r: SyncRow;
   let open: string;
+  let unsure: string;
   let done: string;
   const PAYLOAD: Array<[string, unknown]> = [
     ['amount', '1.00'], ['currency', 'USD'], ['entry_date', '2026-02-02'], ['category', 'other'], ['job_id', randomUUID()], ['sequence', 9],
@@ -189,6 +197,7 @@ describe('G6-03 `sync_attempts_frozen`', () => {
   beforeAll(async () => {
     r = await seedRecord(h, await books(), 'expense');
     open = await seedAttempt(h, r);
+    unsure = await seedAttempt(h, r, { attempt_no: 3, outcome: 'unknown', finished_at: '2026-01-06' });
     done = await seedAttempt(h, r, {
       attempt_no: 2, outcome: 'unknown', finished_at: '2026-01-06', late_outcome: 'refused', late_at: '2026-01-07',
       settled_as: 'nothing', settled_by: r.ceo, settled_at: '2026-01-08',
@@ -209,8 +218,8 @@ describe('G6-03 `sync_attempts_frozen`', () => {
   it('G6-03: the first outcome, late outcome and answer are written, the second refused', async () => {
     allowed(await as('ledger_worker', setAttempt(r, open, { called_at: '2026-01-06' })), 'called');
     allowed(await as('ledger_worker', setAttempt(r, open, { outcome: 'accepted', external_id: 'e', finished_at: '2026-01-06' })), 'outcome');
-    allowed(await as('ledger_worker', setAttempt(r, open, { late_outcome: 'accepted', late_external_id: 'e', late_at: '2026-01-06' })), 'late');
-    allowed(await as('ledger_app', setAttempt(r, open, { settled_as: 'attempt', settled_by: r.ceo, settled_at: '2026-01-06' })), 'settled');
+    allowed(await as('ledger_worker', setAttempt(r, unsure, { late_outcome: 'accepted', late_external_id: 'e', late_at: '2026-01-06' })), 'late');
+    allowed(await as('ledger_app', setAttempt(r, unsure, { settled_as: 'attempt', settled_by: r.ceo, settled_at: '2026-01-06' })), 'settled');
     for (const who of ['ledger_worker', 'owner'] as const) {
       byRule(await as(who, setAttempt(r, done, { outcome: 'accepted' })), 'sync_attempts_frozen', `${who}: a second outcome`);
       byRule(await as(who, setAttempt(r, done, { outcome: null })), 'sync_attempts_frozen', `${who}: the outcome taken back`);
@@ -288,13 +297,14 @@ describe('G6-03 `sync_records_fixed`', () => {
 
   it.each(['ledger_app', 'ledger_worker', 'owner'] as const)('G6-03: as %s, a row syncing, unsettled or flagged does not move', async (who) => {
     const b = await books();
+    const r = await seedRecord(h, b, 'expense');
+    const id = await seedAttempt(h, r, { outcome: 'unknown' });
+    const inHand = await seedAttempt(h, r, { attempt_no: 2 });
     const states: Array<[string, (r: SyncRow, id: string) => Record<string, unknown>]> = [
-      ['syncing', (_r, id) => ({ status: 'syncing', attempt_id: id, leased_until: '2027-01-01' })],
+      ['syncing', () => ({ status: 'syncing', attempt_id: inHand, leased_until: '2027-01-01' })],
       ['unsettled', (_r, id) => ({ status: 'needs_attention', attempt_id: id, failure_code: 'outcome_unknown' })],
       ['flagged', (_r, id) => ({ status: 'needs_attention', needs_check: true, check_attempt_id: id })],
     ];
-    const r = await seedRecord(h, b, 'expense');
-    const id = await seedAttempt(h, r, { outcome: 'unknown' });
     // control: holding nothing and settled, it moves
     allowed(await as(who, set(r, { provider: 'xero' })), `${who}: free`);
     for (const [label, state] of states) {
