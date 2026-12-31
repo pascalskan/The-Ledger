@@ -1,6 +1,9 @@
 import { userAuthorityPort, type ModuleDeps } from "../../platform";
+import { getJobContexts } from "../operational";
 import type { Dependencies } from "./application/context";
+import type { RecordDependencies } from "./application/records";
 import type { AccountingAdapter } from "./domain/providers";
+import { recordRepository } from "./infrastructure/record-repository";
 import { rowRepository } from "./infrastructure/row-repository";
 import { settingsRepository } from "./infrastructure/settings-repository";
 
@@ -15,3 +18,9 @@ export function createDependencies(deps: ModuleDeps, simulated: AccountingAdapte
     now: () => new Date(),
   };
 }
+
+export const createRecordDependencies = (deps: ModuleDeps): RecordDependencies => ({
+  run: deps.runInTransaction,
+  records: recordRepository,
+  jobs: getJobContexts,
+});
