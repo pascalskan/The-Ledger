@@ -135,8 +135,7 @@ export class Stage {
   async ask(c: Company, body: Record<string, unknown> = { all: true }, token = c.t.c1) {
     const requestId = (body.requestId as string | undefined) ?? randomUUID();
     const res = await acct(this.g, 'post', '/send-requests', token, { ...body, requestId });
-    // 6 does not say whether a new request answers `200` or `201`
-    expect([res.status === 200 || res.status === 201, res.body.error?.code]).toEqual([true, undefined]);
+    expect([res.status, res.body.error?.code]).toEqual([200, undefined]);
     return requestId;
   }
   /** Asks for everything and runs the task. */
@@ -149,7 +148,12 @@ export class Stage {
   }
   async answer(c: Company, body: Record<string, unknown>, record = c.record, token = c.t.c1) {
     const note = body.answer === 'attempt' ? {} : { note: 'Gate answer note' };
-    return this.post(`/records/${record}/held`, token, { ...note, ...body });
+    // `current` and `nothing` name the record as the person saw it: by default as it is now
+    const seen = (body.answer === 'current' || body.answer === 'nothing') && !('version' in body) ? { version: await this.version(c, record) } : {};
+    return this.post(`/records/${record}/held`, token, { ...note, ...seen, ...body });
+  }
+  async version(c: Company, record = c.record, token = c.t.c1): Promise<string | number> {
+    return (await good(this.g, 'get', `/records/${record}`, token)).version;
   }
   async answered(c: Company, body: Record<string, unknown>, record = c.record) {
     const res = await this.answer(c, body, record);

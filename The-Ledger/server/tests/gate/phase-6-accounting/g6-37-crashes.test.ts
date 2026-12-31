@@ -234,6 +234,38 @@ describe('G6-38 a late answer', () => {
   });
 });
 
+describe('an answer given on what was seen before the provider answered', () => {
+  it('the CEO reads an unsettled send, the late `accepted` arrives, `nothing` with the old version is refused', async () => {
+    const { c, answer } = await late(ACCEPT);
+    const seen = await s.version(c);
+    await answer();
+    await s.refusedWith(s.answer(c, { answer: 'nothing', version: seen }), 409, 'RECORD_CHANGED');
+    await s.sendAll(c);
+    await s.booksHold(c, entryOf(c.w), ['create']);
+    expect((await s.row(c)).status).toBe('synced');
+  });
+
+  it('two CEOs: one says it arrived while the other’s `nothing`, on what they both read, waits: refused', async () => {
+    const c = await s.company();
+    s.books.plan(c.reference, ARRIVED_UNKNOWN);
+    await s.sendAll(c);
+    const seen = await s.version(c, c.record, c.t.c2);
+    const attemptId = (await s.attempts(c))[0]!.attempt_id;
+    const release = await s.pause('sync_records', `UPDATE WHEN (NEW.company_id = '${c.id}')`);
+    const first = Promise.resolve(s.answer(c, { answer: 'attempt', attemptId }));
+    first.catch(() => undefined);
+    await s.waiting(1);
+    const second = s.answer(c, { answer: 'nothing', version: seen }, c.record, c.t.c2);
+    second.catch(() => undefined);
+    await s.waiting(2);
+    await release();
+    expect((await first).status).toBe(200);
+    await s.refusedWith(second, 409, 'RECORD_CHANGED');
+    await s.sendAll(c);
+    await s.booksHold(c, entryOf(c.w), ['create']);
+  });
+});
+
 describe('a person’s `nothing` and the old accepted create', () => {
   it('after `nothing`, the worker cannot take up the old send again, and nothing is entered twice', async () => {
     const c = await s.company();

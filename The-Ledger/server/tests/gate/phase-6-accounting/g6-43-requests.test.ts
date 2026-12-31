@@ -67,11 +67,33 @@ describe('G6-43 nothing goes that was not asked for', () => {
   it('G6-43: the same request again is `200` and one; other content under its id `409 ID_IN_USE`', async () => {
     const c = await s.company();
     const requestId = await s.ask(c);
-    expect((await s.post('/send-requests', c.t.c1, { requestId, all: true })).status).toBeLessThan(300);
+    expect((await s.post('/send-requests', c.t.c1, { requestId, all: true })).status).toBe(200);
     await s.refusedWith(s.post('/send-requests', c.t.c1, { requestId, recordIds: [c.record] }), 409, 'ID_IN_USE');
     expect(await s.requests(c)).toHaveLength(1);
     await runs();
     await s.booksHold(c, entryOf(c.w), ['create']);
+  });
+});
+
+describe('G6-43 the ids a request keeps', () => {
+  it('G6-43: a true repeat is `200` whatever became of the rows; another person’s is `409 ID_IN_USE`', async () => {
+    const c = await s.company();
+    const requestId = await s.ask(c, { recordIds: [c.record] });
+    await s.a.send();
+    await s.ask(c, { requestId, recordIds: [c.record] });
+    await s.refusedWith(s.post('/send-requests', c.t.c2, { requestId, recordIds: [c.record] }), 409, 'ID_IN_USE');
+    expect(await s.requests(c)).toHaveLength(1);
+    await runs();
+    await s.booksHold(c, entryOf(c.w), ['create']);
+  });
+
+  it('G6-43: a newer request takes the record over; withdrawing it does not give it back', async () => {
+    const c = await s.company();
+    await s.ask(c, { recordIds: [c.record] });
+    const newer = await s.ask(c, { recordIds: [c.record] });
+    expect((await s.post(`/send-requests/${newer}/withdraw`, c.t.c1)).status).toBe(200);
+    await runs();
+    await s.booksHold(c, null, []);
   });
 });
 
@@ -167,8 +189,11 @@ describe('G6-44 retries, limits and the run', () => {
     } finally {
       hang.release();
     }
-    // the run's 30 s are spent: the next one is left for the next run, so two timeouts in a row cannot be seen
+    // one timeout spends the run's budget; the next run takes the other
     expect(s.books.callsOf(second.reference)).toEqual([]);
+    await s.a.send();
+    expect(s.books.callsOf(second.reference)).toHaveLength(1);
+    expect(s.books.callsOf(c.reference)).toHaveLength(1);
   }, 90_000);
 
   it('G6-44: `stop()` during a call: the step finishes and its answer is recorded', async () => {

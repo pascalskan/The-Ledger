@@ -123,7 +123,8 @@ const TABLE: Record<Command, Record<Name, Cell>> = {
   attempt: { ...every(no('NOT_UNSETTLED')), S: no('SENDING'), C: 'done', U: 'done' },
   // `current` and `nothing` end `fresh` or `done` by whether the record then differs from what is held
   current: { ...every('done'), S: no('SENDING') },
-  nothing: { ...every('fresh'), S: no('SENDING'), X: 'done' },
+  // a `pending` or `not_needed` row that holds nothing changes in neither: a repeat (UC6-08)
+  nothing: { ...every('fresh'), P: 'keep', S: no('SENDING'), X: 'keep' },
   // the table's plain cross names no code
   unchanged: { ...every(no('NOT_UNSETTLED', 'ANSWER_NOT_OFFERED')), S: no('SENDING'), C: 'fresh', U: 'fresh' },
 };
@@ -309,10 +310,11 @@ describe('G6-47 what an answer leaves', () => {
     await s.ask(c);
     const answer = await s.unknownWithAnswerPending(c, ACCEPT);
     const body = { answer: 'nothing' };
-    await s.answered(c, body);
+    const seen = await s.version(c);
+    await s.answered(c, { ...body, version: seen });
     const entries = (await s.audit(c, 'accounting_sync_queued')).length + (await s.audit(c, 'accounting_sync_queue_changed')).length;
     const row = await s.row(c);
-    await s.answered(c, body);
+    await s.answered(c, { ...body, version: seen });
     expect(await s.row(c)).toEqual(row);
     expect((await s.audit(c, 'accounting_sync_queued')).length + (await s.audit(c, 'accounting_sync_queue_changed')).length).toBe(entries);
     await answer();
@@ -321,13 +323,41 @@ describe('G6-47 what an answer leaves', () => {
     expect(await s.row(c)).toMatchObject({ needs_check: false, status: 'pending' });
   });
 
+  it('G6-47: an old `version` is `409 RECORD_CHANGED`, unless the answer is a repeat', async () => {
+    const c = await unknownUpdate();
+    const old = await s.version(c);
+    await s.answered(c, { answer: 'attempt', attemptId: (await s.attempts(c))[1]!.attempt_id });
+    const before = await s.row(c);
+    await s.refusedWith(s.answer(c, { answer: 'nothing', version: old }), 409, 'RECORD_CHANGED');
+    await s.refusedWith(s.answer(c, { answer: 'current', sequence: before.current_sequence, version: old }), 409, 'RECORD_CHANGED');
+    expect(await s.row(c)).toEqual(before);
+    s.books.delete(c.reference);
+    const seen = await s.version(c);
+    await s.answered(c, { answer: 'nothing', version: seen });
+    const after = await s.row(c);
+    await s.answered(c, { answer: 'nothing', version: seen });
+    expect(await s.row(c)).toEqual(after);
+  });
+
+  it('G6-47: `externalId` where nothing is held afterwards is `400`', async () => {
+    const c = await s.company();
+    await s.correct(c, 'void');
+    await s.a.sweep();
+    const before = await s.row(c);
+    expect((await s.answer(c, { answer: 'current', sequence: before.current_sequence, externalId: 'typed-3' })).status).toBe(400);
+    expect(await s.row(c)).toEqual(before);
+  });
+
   it('G6-47: `current`, `nothing` and `unchanged` need a note; a badly formed answer is `400` and changes nothing', async () => {
     const c = await unknownUpdate();
     const before = await s.row(c);
     const attemptId = (await s.attempts(c))[1]!.attempt_id;
-    for (const body of [{ answer: 'nothing' }, { answer: 'current', sequence: 1 }, { answer: 'unchanged', attemptId },
-      { answer: 'attempt' }, { answer: 'maybe', note: 'Gate answer note' }]) {
-      expect([body.answer, (await s.post(`/records/${c.record}/held`, c.t.c1, body)).status]).toEqual([body.answer, 400]);
+    const version = await s.version(c);
+    const note = 'Gate answer note';
+    for (const body of [{ answer: 'nothing', version }, { answer: 'current', sequence: 1, version }, { answer: 'unchanged', attemptId },
+      { answer: 'attempt' }, { answer: 'unchanged', note }, { answer: 'nothing', note }, { answer: 'current', sequence: 1, note },
+      { answer: 'maybe', version, note }]) {
+      expect([body, (await s.post(`/records/${c.record}/held`, c.t.c1, body)).status]).toEqual([body, 400]);
     }
     expect(await s.row(c)).toEqual(before);
   });

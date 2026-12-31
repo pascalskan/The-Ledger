@@ -35,12 +35,12 @@ afterAll(async () => {
 type Method = 'get' | 'post';
 type Route = readonly [Method, string, Record<string, unknown> | undefined];
 /** Every route of 6 that G3 adds, with a body that is well formed. */
-const routes = (c: Company, requestId: string): Route[] => [
+const routes = (c: Company, requestId: string, version: unknown): Route[] => [
   ['get', '/send-requests', undefined],
   ['post', '/send-requests', { requestId, all: true }],
   ['post', `/send-requests/${requestId}/withdraw`, {}],
   ['post', `/records/${c.record}/retry`, {}],
-  ['post', `/records/${c.record}/held`, { answer: 'nothing', note: 'Gate answer note' }],
+  ['post', `/records/${c.record}/held`, { answer: 'nothing', note: 'Gate answer note', version }],
   ['post', '/do-not-send', { recordIds: [c.record], reason: 'Gate exclusion reason' }],
   ['post', '/send-again', { recordIds: [c.record], reason: 'Gate exclusion reason' }],
 ];
@@ -52,15 +52,15 @@ async function busy() {
   s.books.plan(c.reference, REFUSE);
   const requestId = await s.ask(c);
   await s.a.send();
-  return { c, requestId };
+  return { c, requestId, version: await s.version(c) };
 }
 
 describe('G6-15 the routes of sending: roles and the other company', () => {
   it('G6-15: a PM and a worker get `403` whatever is sent; a portal token or none gets nothing; nothing changes', async () => {
-    const { c, requestId } = await busy();
+    const { c, requestId, version } = await busy();
     const portal = portalToken({ portalAccountId: randomUUID(), companyId: c.id, clientId: c.w.clientId });
     const before = await footprint6(h, c.id);
-    for (const [method, path, body] of routes(c, requestId)) {
+    for (const [method, path, body] of routes(c, requestId, version)) {
       for (const sentBody of [body, body && { ...body, x: 1 }, body && {}]) {
         for (const token of [c.t.p1, c.t.w1]) {
           const res = await send(method, path, token, sentBody);
@@ -76,10 +76,10 @@ describe('G6-15 the routes of sending: roles and the other company', () => {
   });
 
   it('G6-15: another company’s CEO gets `404` for a record or a request, lists none, and changes nothing', async () => {
-    const { c, requestId } = await busy();
+    const { c, requestId, version } = await busy();
     const other = await s.company();
     const before = await footprint6(h, c.id);
-    for (const [method, path, body] of routes(c, requestId)) {
+    for (const [method, path, body] of routes(c, requestId, version)) {
       if (!path.includes(c.record) && !path.includes(requestId)) continue;
       const res = await send(method, path, other.t.c1, body);
       expect([path, res.status, res.body.data]).toEqual([path, 404, undefined]);
@@ -93,7 +93,7 @@ describe('G6-15 the routes of sending: roles and the other company', () => {
     const listed = await send('get', '/send-requests', other.t.c1, undefined);
     expect([listed.status, listed.text.includes(requestId)]).toEqual([200, false]);
     // the same id is the other company's own to use
-    expect((await send('post', '/send-requests', other.t.c1, { requestId, all: true })).status).toBeLessThan(300);
+    expect((await send('post', '/send-requests', other.t.c1, { requestId, all: true })).status).toBe(200);
     expect(await footprint6(h, c.id)).toEqual(before);
   });
 });
@@ -103,10 +103,10 @@ const FIELDS = ['apiKey', 'apiSecret', 'clientId', 'clientSecret', 'accessToken'
 
 describe('G6-17 no credential in any body of sending', () => {
   it('G6-17: the CEO `400 CREDENTIALS_NOT_ACCEPTED`, a PM `403`; nothing echoed, stored or logged', async () => {
-    const { c, requestId } = await busy();
+    const { c, requestId, version } = await busy();
     const mark = 'gate-credential-5f21';
     const before = await footprint6(h, c.id);
-    for (const [method, path, body] of routes(c, requestId)) {
+    for (const [method, path, body] of routes(c, requestId, version)) {
       if (method !== 'post') continue;
       for (const field of FIELDS) {
         for (const sentBody of [{ ...body, [field]: mark }, { ...body, more: [{ deeper: { [field]: mark } }] }]) {
@@ -180,7 +180,9 @@ describe('G6-60 Gate 1, application: nothing Accounting does writes a financial 
     const requestId = await s.ask(c);
     await s.a.sweep();
     await s.a.crashing();
-    const all = [...routes(c, requestId), ...records.flatMap((record) => routes({ ...c, record }, randomUUID()).filter(([, p]) => p.includes(record)))];
+    const version = await s.version(c);
+    const all = [...routes(c, requestId, version),
+      ...records.flatMap((record) => routes({ ...c, record }, randomUUID(), version).filter(([, p]) => p.includes(record)))];
     for (const [method, path, body] of all) {
       for (const sentBody of [body, body, body && { ...body, amount: '999.00', recordType: 'revenue', status: 'synced' }]) {
         const res = await send(method, path, c.t.c1, sentBody);
@@ -233,7 +235,7 @@ describe('G6-60 Gate 1, application: nothing Accounting does writes a financial 
     await ok('post /send-requests', '/send-requests', { requestId: randomUUID(), recordIds: [last] });
     await s.a.crashing();
     await ok('post /records/:recordId/retry', `/records/${last}/retry`, {});
-    await ok('post /records/:recordId/held', `/records/${last}/held`, { answer: 'nothing', note: 'Gate answer note' });
+    await ok('post /records/:recordId/held', `/records/${last}/held`, { answer: 'nothing', note: 'Gate answer note', version: await s.version(c, last) });
     await ok('post /do-not-send', '/do-not-send', { recordIds: [last], reason: 'Gate exclusion reason' });
     await ok('post /send-again', '/send-again', { recordIds: [last], reason: 'Gate exclusion reason' });
     await ok('post /providers/:provider/disable', '/providers/simulated/disable', {});

@@ -62,7 +62,8 @@ describe('G6-39 (f) one row, two takers', () => {
 
   it.each([
     ['retry', 'NOT_RETRYABLE', (c: Company) => s.post(`/records/${c.record}/retry`, c.t.c2)],
-    ['held', 'SENDING', (c: Company) => s.answer(c, { answer: 'nothing' }, c.record, c.t.c2)],
+    // the version was read before the claim committed: either refusal is a right one
+    ['held', 'SENDING|RECORD_CHANGED', (c: Company) => s.answer(c, { answer: 'nothing' }, c.record, c.t.c2)],
   ] as const)('G6-39: `%s` against a claim that holds the row: `409 %s`, one attempt, one call, no deadlock', async (_name, code, command) => {
     const c = await s.company();
     await s.ask(c);
@@ -74,7 +75,8 @@ describe('G6-39 (f) one row, two takers', () => {
     asked.catch(() => undefined);
     await s.waiting(2);
     await release();
-    await s.refusedWith(asked, 409, code);
+    const refused = await asked;
+    expect([refused.status, code.split('|').includes(refused.body.error?.code)]).toEqual([409, true]);
     await run;
     expect(await outcomes(c)).toEqual(['accepted']);
     await s.booksHold(c, entryOf(c.w), ['create']);
