@@ -56,6 +56,8 @@ export interface FixtureClient {
 
 export interface Fixture {
   readonly users: OperationalUsers;
+  /** The second company's own people. */
+  readonly otherUsers: OperationalUsers;
   /** The worker assigned to X's and Y's jobs. Name, address, profile label and rate are never shown. */
   readonly crew: SeededUser;
   readonly x: FixtureClient & { readonly archived: FixtureSite & { readonly jobId: string } };
@@ -256,6 +258,7 @@ export async function seedPortalFixture(h: Harness): Promise<Fixture> {
 
   return {
     users: a.users,
+    otherUsers: b.users,
     crew: a.staff.crew,
     x: {
       ...x,
