@@ -4,7 +4,7 @@
  * One `Harness` per gate file: real pools on the test database (owner, `ledger_app`, `ledger_worker`, through
  * `createTestPools()`), the in-memory log capture, the probe kit, this process's key material, and builders for
  * - the full-mode API app (`buildApp`), with the probe modules registered, on a pool of your choice;
- * - an outbox worker (`createTestWorker`), on its OWN `ledger_worker` pool (max 2, as in production), with
+ * - an outbox worker (`createTestWorker`), on its OWN `ledger_worker` pool (max 3, as in production), with
  *   test-sized backoff and the test-only hooks. A worker is never reused after `stop()`.
  *
  * Everything the harness opens is closed by `close()`; call it in `afterAll`, so a gate file leaves no open
@@ -216,7 +216,7 @@ export async function createHarness(options: { modules?: readonly ModuleRegistra
         settings: testDatabase().worker,
         logger: workerLogger,
         expectedRole: 'ledger_worker',
-        max: 2,
+        max: 3,
       });
     const registries = buildRegistries({
       modules: withPlatformStubs(workerOptions.modules ?? options.modules ?? kit.modules),

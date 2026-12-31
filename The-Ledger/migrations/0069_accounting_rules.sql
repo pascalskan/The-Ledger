@@ -59,11 +59,12 @@ BEGIN
       USING ERRCODE = 'insufficient_privilege', CONSTRAINT = TG_NAME;
   END IF;
   IF NEW.provider IS DISTINCT FROM OLD.provider AND (
-    -- Any unsettled send of the row, whichever attempt the row names.
+    -- Any unsettled send of the row, or one called and not yet answered, whichever attempt the row names.
     EXISTS (
       SELECT 1 FROM accounting.sync_attempts AS a
        WHERE a.company_id = OLD.company_id AND a.sync_id = OLD.sync_id
-         AND a.outcome = 'unknown' AND a.settled_as IS NULL AND a.late_outcome IS NULL)
+         AND ((a.outcome = 'unknown' AND a.settled_as IS NULL AND a.late_outcome IS NULL)
+           OR (a.called_at IS NOT NULL AND a.outcome IS NULL)))
     OR NOT (
       -- The row as it was and as it will be: clearing a flag in the same statement frees nothing.
       (OLD.held_state = 'nothing' AND NEW.held_state = 'nothing'

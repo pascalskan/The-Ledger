@@ -1,6 +1,6 @@
 # THE LEDGER — PHASE 6 SPECIFICATION: ACCOUNTING INTEGRATION MODULE
 
-Version: 1.0.3 — December 31, 2026
+Version: 1.0.4 — December 31, 2026
 Status: APPROVED by the owner on December 31, 2026 with every recommendation of §12 (D-52, D-53). Parts 6.1 to 6.3 are built now; part 6.4 later
 Author: backend architect
 Branch: `agent/backend-architect/phase-6-spec`, cut from `backend` at `6d4180f1`
@@ -10,6 +10,7 @@ Depends on: Phases 0 to 5, built and tested. Next free migration: 0066.
 |---|---|
 | 0.1 | First draft |
 | 0.2 | PM rulings on three reviews. An unknown send goes to a person; one command records what the other books hold; only expenses are sent; the worker reads two views and no table; comparison, exceptions and controls are a part that can come later (appendix) |
+| 1.0.4 | PM, while building settings: the sweep and the recording of an answer take the provider lock; how recording survives a long switch; what a switch over 100,000 rows costs |
 | 1.0.3 | PM, after the database review of M1 and M2: evidence only from the send in hand, tighter rules on attempts and provider changes, the first view in cursor order |
 | 1.0.2 | PM, after the review of M1: a new entry never keeps a removed one's id; a row waiting on `send_from` is judged at every sweep; `not_made` with nothing to send is `done`; which answers take an `externalId`; a decision names the provider |
 | 1.0.1 | PM, while building: a late `unknown` says nothing, so it is not stored and changes nothing; who changes which old test |
@@ -173,11 +174,11 @@ A row is **unsettled** (`needs_attention`, `outcome_unknown`) while `attempt_id`
 |---|---|
 | `sync_attempts_frozen` | A change to anything written at insert; a second `outcome`, `late_outcome` or `settled_as`; `not_made` with a `called_at`, any other outcome without one; `called_at` after an outcome; `late_outcome` without an outcome or after `not_made`; `settled_as` on any outcome but `unknown` |
 | `sync_records_held_needs_evidence` | A change of `held_*`, `external_id` or `confirmed_*` unless (a) `confirmed_how = 'provider'` and the attempt `held_attempt_id`, **which is the row's `attempt_id`** and which no person has settled, on a row that was `syncing` or `needs_attention` and still holds what that attempt's `prior` says, has `outcome` or `late_outcome` `accepted` with the same values (`external_id` apart: an accepted `update` or `void` without one keeps the row's; a `create` without one leaves it empty), or (b) the database role is not `ledger_worker` and the result is `by_hand`, `nothing`, or exactly the `prior` of an attempt of this row (the answer `unchanged`) |
-| `sync_records_status_check` | `synced` holding `nothing`; `syncing` without an attempt and a lease; `needs_check` in any other status than `syncing` or `needs_attention`. `ledger_worker` never clears `needs_check` |
-| `sync_records_fixed` | A change of `record_id` or `reference`; of `provider` unless the row holds `nothing`, is not `syncing`, has no unsettled attempt at all and is not `needs_check`; the one exception is a role other than `ledger_worker` restoring the provider of an attempt of this row that was accepted, in time or late, or is unknown (an answer `attempt` or `unchanged`) |
+| `sync_records_status_check` | `synced` holding `nothing`; `syncing` without an attempt and a lease; `needs_check` in any other status than `syncing` or `needs_attention` |
+| `sync_records_fixed` | A change of `record_id` or `reference`; `ledger_worker` clearing `needs_check`; of `provider` unless the row holds `nothing`, is not `syncing`, has no unsettled attempt and none called without an outcome, and is not `needs_check`; the one exception is a role other than `ledger_worker` restoring the provider of an attempt of this row that was accepted, in time or late, or is unknown (an answer `attempt` or `unchanged`) |
 | `providers_simulated_test_only`, the same on attempts | The simulated provider unless `accounting.is_test_database(current_database())`, true only for names ending in `_test`. `simulated` is true exactly for that provider |
 
-**Write order** in one unit: the attempt's `outcome`, `late_outcome` or `settled_as` first; then `held_*`; then `provider`, in a statement of its own. No constraint or trigger names a role of a person.
+**Write order** in one unit: the attempt's `outcome`, `late_outcome` or `settled_as` first; then `held_*`; then `provider`, in a statement of its own when held or flag columns change with it. No constraint or trigger names a role of a person.
 
 ### 3.4 Grants and the two views
 
@@ -326,7 +327,7 @@ The only filler (C6-09). Per company:
 1. **Existing rows are always kept up to date**, whatever the default provider. **New rows** need a default provider that is enabled.
 2. **Recent:** expense entries and corrections approved since the watermark less 15 minutes, in pages of 500, **to the end**. If the run's time (10 s) is spent, the cursor is saved and the next run goes on from it; the watermark moves only when the end is reached.
 3. **Full pass:** the next 500 expense entries from a cursor that goes round all of them. This finds a row committed late with an older time: nothing is lost, only later (100,000 entries, about 3½ hours).
-4. Each record: one unit. Lock its row if any, **then** read the view in a new statement. No row: insert (`ON CONFLICT DO NOTHING`) if there is a default, `approved_on` (UTC day) is on or after `send_from`, and it is not voided. Else apply §4.3. A row the table lets move, holding `nothing`, takes the default provider. The watermark starts at `send_from`.
+4. Each record that may change: one unit. Take the provider lock (shared, §4.8), read the settings, lock its row if any, **then** read the view in a new statement. No row: insert (`ON CONFLICT DO NOTHING`) if there is a default, `approved_on` (UTC day) is on or after `send_from`, and it is not voided. Else apply §4.3. A row the table lets move, holding `nothing`, takes the default provider. The watermark starts at `send_from`.
 
 Each change writes `accounting_sync_queued` or `accounting_sync_queue_changed`. Running twice changes nothing.
 
@@ -341,7 +342,7 @@ Each change writes `accounting_sync_queued` or `accounting_sync_queue_changed`. 
 0. **Lapse.** For each person with an open request who may no longer send: end their requests, `lapsed`.
 1. **Claim (one unit).** Shared provider lock. One eligible row, oldest `queued_at`, `FOR NO KEY UPDATE SKIP LOCKED`. Company active. Read the view in a new statement; store it. Nothing differs → `done`; next row. Operation: held not `present` → `create`; present and voided → `void`; else `update`. The payload is the current values the view gives, a `void`'s too. If the adapter cannot, or it is an `update` or `void` of an entry a person typed (`by_hand`, no `held_attempt_id`, no `external_id`): K, no attempt. Else insert the attempt (with the request's asker), `syncing`, lease 2 minutes.
 2. **Just before the call (one unit).** Lock the row and check: `attempt_id` is still this attempt, it has no outcome, the row is not `needs_check`, the lease is ahead, the company is active, the provider is still enabled, and, unless the mode is `automatic`, the request it was made under is still open (the attempt stores its `request_id`) **and its asker may still send** (else the request lapses). If so set `called_at`, write `accounting_sync_started` and commit, then call. If not, and the attempt has no outcome: `not_made` (§4.3), no entry of a send.
-3. **Record (one unit).** Lock the row. If the attempt already has an outcome: it is a late answer (§4.3). Else write the outcome, then apply the outcomes table of §4.3, reading the view again where it compares.
+3. **Record (one unit).** Lock the row. If the attempt already has an outcome: it is a late answer (§4.3). Else write the outcome, then apply the outcomes table of §4.3, reading the view again where it compares. If the unit cannot get a lock (a provider switch over very many rows), it is tried again until the lease ends: an answer in hand is not lost to a wait.
 
 A company's run has a budget of 30 s and at most 20 sends, and ends after **2 timeouts in a row**.
 
@@ -391,9 +392,11 @@ Exported from its `index.ts`, called with the caller's unit (not ports, not `hum
 
 ### 4.8 Locks
 
-After the acting user, and after Phase 5's 9a and 9b, though nothing here locks a `financial` row (the worker cannot): **10a** advisory lock `accounting.provider:<company>` (shared to claim, for step 2, to ask to send, to retry and to answer; exclusive to change settings, switch a provider or withdraw a request) → **10b** `sync_records` `NKU`, ascending `sync_id`.
+After the acting user, and after Phase 5's 9a and 9b, though nothing here locks a `financial` row (the worker cannot): **10a** advisory lock `accounting.provider:<company>` (shared to sweep a record, to claim, for step 2, to record an answer, to ask to send, to retry and to answer; exclusive to change settings, switch a provider or withdraw a request) → **10b** `sync_records` `NKU`, ascending `sync_id`.
 
 A request's `cutoff` and a row's `queued_at` are both `clock_timestamp()`. A sweep that wrote its row before the CEO asked and committed after is included, although the CEO did not see it; the gap is one short unit.
+
+**Size of a switch.** A new default or a later `sendFrom` changes its rows in one unit, in pages of 1,000: over 100,000 waiting rows about 15 s, during which sweeps and claims wait or try again at their next run. Accepted for so rare an act.
 
 ### 4.9 Who may act
 
