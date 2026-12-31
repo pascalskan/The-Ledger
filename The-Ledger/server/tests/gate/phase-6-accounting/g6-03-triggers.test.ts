@@ -499,6 +499,17 @@ describe('G6-03 `sync_records_fixed`', () => {
     byRule(await as(who, set(r, { provider: 'zoho', needs_check: false })), /^sync_records_/, `${who}: flag cleared in the statement`);
   });
 
+  it.each(WHO)('G6-03: as %s, a send that was called and has no outcome blocks the provider in every state of the row', async (who) => {
+    const r = await seedRecord(h, await books(), 'expense');
+    const id = await seedAttempt(h, r, { called_at: new Date().toISOString() });
+    for (const status of ['pending', 'failed', 'not_needed', 'needs_attention']) {
+      for (const inRow of [null, id]) {
+        await inHand(r, inRow, status);
+        byRule(await as(who, set(r, { provider: 'zoho' })), 'sync_records_fixed', `${who}: ${status}, ${inRow ? 'that' : 'no'} send in hand`);
+      }
+    }
+  });
+
   it.each(WHO)('G6-03: as %s, an unsettled send blocks the provider in every state of the row', async (who) => {
     const r = await seedRecord(h, await books(), 'expense');
     // an accepted send at `xero`, so that the person's way back is tried too
