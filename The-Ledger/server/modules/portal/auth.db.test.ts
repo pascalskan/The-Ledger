@@ -426,6 +426,15 @@ describe("what commits while a password is compared", () => {
     expect(await liveSessions(own)).toBe(0);
   });
 
+  // The account stays active, so only the hash read again under the lock tells.
+  it("a new password set by a link leaves the old one with no session", async () => {
+    const own = await account();
+    const token = await link(own, "reset");
+    during = async () => expect((await setPassword(token)).status).toBe(204);
+    expect(code(await login(own.email))).toEqual([401, "INVALID_CREDENTIALS"]);
+    expect(await liveSessions(own)).toBe(0);
+  });
+
   it("an address change leaves no session", async () => {
     const own = await account();
     during = () => own.change({ email: address() });
