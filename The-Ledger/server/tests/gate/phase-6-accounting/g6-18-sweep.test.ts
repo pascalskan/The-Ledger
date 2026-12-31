@@ -216,8 +216,14 @@ describe('G6-21 twice is once', () => {
     const company = b.w.companyId;
     await enable(g, ceo, day(-1));
     await sweep();
-    await correctedByRoute(g, ceo2, ceo2, b.direct.recordId, { amount: '77.00' });
     const row = (await syncRow(h, company, b.direct.recordId))!;
+    // recorded by hand, so that the correction moves it to waiting again: a change of status is audited (8)
+    await h.ownerQuery(
+      `UPDATE accounting.sync_records SET status = 'synced', held_state = 'present', held_amount = current_amount, held_entry_date = current_entry_date,
+         held_category = current_category, held_sequence = current_sequence, confirmed_how = 'by_hand', confirmed_by = $2, confirmed_at = now()
+       WHERE sync_id = $1`, [row.sync_id, b.w.ceo.userId],
+    );
+    await correctedByRoute(g, ceo2, ceo2, b.direct.recordId, { amount: '77.00' });
     const before = await queued(company);
     const held = await holdRowLock(h, 'SELECT 1 FROM accounting.sync_records WHERE sync_id = $1 FOR UPDATE', [row.sync_id]);
     const both = [sweep(), other()];
@@ -229,6 +235,8 @@ describe('G6-21 twice is once', () => {
     await Promise.all(both);
     expect((await syncRow(h, company, b.direct.recordId))!.current_amount).toBe('77.00');
     expect(await queued(company)).toEqual({ queued: before.queued, changed: before.changed + 1 });
+    expect((await syncRow(h, company, b.direct.recordId))!.status).toBe('pending');
+    expect(await auditEntries(h, company, { type: 'accounting_sync_correction_required' })).toHaveLength(1);
     expect((await syncRows(h, company)).length).toBe(before.queued);
   });
 
@@ -344,12 +352,87 @@ describe('G6-23 settings and the default (without the attempted rows)', () => {
       held_category = current_category, held_sequence = current_sequence, confirmed_how = 'by_hand', confirmed_by = $3, confirmed_at = now()`, [b.w.ceo.userId]);
     await set(dropped, `status = 'not_needed', failure_code = 'before_send_from'`);
     const before = (await syncRow(h, company, held))!;
+    // one that is on the new default already, named in a request of it (1.0.5)
+    const there = await cost(h, b);
+    await seedRecord(h, b, 'direct', { record_id: there, reference: `ledger:${there}`, provider: 'xero' });
+    const theirs = randomUUID();
+    await insert(h, 'accounting.send_requests', {
+      company_id: company, request_id: theirs, provider: 'xero', requested_by: b.w.ceo.userId, scope: 'records', record_count: 1,
+    });
+    await set(there, 'send_request_id = $3', [theirs]);
+    const already = (await syncRow(h, company, there))!;
+    // one that holds an entry and waits to be sent again: waiting rows move, but not this one
+    const corrected = await cost(h, b);
+    await seedRecord(h, b, 'direct', { record_id: corrected, reference: `ledger:${corrected}` });
+    await set(corrected, `held_state = 'present', held_amount = current_amount + 1, held_entry_date = current_entry_date,
+      held_category = current_category, held_sequence = current_sequence, confirmed_how = 'by_hand', confirmed_by = $3, confirmed_at = now()`, [b.w.ceo.userId]);
+    const holding = (await syncRow(h, company, corrected))!;
 
     await good(g, 'post', '/providers/xero/default', ceo);
     expect((await good(g, 'get', '/settings', ceo)).defaultProvider).toBe('xero');
     expect(await syncRow(h, company, waiting)).toMatchObject({ provider: 'xero', status: 'pending', send_request_id: null });
     expect((await syncRow(h, company, dropped))).toMatchObject({ provider: 'xero', status: 'not_needed' });
     expect(await syncRow(h, company, held)).toEqual(before);
+    expect(await syncRow(h, company, there)).toEqual(already);
+    expect(await syncRow(h, company, corrected)).toEqual(holding);
+  });
+});
+
+describe('G6-23 what the lists and the summary say', () => {
+  /** A swept company whose rows the owner then puts into the states of 4.3 that need no send. */
+  async function inEveryState() {
+    const { b, ceo } = await books();
+    const company = b.w.companyId;
+    const added: string[] = [];
+    for (let i = 0; i < 6; i += 1) added.push(await cost(h, b));
+    await enable(g, ceo, day(-1));
+    await sweep();
+    const [retry, hand, stale, dropped, excluded, attention] = added as [string, string, string, string, string, string];
+    const set = (recordId: string, sql: string, values: unknown[] = []) =>
+      h.ownerQuery(`UPDATE accounting.sync_records SET ${sql} WHERE company_id = $1 AND record_id = $2`, [company, recordId, ...values]);
+    const byHand = (amount: string) => `status = 'synced', held_state = 'present', held_amount = ${amount}, held_entry_date = current_entry_date,
+      held_category = current_category, held_sequence = current_sequence, confirmed_how = 'by_hand', confirmed_by = $3, confirmed_at = now()`;
+    await set(retry, `status = 'failed', failure_code = 'gate', attempt_count = 1`);
+    await set(hand, byHand('current_amount'), [b.w.ceo.userId]);
+    await set(stale, byHand('current_amount + 1'), [b.w.ceo.userId]);
+    await set(dropped, `status = 'not_needed', failure_code = 'before_send_from'`);
+    await set(excluded, `excluded_at = now(), excluded_by = $3, exclude_reason = 'Gate exclusion reason'`, [b.w.ceo.userId]);
+    await set(attention, `status = 'needs_attention', failure_code = 'max_retries', attempt_count = 5`);
+    const waiting = b.direct.recordId;
+    return { b, ceo, company, waiting, retry, hand, stale, dropped, excluded, attention };
+  }
+  const shown = async (ceo: string, recordId: string) => good(g, 'get', `/records/${recordId}`, ceo);
+
+  it('G6-23: each record answers its status, and the summary counts them', async () => {
+    const x = await inEveryState();
+    const want: Array<[string, string, boolean]> = [
+      [x.waiting, 'waiting', false], [x.b.expense.recordId, 'waiting', false], [x.retry, 'retry_required', false],
+      [x.hand, 'recorded_by_hand', false], [x.stale, 'recorded_by_hand', true], [x.dropped, 'not_needed', false],
+      [x.excluded, 'do_not_send', false], [x.attention, 'needs_attention', false],
+    ];
+    for (const [id, status, correction] of want) {
+      const r = await shown(x.ceo, id);
+      expect([id, r.accountingStatus, r.correctionRequired, r.blocked]).toEqual([id, status, correction, null]);
+    }
+    const summary = await good(g, 'get', '/summary', x.ceo);
+    expect(summary.counts).toEqual({
+      waiting: 2, sending: 0, sent: 0, recorded_by_hand: 2, retry_required: 1, needs_attention: 1, not_needed: 1, do_not_send: 1,
+    });
+    expect(summary.correctionRequired).toBe(1);
+    expect(Boolean(summary.simulated)).toBe(true);
+  });
+
+  it('G6-23: with the provider off, the waiting and retried rows are `blocked: provider_off`, and one never sent for is not', async () => {
+    const x = await inEveryState();
+    await good(g, 'post', '/providers/simulated/disable', x.ceo);
+    for (const id of [x.waiting, x.retry]) expect([id, (await shown(x.ceo, id)).blocked]).toEqual([id, 'provider_off']);
+    expect((await shown(x.ceo, x.dropped)).blocked).toBeNull();
+  });
+
+  it('G6-23: with the provider off, a row that holds an entry stays with it and is shown `blocked: provider_off` (4.5 g)', async () => {
+    const x = await inEveryState();
+    await good(g, 'post', '/providers/simulated/disable', x.ceo);
+    expect(await shown(x.ceo, x.stale)).toMatchObject({ provider: 'simulated', correctionRequired: true, blocked: 'provider_off' });
   });
 });
 
@@ -361,6 +444,40 @@ describe('G6-18 and G6-19 on the settings and provider routes', () => {
     const before = await footprint6(h, w.companyId);
     await enable(g, t.c2);
     expect(await footprint6(h, w.companyId)).toEqual(before);
+  });
+
+  it('G6-19 route: another `sendFrom` than the one set is `400` and writes nothing, the provider on or off', async () => {
+    const { w, t } = await company6(h);
+    await enable(g, t.c1, day(-5));
+    const refused = async (label: string) => {
+      const before = await footprint6(h, w.companyId);
+      for (const sendFrom of [day(-6), day(-4)]) {
+        const res = await acct(g, 'post', '/providers/simulated/enable', t.c1, { sendFrom });
+        expect([label, sendFrom, res.status]).toEqual([label, sendFrom, 400]);
+      }
+      expect(await footprint6(h, w.companyId)).toEqual(before);
+    };
+    await refused('on');
+    await enable(g, t.c1, day(-5));
+    await good(g, 'post', '/providers/simulated/disable', t.c1);
+    await refused('off');
+    await enable(g, t.c1, day(-5));
+  });
+
+  it.each(['enable', 'default'] as const)('G6-19: a default set by `%s` where there was none restarts the sweep from `sendFrom`', async (by) => {
+    const { b, ceo } = await books();
+    const company = b.w.companyId;
+    await enable(g, ceo, day(-30));
+    await insert(h, 'accounting.providers', { company_id: company, provider: 'xero', enabled: true, changed_by: b.w.ceo.userId, changed_at: at(0) });
+    await sweep();
+    await sweep();
+    await good(g, 'post', '/providers/simulated/disable', ceo);
+    const started = Date.parse(`${day(-30)}T00:00:00Z`);
+    expect((await state(company))!.mark.getTime()).toBeGreaterThan(started + 86_400_000);
+    if (by === 'enable') await enable(g, ceo);
+    else await good(g, 'post', '/providers/xero/default', ceo);
+    const restarted = (await state(company))!;
+    expect([restarted.mark.getTime() <= started + 86_400_000, restarted.cursor]).toEqual([true, null]);
   });
 
   it('G6-18 route: `sendFrom` moved later drops the never-attempted rows before it, and only those, the count audited', async () => {
