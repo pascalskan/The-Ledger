@@ -380,21 +380,25 @@ describe("settings", () => {
 
   it("two first saves at once: one is saved and the other is told it changed", async () => {
     const of = await company();
+    // Two people: one person's commands already take turns on their own user row.
+    const second = await user(of.companyId, "ceo");
     let both: Promise<[number, string | undefined][]>;
     let finished = false;
     await pools.owner.inTransaction(async (client) => {
-      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
-        `accounting.provider:${of.companyId}`,
-      ]);
+      // Reads go on and writes wait, so both commands are under way together whatever the module locks.
+      await client.query("LOCK TABLE accounting.settings IN EXCLUSIVE MODE");
       both = Promise.all(
-        [15, 30].map(async (retryMinutes) => {
-          const res = await call(of.ceo, "put", "/settings", body(0, { retryMinutes }));
+        [
+          [of.ceo, 15] as const,
+          [second, 30] as const,
+        ].map(async ([who, retryMinutes]) => {
+          const res = await call(who, "put", "/settings", body(0, { retryMinutes }));
           return [res.status, res.body.error?.code] as [number, string | undefined];
         }),
       );
       void both.then(() => (finished = true));
       await new Promise((resolve) => setTimeout(resolve, 700));
-      expect(finished, "both commands wait for the provider lock").toBe(false);
+      expect(finished).toBe(false);
     });
     expect((await both!).sort()).toEqual([
       [200, undefined],
@@ -508,6 +512,8 @@ describe("providers", () => {
       await row(of, { status: "syncing", attempt: "refused", columns: { leased_until: "2027-01-01T00:00:00Z" } }),
       await row(of, { status: "needs_attention", attempt: "unknown", columns: { failure_code: "outcome_unknown" } }),
       await row(of, { status: "needs_attention", columns: { needs_check: true, failure_code: "late_answer" } }),
+      // Unsettled on a send the row does not name: nothing of it changes, not its count or request either.
+      await row(of, { attempt: "unknown", columns: { attempt_id: null, attempt_count: 2, send_request_id: requestId } }),
       await row(of, { provider: "simulated" }),
     ];
     const kept = await Promise.all(staying.map(stateOf));

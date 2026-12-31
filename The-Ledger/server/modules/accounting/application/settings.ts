@@ -61,7 +61,6 @@ export function createSettingsUseCases(deps: Dependencies) {
         }
 
         const saved: Settings = { ...stored, ...wanted, version: stored.version + 1 };
-        // Written before the rows are touched, so that whoever waits for this row reads the new date.
         await deps.settings.write(uow, saved, userId);
         let notNeeded = 0;
         const sendFrom = saved.sendFrom;
