@@ -39,6 +39,8 @@ const logged: string[] = [];
 const compared: string[] = [];
 /** Run inside the next compare or hash, with no database lock held. */
 let during: (() => Promise<unknown>) | undefined;
+/** Given the next link's insert, to send when it chooses. */
+let atLinkInsert: ((send: () => void) => void) | undefined;
 let stopRecording: (() => void) | undefined;
 let recording: Promise<unknown>;
 
@@ -103,6 +105,12 @@ beforeAll(async () => {
     () => new Promise<void>((resolve) => (stopRecording = resolve)),
     (statement) => {
       sent.push(statement.values);
+      const take = atLinkInsert;
+      if (take !== undefined && /insert into "portal"\."password_tokens"/i.test(statement.text)) {
+        atLinkInsert = undefined;
+        take(() => statement.send());
+        return true;
+      }
       return false;
     },
   );
@@ -851,7 +859,6 @@ const liveLinks = async (of: Account) =>
 
 it("leaves no link alive when a reset arrives while the worker stores one", async () => {
   const own = await account({ invited: true });
-  await link(own, "invitation");
   const worker = buildRegistries({
     modules: [createIdentityModule(), tenantModule, createPortalModule()],
     process: "worker",
@@ -863,8 +870,9 @@ it("leaves no link alive when a reset arrives while the worker stores one", asyn
     emailTransport: { send: async () => undefined },
   });
   const { subscriber } = worker.subscribers.subscribersFor("PortalPasswordLinkRequested").find(({ module }) => module === "portal")!;
-  // The worker stops at the old link's row: after its last read, before its own link is written.
-  const release = await hold("SELECT 1 FROM portal.password_tokens WHERE account_id = $1 FOR UPDATE", [own.accountId]);
+  // The worker stops at its own link's insert: after its last read, with no link of the account live,
+  // so that only the lock keeps the reset from running through before it.
+  const stopped = new Promise<() => void>((resolve) => (atLinkInsert = resolve));
   const delivering = worker.runner.run("portal", createSystemContext(own.companyId, "outbox-worker"), (uow) =>
     subscriber.handle(
       {
@@ -882,10 +890,11 @@ it("leaves no link alive when a reset arrives while the worker stores one", asyn
       uow,
     ),
   );
-  await waiting(1);
+  const send = await stopped;
   const resetting = own.command("/reset-password").then(() => undefined);
-  await waiting(2);
-  await release();
+  // It waits for the worker; were it not held, it would be done here.
+  await Promise.race([resetting, waiting(1)]);
+  send();
   await Promise.all([delivering, resetting]);
   expect(await liveLinks(own)).toBe(0);
 });
