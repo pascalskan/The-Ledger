@@ -1,0 +1,771 @@
+import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { crc32, deflateSync } from "node:zlib";
+import supertest from "supertest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  buildRegistries,
+  createApiApp,
+  createLogger,
+  createTestFileStorage,
+  createTestPools,
+  importAuthKeys,
+  loadApiConfig,
+  noProviderEmailTransport,
+  readTestDatabaseInputs,
+  seedCompanies,
+  signPlatformToken,
+  signPortalToken,
+  type AuthKeys,
+  type FileStorage,
+  type TestPools,
+} from "../../platform/testing/index";
+import { incomingFileKey, storedFileKey } from "../../platform";
+import { statementsDuring } from "../../scripts/tenant-statement-spy";
+import { createIdentityModule } from "../identity";
+import { operationalModule } from "../operational";
+import { createReviewCentreModule, type UsageCatalogue } from "../review_centre";
+import { tenantModule } from "../tenant";
+import { createPortalModule } from "./index";
+
+// UC6a-08 and UC6a-12 for documents (Phase 6a spec §3.3, §4.4, §4.5) through the real routes,
+// database, port and file store. Pictures are built by hand, with something planted wherever it
+// could be carried. Reports are seeded and decided as the owner.
+
+const usageCatalogue: UsageCatalogue = {
+  resolveStock: async () => [],
+  resolveAssets: async () => [],
+  describeUsage: async () => ({ stock: [], assets: [] }),
+  suggestStockLocations: async () => [],
+  judgeNamedLocations: async () => null,
+};
+
+// --- pictures ---
+
+const bytes = (...parts: (Buffer | string | number[])[]) =>
+  Buffer.concat(parts.map((p) => (typeof p === "string" ? Buffer.from(p, "latin1") : Buffer.from(p))));
+const u16 = (n: number) => [n >> 8, n & 255];
+const seg = (marker: number, ...data: (Buffer | string | number[])[]) => {
+  const body = bytes(...data);
+  return bytes([0xff, marker], u16(body.length + 2), body);
+};
+const PHOTO = bytes(
+  [0xff, 0xd8],
+  seg(0xe0, "JFIF\0", [1, 1, 1], u16(300), u16(300), [0, 0], "SECRET-thumbnail"),
+  seg(0xe1, "http://ns.adobe.com/xap/1.0/\0<x>SECRET-xmp GPS 51.5N</x>"),
+  seg(0xfe, "SECRET-comment"),
+  seg(0xdb, [0], Array<number>(64).fill(7)),
+  seg(0xc0, [8], u16(8), u16(8), [1], [1, 0x11, 0]),
+  seg(0xc4, [0x00, 1, ...Array<number>(15).fill(0), 0]),
+  seg(0xda, [1], [1, 0], [0, 63, 0]),
+  [0x12, 0x34],
+  [0xff, 0xd9],
+  "SECRET-motion-video",
+);
+const chunk = (type: string, data: Buffer | string | number[] = []) => {
+  const body = bytes(type, data);
+  const out = Buffer.alloc(body.length + 8);
+  out.writeUInt32BE(body.length - 4, 0);
+  body.copy(out, 4);
+  out.writeUInt32BE(crc32(body), out.length - 4);
+  return out;
+};
+const PNG = bytes(
+  [0x89], "PNG\r\n", [0x1a, 0x0a],
+  chunk("IHDR", [0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0]),
+  chunk("tEXt", "Comment\0SECRET-png"),
+  chunk("IDAT", deflateSync(Buffer.from([0, 0]))),
+  chunk("IEND"),
+);
+const BROKEN = bytes([0xff, 0xd8, 0xff, 0xe0, 0x00], "not a picture at all");
+
+// --- the application ---
+
+let pools: TestPools;
+let auth: AuthKeys;
+let app: ReturnType<typeof createApiApp>;
+let root: string;
+let disk: FileStorage;
+/** What a test lets happen between a picture's copy and the unit that names it. */
+let afterCopy: () => Promise<unknown> = async () => {};
+const copies: string[] = [];
+const removed: string[] = [];
+const sent: unknown[][] = [];
+let stopRecording: (() => void) | undefined;
+let recording: Promise<unknown>;
+
+beforeAll(async () => {
+  pools = createTestPools();
+  const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const config = loadApiConfig(
+    {
+      NODE_ENV: "test",
+      LEDGER_APP_DATABASE_URL: readTestDatabaseInputs().appTestUrl,
+      JWT_PRIVATE_KEY: pair.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+      JWT_PUBLIC_KEY: pair.publicKey.export({ type: "spki", format: "pem" }).toString(),
+      PORTAL_JWT_SECRET: randomBytes(48).toString("base64"),
+      APP_ORIGIN: "http://localhost:5000",
+      TWO_FACTOR_KEYS: `k1:${randomBytes(32).toString("base64")}`,
+    },
+    { appDir: os.tmpdir() },
+  );
+  if (config.mode !== "full") throw new Error("the API tests need full mode");
+  auth = await importAuthKeys(config);
+  const logger = createLogger({ service: "api", level: "fatal" });
+  root = mkdtempSync(path.join(os.tmpdir(), "ledger-shares-"));
+  const store = createTestFileStorage({ root });
+  disk = store;
+  app = createApiApp({
+    config,
+    logger,
+    db: pools.app,
+    auth,
+    registries: buildRegistries({
+      fileStorage: {
+        ...store,
+        copyWithoutMetadata: async (from, to, type) => {
+          copies.push(to);
+          const made = await store.copyWithoutMetadata(from, to, type);
+          await afterCopy();
+          return made;
+        },
+        delete: async (key) => {
+          removed.push(key);
+          await store.delete(key);
+        },
+      },
+      modules: [
+        createIdentityModule({ provideCeoReentry: true }),
+        tenantModule,
+        operationalModule,
+        createReviewCentreModule({ usageCatalogue, requireApprovalEffects: false }),
+        createPortalModule(),
+      ],
+      process: "api",
+      pool: pools.app,
+      logger,
+      nodeEnv: "test",
+      defaultLockTimeoutMs: 3000,
+      tokenKeys: auth.platform,
+      portalTokenKey: auth.portal,
+      twoFactorKeys: config.twoFactorKeys,
+      appOrigin: "http://localhost:5000",
+      emailTransport: noProviderEmailTransport,
+    }),
+  });
+  recording = statementsDuring(
+    pools.app,
+    () => new Promise<void>((resolve) => (stopRecording = resolve)),
+    (statement) => {
+      sent.push(statement.values);
+      return false;
+    },
+  );
+});
+afterAll(async () => {
+  stopRecording?.();
+  await recording;
+  await pools.end();
+  rmSync(root, { recursive: true, force: true });
+});
+
+async function owner<T = Record<string, unknown>>(text: string, values: unknown[] = []): Promise<T[]> {
+  return pools.owner.withClient(async (client) => (await client.query(text, values)).rows as T[]);
+}
+
+type Role = "ceo" | "pm" | "worker";
+type Person = { readonly companyId: string; readonly userId: string; readonly role: Role };
+type Portal = { readonly companyId: string; readonly accountId: string; readonly clientId: string; readonly sessionId: string };
+
+async function call(who: Person, method: "get" | "post", route: string, body?: object) {
+  const sid = randomUUID();
+  await owner(
+    `INSERT INTO identity.sessions (session_id, company_id, user_id, tenant_lifecycle_version, absolute_expires_at)
+     SELECT $1, $2, $3, lifecycle_version, now() + interval '1 hour' FROM tenant.companies WHERE company_id = $2`,
+    [sid, who.companyId, who.userId],
+  );
+  const token = await signPlatformToken(
+    { sub: who.userId, company_id: who.companyId, role: who.role, email: "x@example.invalid", sid },
+    auth.platform,
+  );
+  const request = supertest(app)[method](`/api/v1${route}`).set("Authorization", `Bearer ${token}`);
+  return body === undefined ? request : request.send(body);
+}
+
+async function portalCall(who: Portal, method: "get" | "post", route: string) {
+  const token = await signPortalToken(
+    { sub: who.accountId, company_id: who.companyId, client_id: who.clientId, role: "client", sid: who.sessionId },
+    auth.portal,
+  );
+  return supertest(app)[method](`/portal/v1${route}`).set("Authorization", `Bearer ${token}`);
+}
+
+async function ok(who: Person, route: string, body: object, status = 201) {
+  const res = await call(who, "post", route, body);
+  expect([route, res.status, res.body.error]).toEqual([route, status, undefined]);
+  return res.body.data;
+}
+
+async function user(companyId: string, role: Role, name: string): Promise<Person> {
+  const userId = randomUUID();
+  await owner(
+    `INSERT INTO identity.users (company_id, user_id, display_name, status, activated_at)
+     VALUES ($1, $2, $3, 'active', now())`,
+    [companyId, userId, name],
+  );
+  await owner("INSERT INTO identity.user_roles (company_id, user_id, role) VALUES ($1, $2, $3)", [companyId, userId, role]);
+  return { companyId, userId, role };
+}
+
+async function portalOf(companyId: string, clientId: string, createdBy: string, status = "active"): Promise<Portal> {
+  const [accountId, sessionId] = [randomUUID(), randomUUID()];
+  await owner(
+    `INSERT INTO portal.accounts (account_id, company_id, client_id, email, contact_name, status, created_by)
+     VALUES ($1, $2, $3, $4, 'Cleo Client', $5, $6)`,
+    [accountId, companyId, clientId, `${accountId}@example.com`, status, createdBy],
+  );
+  await owner(
+    `INSERT INTO portal.sessions (session_id, company_id, account_id, absolute_expires_at, lifecycle_version, client_switch_offs)
+     SELECT $1, $2, $3, now() + interval '1 day', 1, switch_offs FROM operational.clients WHERE client_id = $4`,
+    [sessionId, companyId, accountId, clientId],
+  );
+  return { companyId, accountId, clientId, sessionId };
+}
+
+/** A company: two managers, a worker, two clients with a portal account each. */
+async function world() {
+  const companyId = randomUUID();
+  await seedCompanies(pools.owner, companyId);
+  const ceo = await user(companyId, "ceo", "Cara");
+  const [pm, otherPm, worker] = [
+    await user(companyId, "pm", "Pat"),
+    await user(companyId, "pm", "Omar"),
+    await user(companyId, "worker", "Wes"),
+  ];
+  await ok(ceo, "/workers", { userId: worker.userId, classification: "employee", rate: "7391.17" });
+  const client = async (name: string) => {
+    const clientId = randomUUID();
+    await ok(ceo, "/clients", { clientId, name });
+    return clientId;
+  };
+  const site = async (clientId: string, name: string, manager: Person) => {
+    const siteId = randomUUID();
+    await ok(ceo, "/sites", {
+      siteId, clientId, name, siteType: "office", assignedPmId: manager.userId,
+      address: { street: "1 High Street", city: "Leeds", postcode: "LS1 1AA", country: "GB" },
+    });
+    return siteId;
+  };
+  let day = 0;
+  const job = async (clientId: string, siteId: string, manager: Person, title = "Rewire") => {
+    const jobId = randomUUID();
+    day += 1;
+    await ok(ceo, "/jobs", {
+      jobId, siteId, clientId, title, assignedPmId: manager.userId,
+      scheduledDate: new Date(Date.UTC(2031, 0, 1) + day * 86_400_000).toISOString().slice(0, 10),
+    });
+    await ok(manager, `/jobs/${jobId}/assignments`, { workerId: worker.userId });
+    await owner("UPDATE operational.jobs SET status = 'scheduled', updated_at = now() WHERE job_id = $1", [jobId]);
+    return jobId;
+  };
+  const [acme, other] = [await client("Acme"), await client("Other")];
+  const [depot, yard, theirs] = [
+    await site(acme, "Depot", pm),
+    await site(acme, "Yard", pm),
+    await site(other, "Theirs", pm),
+  ];
+  const live = await job(acme, depot, pm);
+  return {
+    companyId, ceo, pm, otherPm, worker, acme, other, depot, yard, theirs, live, job,
+    client: await portalOf(companyId, acme, ceo.userId),
+    otherClient: await portalOf(companyId, other, ceo.userId),
+  };
+}
+type World = Awaited<ReturnType<typeof world>>;
+
+/** A real object in the store, put there the way an upload is. */
+async function stored(companyId: string, content: Buffer, type: "image/jpeg" | "image/png") {
+  const incoming = incomingFileKey(companyId, randomUUID());
+  const signed = await disk.signUpload(incoming, type, content.length);
+  expect((await supertest(app).put(signed.url).set({ "Content-Type": type }).send(content)).status).toBe(204);
+  const key = storedFileKey(companyId, randomUUID());
+  expect(await disk.copy(incoming, key)).toBe(true);
+  return key;
+}
+
+const download = async (url: string) => {
+  const res = await supertest(app).get(url).buffer(true).parse((response, done) => {
+    const parts: Buffer[] = [];
+    response.on("data", (part: Buffer) => parts.push(part));
+    response.on("end", () => done(null, Buffer.concat(parts)));
+  });
+  return res;
+};
+
+let hoursAgo = 1;
+type Status = "pending_review" | "approved" | "rejected" | "withdrawn";
+interface Seed {
+  readonly status?: Status;
+  readonly jobId?: string;
+  readonly summary?: string;
+}
+
+/** A report of a shift with two observations and a photo of each kind given. */
+async function report(w: World, { status = "approved", jobId = w.live, summary = "Rewired the hall" }: Seed = {}) {
+  hoursAgo += 2;
+  const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+  const shiftId = randomUUID();
+  await ok(w.worker, "/workers/me/shifts", {
+    shiftId, jobId, startedAt: ago(hoursAgo), endedAt: ago(hoursAgo - 1), breakMinutes: 0, offlineQueued: false,
+  });
+  const id = randomUUID();
+  const photos = {
+    jpeg: { fileId: randomUUID(), type: "image/jpeg" as const, key: await stored(w.companyId, PHOTO, "image/jpeg"), size: PHOTO.length },
+    png: { fileId: randomUUID(), type: "image/png" as const, key: await stored(w.companyId, PNG, "image/png"), size: PNG.length },
+    broken: { fileId: randomUUID(), type: "image/jpeg" as const, key: await stored(w.companyId, BROKEN, "image/jpeg"), size: BROKEN.length },
+  };
+  await pools.owner.inTransaction(async (client) => {
+    await client.query(
+      `INSERT INTO review.submissions (company_id, submission_id, submission_type, job_id, submitter_id, shift_id, requires_ceo)
+       VALUES ($1, $2, 'report', $3, $4, $5, false)`,
+      [w.companyId, id, jobId, w.worker.userId, shiftId],
+    );
+    await client.query("INSERT INTO review.report_submissions (company_id, submission_id, work_summary) VALUES ($1, $2, $3)", [
+      w.companyId, id, summary,
+    ]);
+    await client.query(
+      `INSERT INTO review.report_qa_observations (company_id, submission_id, observation_no, observation_type, description)
+       VALUES ($1, $2, 1, 'defect', 'Cracked cover'), ($1, $2, 2, 'safety', 'Loose rail')`,
+      [w.companyId, id],
+    );
+    let position = 0;
+    for (const photo of Object.values(photos)) {
+      position += 1;
+      await client.query(
+        `INSERT INTO review.files (company_id, file_id, submission_id, purpose, position, content_type, byte_size, uploaded_by)
+         VALUES ($1, $2, $3, 'report_photo', $4, $5, $6, $7)`,
+        [w.companyId, photo.fileId, id, position, photo.type, photo.size, w.worker.userId],
+      );
+      await client.query("UPDATE review.files SET storage_key = $2, uploaded_at = now() WHERE file_id = $1", [
+        photo.fileId, photo.key,
+      ]);
+    }
+    if (status === "withdrawn") {
+      await client.query("UPDATE review.submissions SET status = 'withdrawn', withdrawn_at = now() WHERE submission_id = $1", [id]);
+    } else if (status !== "pending_review") {
+      await client.query("UPDATE review.submissions SET opened_at = now(), opened_by = $2 WHERE submission_id = $1", [id, w.pm.userId]);
+      await client.query(
+        "UPDATE review.submissions SET status = $2, decided_at = now(), decided_by = $3 WHERE submission_id = $1",
+        [id, status, w.pm.userId],
+      );
+      if (status === "rejected") {
+        await client.query("INSERT INTO review.rejections (company_id, submission_id, reason) VALUES ($1, $2, 'Not what was done')", [
+          w.companyId, id,
+        ]);
+      }
+    }
+  });
+  return { id, ...photos };
+}
+
+const summaryShare = (submissionId: string, change: Record<string, unknown> = {}) => ({
+  kind: "report_summary", submissionId, correctionNo: 0, observationLines: [2], title: "Hall visit",
+  category: "work_report", ...change,
+});
+const photoShare = (fileId: string, change: Record<string, unknown> = {}) => ({
+  kind: "report_photo", fileId, title: "The hall", category: "site_photo", ...change,
+});
+const share = (who: Person, body: object) => call(who, "post", "/client-portal/shares", body);
+const shared = (who: Person, body: object) => ok(who, "/client-portal/shares", body);
+const revoke = (who: Person, shareId: string) => call(who, "post", `/client-portal/shares/${shareId}/revoke`);
+const correct = (w: World, id: string, after: number, value: string) =>
+  ok(w.pm, `/review-centre/submissions/${id}/corrections`, {
+    correctionId: randomUUID(), afterCorrectionNo: after, reason: "Put right after a visit",
+    changes: [{ field: "workSummary", value }],
+  });
+const code = (res: { status: number; body: { error?: { code?: string } } }) => [res.status, res.body.error?.code];
+const sharesOf = async (companyId: string) =>
+  Number((await owner<{ n: string }>("SELECT count(*) AS n FROM portal.document_shares WHERE company_id = $1", [companyId]))[0]!.n);
+
+// An audit entry sends its type second, its source type fifth and source sixth; an event its type
+// second, its source type sixth, its source seventh and its payload ninth.
+const audits = (shareId: string) => sent.filter((v) => v[4] === "DocumentShare" && v[5] === shareId);
+const events = (shareId: string) =>
+  sent.filter((v) => v[5] === "DocumentShare" && v[6] === shareId).map((v) => [v[1], JSON.parse(String(v[8]))]);
+
+/** Holds `statement`'s locks in a transaction while `work` runs and `during` is done in it. */
+async function whileHolding<T>(
+  statement: [string, unknown[]],
+  work: () => Promise<T>,
+  during: [string, unknown[]][] = [],
+): Promise<T> {
+  let pending!: Promise<T>;
+  await pools.owner.inTransaction(async (client) => {
+    await client.query(statement[0], statement[1]);
+    pending = work();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    for (const [text, values] of during) await client.query(text, values);
+  });
+  return pending;
+}
+
+const lockJob = (jobId: string): [string, unknown[]] => [
+  "SELECT 1 FROM operational.jobs WHERE job_id = $1 FOR UPDATE",
+  [jobId],
+];
+
+describe("sharing a report's summary", () => {
+  it("copies the text and the chosen observations, and records it without them", async () => {
+    const w = await world();
+    const r = await report(w);
+    const made = await shared(w.pm, summaryShare(r.id));
+    expect(made).toStrictEqual({
+      shareId: expect.any(String), kind: "report_summary", category: "work_report", title: "Hall visit",
+      status: "active", client: { clientId: w.acme, name: "Acme" }, site: { siteId: w.depot, name: "Depot" },
+      job: { jobId: w.live, title: "Rewire" }, submissionId: r.id, contentType: null, sizeBytes: null,
+      sharedAt: expect.any(String), sharedBy: { userId: w.pm.userId, name: "Pat" }, revoked: null, correctedSince: false,
+    });
+    const detail = await portalCall(w.client, "get", `/documents/${made.shareId}`);
+    expect(detail.body.data).toStrictEqual({
+      shareId: made.shareId, title: "Hall visit", category: "work_report", site: { siteId: w.depot, name: "Depot" },
+      job: { jobId: w.live, title: "Rewire" }, sharedAt: made.sharedAt, contentType: null, sizeBytes: null,
+      workSummary: "Rewired the hall", observations: [{ type: "safety", description: "Loose rail" }],
+    });
+    const list = await portalCall(w.client, "get", "/documents");
+    const { workSummary: _summary, observations: _observations, ...row } = detail.body.data;
+    expect(list.body.data).toStrictEqual([row]);
+    // A summary has no file.
+    expect(code(await portalCall(w.client, "post", `/documents/${made.shareId}/download`))).toEqual([404, "NOT_FOUND"]);
+
+    const entries = audits(made.shareId);
+    expect(entries.map((v) => v[1]).sort()).toEqual(["client_viewed_document", "document_shared_with_client"]);
+    expect(events(made.shareId)).toEqual([
+      ["DocumentSharedWithClient", { shareId: made.shareId, clientId: w.acme, kind: "report_summary", jobId: w.live }],
+    ]);
+    const written = JSON.stringify([entries, events(made.shareId)]);
+    expect(written).toContain(r.id);
+    for (const text of ["Hall visit", "Rewired", "Loose rail"]) expect(written).not.toContain(text);
+  });
+
+  it("is refused for a report not approved, a job not the actor's or not visible, and a source sent", async () => {
+    const w = await world();
+    for (const status of ["pending_review", "rejected", "withdrawn"] as const) {
+      const r = await report(w, { status });
+      expect(code(await share(w.ceo, summaryShare(r.id)))).toEqual([422, "NOT_SHAREABLE"]);
+      expect(code(await share(w.ceo, photoShare(r.jpeg.fileId)))).toEqual([422, "NOT_SHAREABLE"]);
+    }
+    const r = await report(w);
+    for (const who of [w.otherPm, w.worker]) {
+      expect((await share(who, summaryShare(r.id))).status).toBe(403);
+      expect((await share(who, photoShare(r.jpeg.fileId))).status).toBe(403);
+    }
+    for (const extra of [{ clientId: w.acme }, { siteId: w.depot }, { jobId: w.live }, { observationLines: [1, 1] }]) {
+      expect((await share(w.ceo, summaryShare(r.id, extra))).status).toBe(400);
+    }
+    expect((await share(w.ceo, summaryShare(r.id, { observationLines: [3] }))).status).toBe(400);
+    expect((await share(w.ceo, summaryShare(r.id, { title: " " }))).status).toBe(400);
+    expect(code(await share(w.ceo, summaryShare(randomUUID())))).toEqual([422, "NOT_SHAREABLE"]);
+    expect(code(await share(w.ceo, summaryShare(r.id, { correctionNo: 1 })))).toEqual([409, "CONTENT_CHANGED"]);
+    await owner(
+      "UPDATE operational.jobs SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancellation_reason = 'x' WHERE job_id = $1",
+      [w.live, w.ceo.userId],
+    );
+    expect(code(await share(w.pm, summaryShare(r.id)))).toEqual([422, "NOT_SHAREABLE"]);
+    expect(code(await share(w.ceo, photoShare(r.jpeg.fileId)))).toEqual([422, "NOT_SHAREABLE"]);
+    expect(await sharesOf(w.companyId)).toBe(0);
+    expect(copies.filter((key) => key.startsWith(w.companyId))).toEqual([]);
+  });
+
+  it("is refused where a correction has overtaken the preview, and keeps its copy through later ones", async () => {
+    const w = await world();
+    const r = await report(w);
+    await correct(w, r.id, 0, "Rewired the hall and stair");
+    expect(code(await share(w.pm, summaryShare(r.id)))).toEqual([409, "CONTENT_CHANGED"]);
+    const made = await shared(w.pm, summaryShare(r.id, { correctionNo: 1, observationLines: [] }));
+    const before = (await portalCall(w.client, "get", `/documents/${made.shareId}`)).body.data;
+    expect([before.workSummary, before.observations]).toEqual(["Rewired the hall and stair", []]);
+    await correct(w, r.id, 1, "Something else entirely");
+    expect((await portalCall(w.client, "get", `/documents/${made.shareId}`)).body.data).toStrictEqual(before);
+    const staff = await call(w.ceo, "get", "/client-portal/shares");
+    expect(staff.body.data.map((s: { correctedSince: boolean }) => s.correctedSince)).toEqual([true]);
+    expect(JSON.stringify((await portalCall(w.client, "get", "/documents")).body)).not.toContain("corrected");
+  });
+
+  it("sees a correction and a new manager committed while it waits for the job's lock", async () => {
+    const w = await world();
+    const r = await report(w);
+    const overtaken = await whileHolding(lockJob(w.live), () => share(w.pm, summaryShare(r.id)), [
+      [
+        `INSERT INTO review.item_corrections (correction_id, company_id, submission_id, correction_no, corrected_by, reason, changes)
+         VALUES ($1, $2, $3, 1, $4, 'Put right after a visit', '[{"field":"workSummary","value":"New"}]')`,
+        [randomUUID(), w.companyId, r.id, w.ceo.userId],
+      ],
+    ]);
+    expect(code(overtaken)).toEqual([409, "CONTENT_CHANGED"]);
+    const moved = await whileHolding(lockJob(w.live), () => share(w.pm, summaryShare(r.id, { correctionNo: 1 })), [
+      ["UPDATE operational.jobs SET assigned_pm_id = $2, updated_at = now() WHERE job_id = $1", [w.live, w.otherPm.userId]],
+    ]);
+    expect(moved.status).toBe(403);
+    expect(await sharesOf(w.companyId)).toBe(0);
+  });
+});
+
+describe("sharing a photo", () => {
+  it("copies it to a new object without its metadata and leaves the original", async () => {
+    const w = await world();
+    const r = await report(w);
+    for (const [photo, type] of [[r.jpeg, "image/jpeg"], [r.png, "image/png"]] as const) {
+      const made = await shared(w.pm, photoShare(photo.fileId));
+      expect([made.contentType, made.submissionId, made.correctedSince]).toEqual([type, r.id, false]);
+      const link = await portalCall(w.client, "post", `/documents/${made.shareId}/download`);
+      expect(link.status).toBe(200);
+      const life = new Date(link.body.data.expiresAt).getTime() - Date.now();
+      expect(life).toBeGreaterThan(30_000);
+      expect(life).toBeLessThanOrEqual(61_000);
+      const file = await download(link.body.data.url);
+      expect(file.status).toBe(200);
+      expect((file.body as Buffer).length).toBe(made.sizeBytes);
+      expect((file.body as Buffer).includes("SECRET")).toBe(false);
+      const [row] = await owner<{ storage_key: string }>("SELECT storage_key FROM portal.document_shares WHERE share_id = $1", [made.shareId]);
+      expect(row!.storage_key).not.toBe(photo.key);
+      expect(row!.storage_key).not.toContain(made.shareId);
+      const original = await download((await disk.signDownload(photo.key, type)).url);
+      expect((original.body as Buffer).includes("SECRET")).toBe(true);
+      expect(audits(made.shareId).filter((v) => v[1] === "client_viewed_document").map((v) => JSON.stringify(v))[0]).toContain("downloaded");
+      const answers = JSON.stringify([
+        made, link.body.data.expiresAt, (await portalCall(w.client, "get", `/documents/${made.shareId}`)).body,
+      ]);
+      for (const hidden of [row!.storage_key, photo.key]) expect(answers).not.toContain(hidden);
+    }
+  });
+
+  it("refuses a broken file and leaves nothing behind", async () => {
+    const w = await world();
+    const r = await report(w);
+    expect(code(await share(w.pm, photoShare(r.broken.fileId)))).toEqual([422, "NOT_SHAREABLE"]);
+    expect(await sharesOf(w.companyId)).toBe(0);
+    const made = copies.filter((key) => key.startsWith(w.companyId));
+    expect(made).toHaveLength(1);
+    expect(await disk.inspect(made[0]!)).toBeNull();
+  });
+
+  it("checks again after the copy, holding no lock while the picture is processed", async () => {
+    const w = await world();
+    const r = await report(w);
+    const changes = [
+      ["UPDATE operational.jobs SET assigned_pm_id = $2, updated_at = now() WHERE job_id = $1", [w.live, w.otherPm.userId], 403],
+      [
+        "UPDATE operational.jobs SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancellation_reason = 'x' WHERE job_id = $1",
+        [w.live, w.ceo.userId], 422,
+      ],
+    ] as const;
+    for (const [text, values, status] of changes) {
+      // The change commits on another connection: a lock held over the copy would stop it.
+      afterCopy = () => owner(text, [...values]);
+      const res = await share(w.pm, photoShare(r.jpeg.fileId));
+      afterCopy = async () => {};
+      expect(res.status).toBe(status);
+      const key = copies.at(-1)!;
+      expect(removed).toContain(key);
+      expect(await disk.inspect(key)).toBeNull();
+      // The first change is undone; a cancelled job is left as it is.
+      if (status === 403) {
+        await owner("UPDATE operational.jobs SET assigned_pm_id = $2, updated_at = now() WHERE job_id = $1", [w.live, w.pm.userId]);
+      }
+    }
+    expect(await sharesOf(w.companyId)).toBe(0);
+  });
+
+  it("deletes the copy where the unit that would name it fails", async () => {
+    const w = await world();
+    const r = await report(w);
+    let release!: () => void;
+    let held!: Promise<unknown>;
+    // The job is taken and kept while the second unit asks for it, until its lock times out.
+    afterCopy = () =>
+      new Promise<void>((taken) => {
+        held = pools.owner.inTransaction(async (client) => {
+          await client.query(...lockJob(w.live));
+          taken();
+          await new Promise<void>((done) => (release = done));
+        });
+      });
+    const res = await share(w.pm, photoShare(r.jpeg.fileId));
+    afterCopy = async () => {};
+    release();
+    await held;
+    expect(res.status).toBe(503);
+    expect(await disk.inspect(copies.at(-1)!)).toBeNull();
+    expect(await sharesOf(w.companyId)).toBe(0);
+  });
+
+  it("gives two people sharing one photo at once a share and a file each", async () => {
+    const w = await world();
+    const r = await report(w);
+    const [a, b] = await Promise.all([share(w.pm, photoShare(r.jpeg.fileId)), share(w.ceo, photoShare(r.jpeg.fileId))]);
+    expect([a.status, b.status]).toEqual([201, 201]);
+    expect((await revoke(w.ceo, a.body.data.shareId)).status).toBe(200);
+    const link = await portalCall(w.client, "post", `/documents/${b.body.data.shareId}/download`);
+    expect((await download(link.body.data.url)).status).toBe(200);
+  });
+});
+
+describe("what a client may see", () => {
+  it("answers revoked, another's, out of scope and unknown shares as one", async () => {
+    const w = await world();
+    const stranger = await world();
+    const r = await report(w);
+    const yardJob = await w.job(w.acme, w.yard, w.pm, "Gates");
+    const yard = await shared(w.ceo, photoShare((await report(w, { jobId: yardJob })).jpeg.fileId));
+    const gone = await shared(w.ceo, photoShare(r.jpeg.fileId));
+    const kept = await shared(w.ceo, photoShare(r.jpeg.fileId, { category: "other" }));
+    const theirJob = await w.job(w.other, w.theirs, w.pm);
+    const theirs = await shared(w.ceo, photoShare((await report(w, { jobId: theirJob })).jpeg.fileId));
+    const foreign = await shared(stranger.ceo, photoShare((await report(stranger)).jpeg.fileId));
+    expect((await revoke(w.pm, gone.shareId)).status).toBe(200);
+    await owner("UPDATE portal.accounts SET all_sites = false WHERE account_id = $1", [w.client.accountId]);
+    await owner("INSERT INTO portal.account_sites (company_id, account_id, site_id, added_by) VALUES ($1, $2, $3, $4)", [
+      w.companyId, w.client.accountId, w.depot, w.ceo.userId,
+    ]);
+
+    const list = await portalCall(w.client, "get", "/documents");
+    expect(list.body.data.map((d: { shareId: string }) => d.shareId)).toEqual([kept.shareId]);
+    for (const query of [`?siteId=${w.yard}`, `?siteId=${w.theirs}`, `?jobId=${yardJob}`, "?category=work_report"]) {
+      expect((await portalCall(w.client, "get", `/documents${query}`)).body.data).toEqual([]);
+    }
+    for (const query of [`?siteId=${w.depot}`, `?jobId=${w.live}`, "?category=other"]) {
+      expect((await portalCall(w.client, "get", `/documents${query}`)).body.data).toHaveLength(1);
+    }
+    for (const bad of ["?clientId=x", "?status=revoked", "?cursor=nonsense"]) {
+      expect((await portalCall(w.client, "get", `/documents${bad}`)).status).toBe(400);
+    }
+    for (const [method, tail] of [["get", ""], ["post", "/download"]] as const) {
+      const answers = [];
+      for (const id of [gone.shareId, yard.shareId, theirs.shareId, foreign.shareId, randomUUID(), "nonsense"]) {
+        const res = await portalCall(w.client, method, `/documents/${id}${tail}`);
+        answers.push(JSON.stringify([res.status, res.body.error.code, res.body.error.message, Object.keys(res.body.error)]));
+      }
+      expect(new Set(answers).size).toBe(1);
+      expect(answers[0]).toContain("404");
+    }
+  });
+
+  it("keeps a share of a job no longer visible with no job, and does not find it by that job", async () => {
+    const w = await world();
+    const made = await shared(w.ceo, summaryShare((await report(w)).id));
+    await owner(
+      "UPDATE operational.jobs SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancellation_reason = 'x' WHERE job_id = $1",
+      [w.live, w.ceo.userId],
+    );
+    expect((await portalCall(w.client, "get", "/documents")).body.data[0].job).toBeNull();
+    expect((await portalCall(w.client, "get", `/documents/${made.shareId}`)).body.data.job).toBeNull();
+    expect((await portalCall(w.client, "get", `/documents?jobId=${w.live}`)).body.data).toEqual([]);
+  });
+
+  it("pages newest first", async () => {
+    const w = await world();
+    const r = await report(w);
+    const ids: string[] = [];
+    for (let n = 0; n < 3; n += 1) ids.push((await shared(w.ceo, summaryShare(r.id))).shareId);
+    const first = (await portalCall(w.client, "get", "/documents?limit=2")).body;
+    const rest = (await portalCall(w.client, "get", `/documents?limit=2&cursor=${first.pagination.nextCursor}`)).body;
+    expect([...first.data, ...rest.data].map((d: { shareId: string }) => d.shareId)).toEqual(ids.reverse());
+    expect(rest.pagination.hasMore).toBe(false);
+  });
+});
+
+describe("revoking, and the staff reads", () => {
+  it("is final, keeps the row and file, and is a PM's only for their own job", async () => {
+    const w = await world();
+    const made = await shared(w.pm, photoShare((await report(w)).jpeg.fileId));
+    const [row] = await owner<{ storage_key: string }>("SELECT storage_key FROM portal.document_shares WHERE share_id = $1", [made.shareId]);
+    expect(code(await revoke(w.otherPm, made.shareId))).toEqual([404, "NOT_FOUND"]);
+    expect((await revoke(w.worker, made.shareId)).status).toBe(403);
+    expect((await call(w.otherPm, "get", "/client-portal/shares")).body.data).toEqual([]);
+    const first = await revoke(w.pm, made.shareId);
+    expect(first.body.data).toMatchObject({
+      status: "revoked", revoked: { by: { userId: w.pm.userId, name: "Pat" } },
+    });
+    const again = await revoke(w.ceo, made.shareId);
+    expect([again.status, again.body.data.revoked]).toEqual([200, first.body.data.revoked]);
+    expect(audits(made.shareId).map((v) => v[1]).filter((t) => t === "document_access_revoked")).toHaveLength(1);
+    expect(events(made.shareId).map(([type]) => type)).toEqual(["DocumentSharedWithClient", "DocumentAccessRevoked"]);
+    expect(await disk.inspect(row!.storage_key)).not.toBeNull();
+    expect((await call(w.pm, "get", "/client-portal/shares")).body.data).toHaveLength(1);
+    expect((await portalCall(w.client, "get", "/documents")).body.data).toEqual([]);
+  });
+
+  it("previews a job's approved reports and says only whether the client can sign in", async () => {
+    const w = await world();
+    const r = await report(w);
+    await report(w, { status: "rejected" });
+    const res = await call(w.pm, "get", `/client-portal/shareable?jobId=${w.live}`);
+    expect(res.body.data).toStrictEqual({
+      hasPortalAccess: true,
+      reports: [
+        {
+          submissionId: r.id, submittedAt: expect.any(String), capturedAt: null, correctionNo: 0,
+          workSummary: "Rewired the hall",
+          observations: [
+            { lineNo: 1, type: "defect", description: "Cracked cover" },
+            { lineNo: 2, type: "safety", description: "Loose rail" },
+          ],
+          photos: [r.jpeg, r.png, r.broken].map((p) => ({ fileId: p.fileId, contentType: p.type, byteSize: p.size })),
+        },
+      ],
+    });
+    expect((await call(w.otherPm, "get", `/client-portal/shareable?jobId=${w.live}`)).status).toBe(403);
+    expect((await call(w.ceo, "get", `/client-portal/shareable?jobId=${randomUUID()}`)).status).toBe(404);
+    expect((await call(w.ceo, "get", "/client-portal/shareable")).status).toBe(400);
+    await owner("UPDATE portal.accounts SET status = 'invited' WHERE account_id = $1", [w.client.accountId]);
+    expect((await call(w.ceo, "get", `/client-portal/shareable?jobId=${w.live}`)).body.data.hasPortalAccess).toBe(false);
+  });
+});
+
+describe("the database", () => {
+  it("lets nothing about a share change but its revocation, and nothing be removed", async () => {
+    const w = await world();
+    const made = await shared(w.ceo, summaryShare((await report(w)).id));
+    const as = (who: "app" | "owner", text: string, values: unknown[] = []) =>
+      pools[who]
+        .withClient(async (client) => void (await client.query(text, values)))
+        .then(
+          () => "accepted",
+          (error: { code?: string; cause?: { code?: string } }) => error.cause?.code ?? error.code,
+        );
+    const set = (who: "app" | "owner", change: string) =>
+      as(who, `UPDATE portal.document_shares SET ${change} WHERE share_id = $1`, [made.shareId]);
+    expect(await set("app", "title = 'Other'")).toBe("23514");
+    expect(await set("app", "work_summary = 'Other'")).toBe("23514");
+    expect(await set("app", "category = 'other'")).toBe("42501");
+    expect(await set("owner", "category = 'other'")).toBe("23514");
+    expect(await set("owner", `client_id = '${w.other}'`)).toBe("23514");
+    expect(await as("app", "UPDATE portal.share_observations SET description = 'x' WHERE share_id = $1", [made.shareId])).toBe("23514");
+    expect(
+      await as(
+        "app",
+        "INSERT INTO portal.share_observations (company_id, share_id, line_no, type, description) VALUES ($1, $2, 9, 'defect', 'Added')",
+        [w.companyId, made.shareId],
+      ),
+    ).toBe("23514");
+    for (const table of ["document_shares", "share_observations"]) {
+      expect(await as("app", `DELETE FROM portal.${table}`)).toBe("42501");
+      expect(await as("owner", `DELETE FROM portal.${table} WHERE company_id = $1`, [w.companyId])).not.toBe("accepted");
+    }
+    expect((await revoke(w.ceo, made.shareId)).status).toBe(200);
+    expect(await set("app", "status = 'active', revoked_by = NULL, revoked_at = NULL")).toBe("23514");
+    expect(await set("app", "title = '[erased]', work_summary = '[erased]'")).toBe("accepted");
+    // A row of another client's site: the keys refuse it.
+    expect(
+      await as(
+        "owner",
+        `INSERT INTO portal.document_shares (company_id, client_id, site_id, job_id, kind, category, title, report_submission_id, correction_no, work_summary, shared_by)
+         SELECT company_id, $2, site_id, job_id, kind, category, 'T', report_submission_id, 0, 'S', shared_by
+           FROM portal.document_shares WHERE share_id = $1`,
+        [made.shareId, w.other],
+      ),
+    ).toBe("23503");
+  });
+});
