@@ -247,6 +247,41 @@ describe("the portal's reads", () => {
     });
   });
 
+  it("page two jobs of one day across the break between pages", async () => {
+    const s = await world();
+    const twin = await w.job(s, { title: "Twin", scheduledDate: on(2) });
+    const expected = [s.done, ...[s.live, twin].sort(), s.draft];
+    await inUnit(s.ceo, async (uow) => {
+      const seen: string[] = [];
+      let after: { scheduledDate: string; jobId: string } | null = null;
+      for (let pages = 0; pages < 6; pages += 1) {
+        const [job] = await listClientJobs(uow, jobsOf(s), { after, limit: 1 });
+        if (job === undefined) break;
+        seen.push(job.jobId);
+        after = { scheduledDate: job.scheduledDate, jobId: job.jobId };
+      }
+      expect(seen).toEqual(expected);
+      for (const scheduledDate of ["2026-02-31", "2025-99-99", "today"]) {
+        await expect(listClientJobs(uow, jobsOf(s), { after: { scheduledDate, jobId: twin }, limit: 1 })).rejects.toThrow(
+          "Enter a date",
+        );
+      }
+    });
+  });
+
+  it("count and give as upcoming only the jobs of the sites and statuses asked for", async () => {
+    const s = await world();
+    await inUnit(s.ceo, async (uow) => {
+      const narrowed = jobsOf(s, { siteIds: [s.second], statuses: ["active", "closed", "draft"] });
+      expect(await countClientJobs(uow, narrowed)).toEqual([
+        { status: "active", count: 0 }, { status: "closed", count: 0 }, { status: "draft", count: 1 },
+      ]);
+      expect((await listUpcomingClientJobs(uow, narrowed, 5)).map((job) => job.jobId)).toEqual([s.draft]);
+      const active = jobsOf(s, { statuses: ["active"] });
+      expect((await listUpcomingClientJobs(uow, active, 5)).map((job) => job.jobId)).toEqual([s.live]);
+    });
+  });
+
   it("give as upcoming the jobs that have not finished before today", async () => {
     const s = await world();
     const today = companyDate(new Date());
