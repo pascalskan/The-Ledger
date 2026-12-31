@@ -25,7 +25,7 @@ export interface FileStorage {
   signUpload(key: string, contentType: FileContentType, byteSize: number): Promise<SignedFileUrl>;
   /** `lifetimeSeconds` shortens the link's life: a whole number from 1 to the usual 15 minutes. */
   signDownload(key: string, contentType: FileContentType, lifetimeSeconds?: number): Promise<SignedFileUrl>;
-  /** False when there is no source. */
+  /** False when there is no source. Both keys are of one company; an object that is there is never replaced. */
   copy(from: string, to: string): Promise<boolean>;
   /**
    * PA6a-10: a copy of a stored JPEG or PNG without its metadata, written once, to a new `files/` key.

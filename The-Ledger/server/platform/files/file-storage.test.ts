@@ -40,7 +40,13 @@ vi.mock("node:fs/promises", async (importActual) => {
     if (code !== undefined) throw Object.assign(new Error(`${code}: ${String(to)}`), { code });
     return actual.rename(from, to);
   };
-  return { ...actual, default: { ...actual, rename }, rename };
+  // A copy takes its name with a link: it fails as a rename does.
+  const link: typeof actual.link = async (from, to) => {
+    const code = renameFaults.shift();
+    if (code !== undefined) throw Object.assign(new Error(`${code}: ${String(to)}`), { code });
+    return actual.link(from, to);
+  };
+  return { ...actual, default: { ...actual, rename, link }, rename, link };
 });
 
 const TEN_MIB = 10 * 1024 * 1024;
@@ -472,7 +478,7 @@ describe("uploads", () => {
     expect(lines.filter((line) => line.includes('"level":"ERROR"'))).toEqual([]);
   });
 
-  it("retries the rename of a copy too, and gives up with no part left", async () => {
+  it("retries the last step of a copy too, and gives up with no part left", async () => {
     const { storage, put } = await setup();
     const from = incoming();
     const to = final();
@@ -554,6 +560,38 @@ describe("copy, inspect, delete and download", () => {
       await expect(storage.copyWithoutMetadata(from, target, "image/jpeg")).rejects.toThrow("accepted form");
     }
     expect(await readFile(path.join(root, to))).toEqual(copy);
+    expect(filesUnder(root).sort()).toEqual([from, to].sort());
+  });
+
+  it("(PA6a-10) copies between keys of one company only", async () => {
+    const { storage, put } = await setup();
+    const from = incoming();
+    await put(from, photo);
+    const theirs = `${randomUUID()}/files/${randomUUID()}`;
+    await expect(storage.copy(from, theirs)).rejects.toThrow("two companies");
+    await expect(storage.copyWithoutMetadata(from, theirs, "image/jpeg")).rejects.toThrow("two companies");
+    await expect(storage.copy(theirs, final())).rejects.toThrow("two companies");
+    expect(filesUnder(root)).toEqual([from]);
+  });
+
+  it("(PA6a-10) lets one of several copies made at once take a key, and replaces nothing", async () => {
+    const { storage, put } = await setup();
+    const [from, to] = [incoming(), final()];
+    await put(from, photo);
+    const outcomes = await Promise.allSettled([
+      storage.copy(from, to),
+      storage.copyWithoutMetadata(from, to, "image/jpeg"),
+      storage.copy(from, to),
+      storage.copy(from, to),
+    ]);
+    expect(outcomes.filter((o) => o.status === "fulfilled")).toHaveLength(1);
+    for (const outcome of outcomes) {
+      if (outcome.status === "rejected") expect(String(outcome.reason)).toContain("there is an object");
+    }
+    const first = await readFile(path.join(root, to));
+    await put(from, Buffer.from("other"));
+    await expect(storage.copy(from, to)).rejects.toThrow("there is an object");
+    expect(await readFile(path.join(root, to))).toEqual(first);
     expect(filesUnder(root).sort()).toEqual([from, to].sort());
   });
 
@@ -716,18 +754,30 @@ describe("copy, inspect, delete and download", () => {
     await mkdir(path.join(root, company, "incoming"), { recursive: true });
     await writeFile(path.join(root, good), "mine");
 
+    // A source of the same company, where the company itself is a real folder.
+    const beside = async (of: string) => {
+      const source = `${of}/files/${randomUUID()}`;
+      await mkdir(path.join(root, of, "files"), { recursive: true });
+      await writeFile(path.join(root, source), "mine");
+      return source;
+    };
+    const sources = new Map<string, string>([[linkedArea, await beside(linkedArea)], [linkedTarget, await beside(linkedTarget)]]);
+
     for (const key of [`${linkedCompany}/incoming/${id}`, `${linkedArea}/incoming/${id}`, `${linkedTarget}/incoming/${id}`]) {
       await expect(storage.inspect(key)).rejects.toThrow("File storage:");
       await expect(storage.delete(key)).rejects.toThrow("File storage:");
       await expect(storage.copy(key, final())).rejects.toThrow("File storage:");
-      await expect(storage.copy(good, key)).rejects.toThrow("File storage:");
+      const from = sources.get(key.slice(0, key.indexOf("/")));
+      if (from !== undefined) await expect(storage.copy(from, key)).rejects.toThrow(/plain folder|regular file/);
       const down = await request(app).get((await storage.signDownload(key, "image/png")).url);
       expect(down.status).toBe(500);
       const up = await request(app).put((await storage.signUpload(key, "image/png", 4)).url).send(Buffer.from("zzzz"));
       expect(up.status).toBe(500);
     }
     // Under the linked company there is a `files` folder to be made: it must not be, outside.
-    await expect(storage.copy(good, `${linkedCompany}/files/${randomUUID()}`)).rejects.toThrow("File storage:");
+    await expect(storage.copy(`${linkedCompany}/incoming/${id}`, `${linkedCompany}/files/${randomUUID()}`)).rejects.toThrow(
+      "File storage:",
+    );
     expect(filesUnder(outside).sort()).toEqual(before);
     expect(existsSync(path.join(outside, "files"))).toBe(false);
     expect(await readFile(path.join(outside, "incoming", id), "utf8")).toBe("secret");

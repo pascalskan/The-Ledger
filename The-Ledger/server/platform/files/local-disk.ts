@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { copyFile, lstat, mkdir, open, realpath, rename, unlink, type FileHandle } from "node:fs/promises";
+import { copyFile, link, lstat, mkdir, open, realpath, rename, unlink, type FileHandle } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -14,8 +14,9 @@ import { createUrlSigner, type VerifiedUrl } from "./signed-url";
 import type { PlatformFileStorage } from "./types";
 
 // The development adapter (Phase 4 spec §6.5): objects are files under `root`. Nothing is created
-// on disk until the first write. Uploads and copies are written beside the target as a `.part` file
-// and renamed over it, so a target is always one whole file. A `.part` name matches no key.
+// on disk until the first write. Uploads and copies are written beside the target as a `.part` file,
+// so a target is always one whole file. An upload is renamed over its target; a copy is linked to its
+// name, which fails where the name is taken: a copy never replaces an object. A `.part` matches no key.
 // Known limit: Windows refuses to rename over a file that is open, so an upload to a key whose
 // download stalls for longer than the retries fails. Nothing downloads an `incoming/` object today.
 
@@ -81,6 +82,23 @@ async function retried(work: () => Promise<void>): Promise<void> {
 async function writeAll(handle: FileHandle, chunk: Buffer): Promise<void> {
   for (let offset = 0; offset < chunk.length; ) {
     offset += (await handle.write(chunk, offset, chunk.length - offset)).bytesWritten;
+  }
+}
+
+/** Of two checked keys: the first segment is the company. */
+function assertSameCompany(from: string, to: string): void {
+  if (from.slice(0, from.indexOf("/")) !== to.slice(0, to.indexOf("/"))) {
+    throw new FileStorageError("the keys are of two companies");
+  }
+}
+
+/** Gives a finished part its name, in one step that fails where the name is taken. */
+async function publish(part: string, target: string): Promise<void> {
+  try {
+    await retried(() => link(part, target));
+  } catch (error) {
+    if (codeOf(error) === "EEXIST") throw new FileStorageError("there is an object under the key already");
+    throw error;
   }
 }
 
@@ -237,19 +255,16 @@ export function createLocalDiskStorage({ root, clock }: LocalDiskOptions): Platf
   /** Writes a new object, whole or not at all. An object that is there is never written over. */
   async function createObject(key: string, bytes: Buffer): Promise<void> {
     const target = (await locate(key, true))!;
-    if ((await statIfPresent(target)) !== null) throw new FileStorageError("there is an object under the key already");
     const part = partOf(target);
     const handle = await open(part, "wx");
-    let renamed = false;
     try {
       await writeAll(handle, bytes);
       await handle.close();
-      await retried(() => rename(part, target));
-      renamed = true;
+      await publish(part, target);
     } finally {
       // Closing a closed handle does nothing.
       await handle.close().catch(() => undefined);
-      if (!renamed) await retried(() => unlink(part)).catch(() => undefined);
+      await retried(() => unlink(part)).catch(() => undefined);
     }
   }
 
@@ -295,11 +310,11 @@ export function createLocalDiskStorage({ root, clock }: LocalDiskOptions): Platf
     copy: (from, to) =>
       guarded(async () => {
         if (!isFileKey(to)) throw new FileStorageError("the key is not in the accepted form");
+        if (isFileKey(from)) assertSameCompany(from, to);
         const source = await locate(from, false);
         if (source === null || (await statIfPresent(source)) === null) return false;
         const target = (await locate(to, true))!;
         const part = partOf(target);
-        let renamed = false;
         try {
           try {
             await copyFile(source, part, constants.COPYFILE_EXCL);
@@ -307,11 +322,10 @@ export function createLocalDiskStorage({ root, clock }: LocalDiskOptions): Platf
             if (isAbsent(error)) return false;
             throw error;
           }
-          await retried(() => rename(part, target));
-          renamed = true;
+          await publish(part, target);
           return true;
         } finally {
-          if (!renamed) await retried(() => unlink(part)).catch(() => undefined);
+          await retried(() => unlink(part)).catch(() => undefined);
         }
       }),
 
@@ -319,6 +333,7 @@ export function createLocalDiskStorage({ root, clock }: LocalDiskOptions): Platf
       guarded(async () => {
         // An incoming object can still be written by its upload URL: a checked copy never goes there.
         if (!isFileKey(to) || isIncomingKey(to)) throw new FileStorageError("the key is not in the accepted form");
+        if (isFileKey(from)) assertSameCompany(from, to);
         return oneAtATime(async () => {
           const source = await readPicture(from);
           if (source === null) return false;

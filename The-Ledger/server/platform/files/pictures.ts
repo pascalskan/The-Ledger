@@ -16,6 +16,8 @@ export class UnreadablePictureError extends FileStorageError {
 }
 
 export const MAX_PICTURE_PIXELS = 250_000_000;
+/** A progressive picture with the longest colour profile has a few hundred; a flood of tiny ones costs seconds. */
+export const MAX_JPEG_SEGMENTS = 10_000;
 /** What a PNG's data may unpack to: a small file can claim, and hold, far more. */
 export const MAX_PNG_UNPACKED_BYTES = 256 * 1024 * 1024;
 
@@ -131,6 +133,9 @@ function jpeg(input: Buffer): Buffer {
 
   let components: readonly number[] | null = null;
   let scans = 0;
+  let segments = 0;
+  // Where the last scan ends in `kept`: what follows it draws nothing.
+  let drawn = 0;
   let jfif: Buffer | null = null;
   let transform: number | null = null;
   let orientation: number | null = null;
@@ -145,6 +150,8 @@ function jpeg(input: Buffer): Buffer {
     if (marker === 0xd9) break;
     // Reserved markers, restarts outside a scan and a second start of image are no part of a picture.
     if (marker === undefined || marker < 0xc0 || (marker >= 0xd0 && marker <= 0xd8)) fail();
+    segments += 1;
+    if (segments > MAX_JPEG_SEGMENTS) fail();
     if (at + 2 > input.length) fail();
     const size = input.readUInt16BE(at);
     if (size < 2 || at + size > input.length) fail();
@@ -174,8 +181,10 @@ function jpeg(input: Buffer): Buffer {
       keep(input.subarray(at, end));
       at = end;
       scans += 1;
+      drawn = length;
     } else if (marker === 0xee) {
-      if (data.length >= 12 && startsWith(data, "Adobe") && transform === null) {
+      // The colour headers are read before the first scan only, here as by a decoder.
+      if (scans === 0 && data.length >= 12 && startsWith(data, "Adobe") && transform === null) {
         transform = data[11]!;
         if (transform > 2) fail();
         // Rebuilt: of all it held, only the colour transform is kept.
@@ -184,7 +193,7 @@ function jpeg(input: Buffer): Buffer {
         keep(segment(0xee, rebuilt));
       }
     } else if (marker === 0xe0) {
-      if (jfif === null && data.length >= 14 && startsWith(data, "JFIF\0")) jfif = data;
+      if (scans === 0 && jfif === null && data.length >= 14 && startsWith(data, "JFIF\0")) jfif = data;
     } else if (marker === 0xe1) {
       if (!exif && startsWith(data, "Exif\0\0")) {
         exif = true;
@@ -211,7 +220,7 @@ function jpeg(input: Buffer): Buffer {
     fail();
   }
   if (orientation !== null) head.push(orientationSegment(orientation));
-  return Buffer.concat([...head, kept.subarray(0, length), EOI]);
+  return Buffer.concat([...head, kept.subarray(0, drawn), EOI]);
 }
 
 // --- PNG ---

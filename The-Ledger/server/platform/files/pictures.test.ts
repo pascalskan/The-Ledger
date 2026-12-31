@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { constants, crc32, deflateRawSync, deflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { UnreadablePictureError, withoutMetadata } from "./pictures";
+import { MAX_JPEG_SEGMENTS, UnreadablePictureError, withoutMetadata } from "./pictures";
 
 // PA6a-10 (Phase 6a spec §4.5): every picture here is built by hand, with something planted
 // wherever it could be carried. `SECRET` marks each planted value.
@@ -137,6 +137,24 @@ describe("JPEG", () => {
     await refused(jpeg(bytes(SOI, adobe(3), dqt, frame(), dht, sos(), scan, EOI)));
   });
 
+  it("drops what follows the last scan, tables and late colour headers among it", async () => {
+    const adobe = seg(0xee, "Adobe", u16(100), [0, 0, 0, 0], [0]);
+    const tail = [dqt, dht, seg(0xdd, [0, 4]), adobe, jfif(), seg(0xfe, "SECRET")];
+    expect(await jpeg(bytes(SOI, jfif(), dqt, frame(), dht, sos(), scan, ...tail, EOI))).toEqual(
+      bytes(SOI, newJfif(), dqt, frame(), dht, sos(), scan, EOI),
+    );
+  });
+
+  it("is refused above the limit of segments, which a long profile and many scans are far within", async () => {
+    const profile = Array<Buffer>(255).fill(seg(0xe2, "ICC_PROFILE\0"));
+    const passes = Array<Buffer>(64).fill(bytes(dht, sos(), scan));
+    await jpeg(bytes(SOI, ...profile, dqt, frame(0xc2), ...passes, EOI));
+    const comments = (count: number) => Array<Buffer>(count).fill(seg(0xfe));
+    // With the frame and the scan header: the limit exactly, then one more.
+    await jpeg(bytes(SOI, ...comments(MAX_JPEG_SEGMENTS - 2), frame(), sos(), scan, EOI));
+    await refused(jpeg(bytes(SOI, ...comments(MAX_JPEG_SEGMENTS - 1), frame(), sos(), scan, EOI)));
+  });
+
   it("is refused when it is cut off anywhere", async () => {
     for (let length = 0; length < baseline.length; length += 1) await refused(jpeg(baseline.subarray(0, length)));
     const progressive = bytes(SOI, frame(0xc2), dht, sos([1]), scan, dht, sos([2]), scan, EOI);
@@ -172,7 +190,7 @@ describe("JPEG", () => {
     await refused(jpeg(bytes(SOI, Buffer.alloc(size - 2, 0xff))));
     await refused(jpeg(bytes(SOI, frame(), sos(), Buffer.alloc(size, 0xff))));
     const tiny = Buffer.alloc(size, Buffer.from([0xff, 0xfe, 0, 2]));
-    await jpeg(bytes(SOI, tiny, frame(), sos(), scan, EOI));
+    await refused(jpeg(bytes(SOI, tiny, frame(), sos(), scan, EOI)));
     expect(performance.now() - started).toBeLessThan(8000);
   });
 });
