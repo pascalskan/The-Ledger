@@ -57,7 +57,8 @@ export {
 
 // --- file storage (D-11) ----------------------------------------------------
 export type { FileContentType, FileStorage, SignedFileUrl, StoredFileInfo } from "./files/types";
-export { incomingFileKey, MAX_FILE_BYTES, storedFileKey } from "./files/keys";
+export { incomingFileKey, MAX_FILE_BYTES, PORTAL_URL_LIFETIME_SECONDS, storedFileKey } from "./files/keys";
+export { UnreadablePictureError } from "./files/pictures";
 
 // --- pagination (PA-01) -----------------------------------------------------
 export { buildPage, decodeCursor, encodeCursor, MAX_LIMIT, parsePageQuery } from "./http/pagination";
