@@ -625,6 +625,13 @@ describe("what a client may see", () => {
     const theirs = await shared(w.ceo, photoShare((await report(w, { jobId: theirJob })).jpeg.fileId));
     const foreign = await shared(stranger.ceo, photoShare((await report(stranger)).jpeg.fileId));
     expect((await revoke(w.pm, gone.shareId)).status).toBe(200);
+    // With every site of its own in scope, still nothing of another client.
+    const whole = (await portalCall(w.client, "get", "/documents")).body.data.map((d: { shareId: string }) => d.shareId);
+    expect(whole).toEqual([kept.shareId, yard.shareId]);
+    for (const id of [theirs.shareId, foreign.shareId]) {
+      expect((await portalCall(w.client, "get", `/documents/${id}`)).status).toBe(404);
+      expect((await portalCall(w.client, "post", `/documents/${id}/download`)).status).toBe(404);
+    }
     await owner("UPDATE portal.accounts SET all_sites = false WHERE account_id = $1", [w.client.accountId]);
     await owner("INSERT INTO portal.account_sites (company_id, account_id, site_id, added_by) VALUES ($1, $2, $3, $4)", [
       w.companyId, w.client.accountId, w.depot, w.ceo.userId,
