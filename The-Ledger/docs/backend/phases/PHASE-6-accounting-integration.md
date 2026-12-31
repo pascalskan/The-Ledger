@@ -330,7 +330,7 @@ The only filler (C6-09). Per company:
 3. **Full pass:** the next 500 expense entries from a cursor that goes round all of them. This finds a row committed late with an older time: nothing is lost, only later (100,000 entries, about 3½ hours).
 4. Each record that may change: one unit. Take the provider lock (shared, §4.8), read the settings, lock its row if any, **then** read the view in a new statement. No row: insert (`ON CONFLICT DO NOTHING`) if there is a default, `approved_on` (UTC day) is on or after `send_from`, and it is not voided. Else apply §4.3. A row the table lets move, holding `nothing`, takes the default provider. The watermark starts at `send_from`.
 
-Each change writes `accounting_sync_queued` or `accounting_sync_queue_changed`. Running twice changes nothing.
+A new row writes `accounting_sync_queued`; a change of status or provider writes `accounting_sync_queue_changed` (§8). New current values alone need no entry: Financial's own correction has one. Running twice changes nothing.
 
 ### 4.5 Sending
 
@@ -357,7 +357,7 @@ A company's run has a budget of 30 s and at most 20 sends, and ends after **2 ti
 | d | The process stops after the provider accepted and before it was recorded | As (e) |
 | e | A `syncing` lease has passed | The task locks the row. No `called_at`: no call was made, `not_made`. Else `unknown`: U, and **nothing is sent** until the answer comes late or a person gives it |
 | f | Two workers, or a worker and a retry, take one row | `SKIP LOCKED` and the status let one claim it. Retry follows §4.3, under the row lock. Step 3 is fenced by `attempt_id` and by the attempt having no outcome |
-| g | The provider is switched off or replaced mid-way | The switch takes the provider lock exclusively: it waits for claims and for step 2, not for calls. A call not yet begun is `not_made`; one already out is recorded truthfully. A withdrawn request acts the same way. Open requests of a provider switched off end. Rows holding `nothing`, not unsettled and not flagged, take the new default; the others stay, shown `blocked: provider_off` if it is off |
+| g | The provider is switched off or replaced mid-way | The switch takes the provider lock exclusively: it waits for claims and for step 2, not for calls. A call not yet begun is `not_made`; one already out is recorded truthfully. A withdrawn request acts the same way. Open requests of a provider switched off end. Rows holding `nothing`, not unsettled and not flagged, take the new default; the others stay. A row that waits to be sent (`waiting` or `retry_required`) at a provider that is off shows `blocked: provider_off`; one that is `sent` has nothing to wait for and does not |
 | h | A void arrives for a record never sent | No row: none is made. A waiting or known-failed row: `not_needed`. `syncing`: (a). Unsettled: answered first |
 | i | The CEO is demoted, or the company suspended, between asking and sending | A request lapses **if its asker may not send when the task next looks** (demoted and restored in between: it stands). Automatic mode is the company's setting and stands whoever set it. A suspended company gets no run; suspended after the claim: step 2 stops the call. A demotion after step 2 does not stop that one send |
 
@@ -453,7 +453,7 @@ Record   { recordId, jobId, jobTitle, provider|null, accountingStatus, blocked|n
 RecordDetail = Record + attempts (page): {attemptId, operation, amount, sequence, requestedBy|null, createdAt,
            outcome|null, errorCode|null, externalId|null, lateOutcome|null, settledAs|null, simulated}
 Send     { requestId, provider, scope, recordCount, createdAt, endedAt|null, endedHow|null }
-Summary  { counts by accountingStatus, correctionRequired, simulated }
+Summary  { counts: {every accountingStatus but not_queued: number}, correctionRequired: number, simulated: number of rows }
 ```
 
 `jobTitle` comes from Operational's `getJobContexts` (at most 200 ids, one page). A record of the company with no row answers `not_queued`; a screen joins this to the Phase 5 record. `externalId` and `errorCode` are at most 100 characters of the one-line text rule (checked by the tables too); a provider's free text is never stored. Nothing says `sent` unless `held.how = provider` and the row is `synced`; with `simulated: true` the screen says "simulated".
