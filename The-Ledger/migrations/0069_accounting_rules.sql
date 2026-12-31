@@ -116,6 +116,17 @@ BEGIN
       SELECT 1 FROM accounting.sync_attempts AS a
        WHERE a.company_id = NEW.company_id AND a.sync_id = NEW.sync_id AND a.attempt_id = NEW.held_attempt_id
          AND a.settled_as IS NULL AND (a.outcome = 'accepted' OR a.late_outcome = 'accepted')
+         -- Nothing has changed what is held since the claim: status and attempt_id alone prove no such thing.
+         AND OLD.held_state = a.prior ->> 'held_state'
+         AND OLD.held_amount IS NOT DISTINCT FROM (a.prior ->> 'held_amount')::numeric
+         AND OLD.held_entry_date IS NOT DISTINCT FROM (a.prior ->> 'held_entry_date')::date
+         AND OLD.held_category IS NOT DISTINCT FROM a.prior ->> 'held_category'
+         AND OLD.held_sequence IS NOT DISTINCT FROM (a.prior ->> 'held_sequence')::integer
+         AND OLD.held_attempt_id IS NOT DISTINCT FROM (a.prior ->> 'held_attempt_id')::uuid
+         AND OLD.external_id IS NOT DISTINCT FROM a.prior ->> 'external_id'
+         AND OLD.confirmed_how IS NOT DISTINCT FROM a.prior ->> 'confirmed_how'
+         AND OLD.confirmed_by IS NOT DISTINCT FROM (a.prior ->> 'confirmed_by')::uuid
+         AND OLD.confirmed_at IS NOT DISTINCT FROM (a.prior ->> 'confirmed_at')::timestamptz
          AND NEW.held_state = CASE a.operation WHEN 'void' THEN 'removed' ELSE 'present' END
          AND NEW.held_amount = CASE a.operation WHEN 'void' THEN 0 ELSE a.amount END
          AND NEW.held_entry_date = a.entry_date AND NEW.held_category = a.category

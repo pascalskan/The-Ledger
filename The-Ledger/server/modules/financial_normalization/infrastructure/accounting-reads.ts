@@ -83,10 +83,13 @@ export async function listExpenseChangesAfter(
   limit: number,
 ): Promise<ExpenseChange[]> {
   const result = await uow.tx.execute(sql`
-    SELECT v.record_id, v.correction_id, ${micros(sql`v.approved_at`)} AS approved_at
-      FROM financial.accounting_expense_changes AS v
-     WHERE v.company_id = ${uow.context.companyId} ${following(sql`v.correction_id`, after)}
-     ORDER BY v.approved_at, v.correction_id LIMIT ${bounded(limit)}`);
+    SELECT p.record_id, p.correction_id, ${micros(sql`p.approved_at`)} AS approved_at
+      FROM (
+        SELECT v.record_id, v.correction_id, v.approved_at
+          FROM financial.accounting_expense_changes AS v
+         WHERE v.company_id = ${uow.context.companyId} ${following(sql`v.correction_id`, after)}
+         ORDER BY v.approved_at, v.correction_id LIMIT ${bounded(limit)}) AS p
+     ORDER BY p.approved_at, p.correction_id`);
   return (result.rows as Row[]).map((row) => ({
     recordId: String(row.record_id),
     correctionId: String(row.correction_id),

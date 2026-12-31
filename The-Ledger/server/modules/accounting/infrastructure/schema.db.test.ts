@@ -393,7 +393,7 @@ const flag = (row: Row6, attemptId: string) =>
 const heldFrom = (attemptId: string) =>
   `held_state = 'present', held_amount = 12.00, held_entry_date = '2026-03-02', held_category = 'travel',
    held_sequence = 0, held_attempt_id = '${attemptId}', external_id = 'X1', confirmed_how = 'provider',
-   confirmed_at = now()`;
+   confirmed_by = NULL, confirmed_at = now()`;
 
 describe("what the rules refuse", () => {
   it("moving an unsettled row by way of attempt_id, or naming another row's attempt", async () => {
@@ -439,6 +439,27 @@ describe("what the rules refuse", () => {
       "worker",
     );
     expect(await set(settled, `status = 'synced', failure_code = NULL, ${heldFrom(settled.attemptId)}`, "worker")).toBe(EVIDENCE);
+  });
+
+  it("an attempt brought back in two statements, by way of status or attempt_id", async () => {
+    const status = (row: Row6, assignments: string) =>
+      ok(`UPDATE accounting.sync_records SET ${assignments} WHERE sync_id = $1`, [row.syncId], "worker");
+    const corrected = await sent("X1");
+    expect(await set(corrected, `held_amount = 14, ${byHand()}`, "app")).toBe("accepted");
+    await status(corrected, "status = 'needs_attention'");
+    expect(await set(corrected, `status = 'synced', ${heldFrom(corrected.attemptId)}`, "worker")).toBe(EVIDENCE);
+
+    const emptied = await sent("X1");
+    expect(await set(emptied, `status = 'pending', ${NOTHING}, ${byHand()}`, "app")).toBe("accepted");
+    await status(emptied, "status = 'needs_attention'");
+    expect(await set(emptied, `status = 'synced', ${heldFrom(emptied.attemptId)}`, "worker")).toBe(EVIDENCE);
+
+    const row = await sent("X1");
+    const newer = await claim(row, "update", "13.00");
+    await finish(newer, "accepted");
+    await ok(...holdAccepted(row, newer), "worker");
+    await status(row, `status = 'needs_attention', attempt_id = '${row.attemptId}'`);
+    expect(await set(row, `status = 'synced', ${heldFrom(row.attemptId)}`, "worker")).toBe(EVIDENCE);
   });
 
   it("an accepted create without an id keeping the removed entry's", async () => {
@@ -569,7 +590,7 @@ describe("the writes the rules allow", () => {
       "accepted",
     );
     await flag(row, row.attemptId);
-    await status(row, `status = 'synced', failure_code = NULL, ${heldFrom(row.attemptId).replace("'provider'", "'by_hand'")}, confirmed_by = '${company.userId}', needs_check = false`, "app");
+    await status(row, `status = 'synced', failure_code = NULL, ${heldFrom(row.attemptId).replace("'provider'", "'by_hand'").replace("confirmed_by = NULL", `confirmed_by = '${company.userId}'`)}, needs_check = false`, "app");
     await status(row, "provider = 'simulated'", "app");
   });
 
