@@ -334,6 +334,34 @@ describe('G6-47 what an answer leaves', () => {
     expect(await s.row(c)).toEqual(before);
   });
 
+  it.each(['refused', 'accepted'])('G6-47: `unchanged` while two sends are in question, the older one %s late', async (said) => {
+    const c = await corrected();
+    await s.ask(c);
+    const answer = await s.unknownWithAnswerPending(c, said === 'refused' ? REFUSE : ACCEPT);
+    const first = (await s.attempts(c))[1]!.attempt_id;
+    await s.answered(c, { answer: 'unchanged', attemptId: first });
+    s.books.plan(c.reference, LOST);
+    await s.sendAll(c, s.b);
+    const second = (await s.attempts(c))[2]!.attempt_id;
+    // back to what was held before either: `unchanged` would call it `synced`
+    await s.correct(c, { amount: '12.50' });
+    await s.b.sweep();
+    await answer();
+    const before = await s.row(c);
+    expect(before).toMatchObject({ needs_check: true, check_attempt_id: first, held_amount: '12.50' });
+    await s.refusedWith(s.answer(c, { answer: 'unchanged', attemptId: first }), 409, 'ANSWER_NOT_OFFERED');
+    expect(await s.row(c)).toEqual(before);
+    if (said === 'accepted') {
+      await s.refusedWith(s.answer(c, { answer: 'unchanged', attemptId: second }), 409, 'ANSWER_NOT_OFFERED');
+      await s.answered(c, { answer: 'attempt', attemptId: first });
+      expect(await s.row(c)).toMatchObject({ held_amount: '20.00', status: 'pending', needs_check: false });
+    } else {
+      // the older one never arrived, by its own answer: only the newer is in question
+      await s.answered(c, { answer: 'unchanged', attemptId: second });
+      expect(await s.row(c)).toMatchObject({ held_amount: '12.50', status: 'synced', needs_check: false });
+    }
+  });
+
   it('G6-47: `attempt` is not offered for a send refused and never accepted', async () => {
     const c = await s.company();
     await s.ask(c);

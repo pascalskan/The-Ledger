@@ -181,7 +181,7 @@ export type Trigger =
       readonly answer: Extract<Answer, "attempt" | "unchanged">;
       readonly held: Held;
       readonly operation: Operation;
-      /** The named attempt's `prior` is out of date: see `priorStillStands`. */
+      /** The named attempt's `prior` is out of date (`priorStillStands`), or another send is in question too. */
       readonly priorSuperseded: boolean;
       /** `wasRefused` of the named attempt: `attempt` is then not offered. */
       readonly refusedSend: boolean;

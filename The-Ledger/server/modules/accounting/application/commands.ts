@@ -307,7 +307,15 @@ export function createCommandUseCases(deps: CommandDependencies) {
         // Without a named send the state alone refuses.
         held: held ?? row.held,
         operation: named?.operation ?? "update",
-        priorSuperseded: named !== undefined && !priorStillStands(row.held, named),
+        // Another send in question, unanswered or accepted late, may have changed the books too.
+        priorSuperseded:
+          named !== undefined &&
+          (!priorStillStands(row.held, named) ||
+            attempts.some(
+              (other) =>
+                other.attemptId !== named.attemptId &&
+                (isUnsettled(other) || (row.needsCheck && other.lateOutcome === "accepted")),
+            )),
         refusedSend: named !== undefined && wasRefused(named.outcome, named.lateOutcome),
       };
     };
