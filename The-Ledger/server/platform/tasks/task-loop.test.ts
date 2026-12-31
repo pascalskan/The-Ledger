@@ -21,7 +21,14 @@ function deferred() {
 }
 
 function world(companies: string[] = [A, B]) {
-  const state = { checkedOut: 0, reads: 0, readFails: false, companies };
+  const state = {
+    checkedOut: 0,
+    reads: 0,
+    readFails: false,
+    companies,
+    /** What a company read waits for before it answers. */
+    readHeld: undefined as Promise<void> | undefined,
+  };
   const pool: DbPool = {
     role: "ledger_worker",
     async withClient(work) {
@@ -30,6 +37,7 @@ function world(companies: string[] = [A, B]) {
         return await work({
           query: async (_sql: string, [after]: [string | null]) => {
             state.reads++;
+            await state.readHeld;
             if (state.readFails) throw new Error("the database is away");
             const next = state.companies.find((id) => after === null || id > after);
             return { rows: next === undefined ? [] : [{ company_id: next }] };
@@ -149,17 +157,42 @@ describe("one pass of a task", () => {
     const w = world();
     const gate = deferred();
     const started: string[] = [];
+    let late: unknown;
     const passed = w.loopOf([
       task("probe.send", async (job) => {
         started.push(job.companyId);
-        if (job.companyId === A) void job.runInTransaction(job.context, () => gate.promise);
+        if (job.companyId !== A) return;
+        void job.runInTransaction(job.context, async () => {
+          await gate.promise;
+          // Still live, although run has returned.
+          late = assertLiveContext(job.context);
+        }).catch((error: unknown) => (late = error));
       }),
     ]).runOnce("probe.send");
     await sleep(20);
     expect(started).toEqual([A]);
     gate.resolve();
-    await passed;
+    await expect(passed).resolves.toEqual({ ran: [A, B], failed: [A] });
+    expect(late).toBeUndefined();
     expect(started).toEqual([A, B]);
+    expect(w.messages()).toContain("Worker task returned with a unit still open");
+  });
+
+  it("does not leave a unit nobody awaited, failed or refused, unhandled", async () => {
+    const w = world([A]);
+    await w.loopOf([
+      task("probe.send", async (job) => {
+        void job.runInTransaction(job.context, async () => {
+          await sleep(10);
+          throw new Error("lock timeout");
+        });
+        void job.runInTransaction(job.context, async () => undefined);
+      }),
+    ]).runOnce("probe.send");
+    // Vitest fails the run on an unhandled rejection, which is reported a turn later.
+    await sleep(20);
+    // Nobody saw the errors, so the log has them: the failed unit and the refused one.
+    expect(w.messages().filter((m) => m === "A worker task's unit failed or was refused")).toHaveLength(2);
   });
 
   it("logs a run that throws and goes on to the next company", async () => {
@@ -283,8 +316,13 @@ describe("stop", () => {
     const w = world([A]);
     let runs = 0;
     const loop = w.loopOf([task("probe.send", async () => void runs++)]);
+    const answer = deferred();
+    w.state.readHeld = answer.promise;
     loop.start();
-    await loop.stop();
+    await expect.poll(() => w.state.reads).toBe(1);
+    const stopping = loop.stop();
+    answer.resolve();
+    await stopping;
     expect(runs).toBe(0);
   });
 

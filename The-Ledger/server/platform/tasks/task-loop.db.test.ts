@@ -1,11 +1,15 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import os from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { sql } from "drizzle-orm";
+import { pgSchema, uuid } from "drizzle-orm/pg-core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   clearOutbox,
   createLogger,
+  createSystemContext,
+  tenantScope,
   createTestPools,
   seedCompanies,
   startWorker,
@@ -24,6 +28,7 @@ const running: RunningWorker[] = [];
 /** Sorted, as the loop takes them. */
 const [first, second, third] = [randomUUID(), randomUUID(), randomUUID()].sort() as [string, string, string];
 const mine = new Set([first, second, third]);
+const tenantProbe = pgSchema("uow_probe").table("task_tenant", { companyId: uuid("company_id").notNull() });
 const logger = createLogger({ service: "worker", level: "fatal", destination: { write: () => undefined } });
 
 /** What the task does for this file's companies; others in the database are left alone. */
@@ -243,6 +248,49 @@ describe("periodic tasks on the database", { timeout: 60_000 }, () => {
     }
   });
 
+  it("survives units a task left unawaited, one failing and one reading tenantScope late, and the outbox delivers", async () => {
+    await clearOutbox(pools);
+    const worker = await start();
+    const unhandled: unknown[] = [];
+    const note = (reason: unknown) => void unhandled.push(reason);
+    process.on("unhandledRejection", note);
+    let eventId = "";
+    let lateRead: unknown = "not reached";
+    try {
+      body = async (job) => {
+        if (job.companyId === first) {
+          void job.runInTransaction(job.context, async (uow) => {
+            await sleep(100);
+            await uow.tx.execute(sql`SELECT 1 / 0`);
+          });
+        }
+        if (job.companyId === second) {
+          void job.runInTransaction(job.context, async (uow) => {
+            await sleep(100);
+            try {
+              tenantScope(tenantProbe, uow.context);
+              lateRead = undefined;
+            } catch (error) {
+              lateRead = error;
+              throw error;
+            }
+            eventId = await uow.events.record({ eventType: "TaskProbed", sourceObjectType: "company", sourceObjectId: job.companyId, payload: {} });
+          });
+        }
+      };
+
+      const pass = await worker.tasks.runOnce("probe.task");
+      expect(pass.failed).toEqual([first, second]);
+      expect(lateRead).toBeUndefined();
+      await sleep(50);
+      expect(unhandled).toEqual([]);
+      await expect(worker.worker.runOnce()).resolves.toEqual({ claimed: 1 });
+      expect(delivered).toContain(eventId);
+    } finally {
+      process.off("unhandledRejection", note);
+    }
+  });
+
   it("lets the outbox deliver while a task holds a unit", async () => {
     await clearOutbox(pools);
     const worker = await start();
@@ -261,14 +309,30 @@ describe("periodic tasks on the database", { timeout: 60_000 }, () => {
         await hold;
       });
     };
+    // The outbox may use two connections. Its loop takes one at a time today, so the subscriber
+    // takes the second itself, in a unit opened outside its own unit's async context.
+    const outside = AsyncLocalStorage.snapshot();
+    let secondUnit = false;
+    subscriberHold = () =>
+      outside(() =>
+        worker.registries.runner.run("probe", createSystemContext(first, "probe.listener"), async (uow) => {
+          await uow.tx.execute(sql`SELECT 1`);
+          secondUnit = true;
+        }),
+      );
     const pass = worker.tasks.runOnce("probe.task");
-    await expect.poll(() => holding).toBe(true);
-    // From outside the task's unit: the outbox's own units need their connections beside it.
-    const cycle = await Promise.race([worker.worker.runOnce(), sleep(10_000, "stuck", { ref: false })]);
-    release();
+    try {
+      await expect.poll(() => holding).toBe(true);
+      // From outside the task's unit: the outbox's own units need their connections beside it.
+      const cycle = await Promise.race([worker.worker.runOnce(), sleep(20_000, "stuck", { ref: false })]);
+      expect(cycle).toEqual({ claimed: 1 });
+      expect(secondUnit).toBe(true);
+      expect(delivered).toContain(eventId);
+    } finally {
+      release();
+      subscriberHold = undefined;
+    }
     await expect(pass).resolves.toMatchObject({ failed: [] });
-    expect(cycle).toEqual({ claimed: 1 });
-    expect(delivered).toContain(eventId);
   });
 
   it.each(["inside a unit", "outside a unit"])("stops, and the outbox still delivers, while a task hangs %s", async (where) => {
