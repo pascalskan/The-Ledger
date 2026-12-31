@@ -164,7 +164,7 @@ describe('G6a-14 and G6a-30: the account routes are the CEO\'s alone', () => {
     const c = await client();
     const before = await state();
     const sites = [f.y.sites[0].siteId, f.other.sites[0].siteId, randomUUID()];
-    const answers = [];
+    const answers: Array<Awaited<ReturnType<typeof staff>>> = [];
     for (const siteId of sites) answers.push(await provision(gate, ceo, c, freshAddress(), { allSites: false, siteIds: [siteId] }));
     for (const clientId of [f.other.clientId, randomUUID()]) answers.push(await provision(gate, ceo, { clientId }, freshAddress()));
     for (const siteId of sites) answers.push(await staff(gate, 'put', url(account.accountId, '/sites'), ceo, { allSites: false, siteIds: [siteId] }));

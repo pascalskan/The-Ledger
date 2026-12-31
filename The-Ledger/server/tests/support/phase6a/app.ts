@@ -10,6 +10,7 @@ import { expect } from 'vitest';
 import { createIdentityModule } from '../../../modules/identity/index.ts';
 import { createPortalModule } from '../../../modules/portal/index.ts';
 import { tenantModule } from '../../../modules/tenant/index.ts';
+import type { ModuleDeps } from '../../../platform/index.ts';
 import type { ModuleRegistration, OutgoingEmail } from '../../../platform/testing/index.ts';
 import type { Harness, TestWorker } from '../harness.ts';
 import { marker } from '../ids.ts';
@@ -38,7 +39,7 @@ forbidInLogs(PASSWORD, NEW_PASSWORD);
 export const portalProbe: ModuleRegistration = Object.freeze({
   name: 'gate_portal_probe',
   portalRouters: {
-    '/__who': (deps) => {
+    '/__who': (deps: ModuleDeps) => {
       const router = Router();
       router.get('/who', (req, res) => {
         res.json({ data: deps.contextOf(req).actor });

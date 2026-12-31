@@ -245,7 +245,7 @@ describe('G6a-06: with nobody to answer, nobody passes', () => {
     const auth = await importAuthKeys(config);
     const unprovided = (await portalModules(() => new Date())).map((m) => (m.name === 'portal' ? { ...m, providesPorts: [] } : m));
     expect(() =>
-      createApiApp({ config, logger, db: h.pools.app, auth, modules: [...unprovided, portalProbe], emailTransport: recordingEmail().transport, passwordEngine: passwordEngine() }),
+      createApiApp({ config, logger, db: h.pools.app, auth, modules: [...unprovided, portalProbe], emailTransport: recordingEmail().transport }),
     ).toThrow(/platform\.portalAuthority/);
   });
 
