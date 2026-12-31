@@ -172,7 +172,7 @@ describe('G6-60 Gate 1, application: nothing Accounting does writes a financial 
     await s.a.sweep();
     // corrections are Financial's own writes: all are made before the rows are taken
     await s.correct(c, { amount: '20.00' });
-    const before = await frozen([c.id]);
+    let before = await frozen([c.id]);
     expect(Object.keys(before).length).toBeGreaterThan(5);
 
     const scripts = [ACCEPT, REFUSE, NOT_REACHED, LOST, ARRIVED_UNKNOWN, { arrives: false, answer: 'throws' as const }];
@@ -195,7 +195,9 @@ describe('G6-60 Gate 1, application: nothing Accounting does writes a financial 
     }
 
     // a real failure of each task: its audit write fails
+    expect(await frozen([c.id])).toEqual(before);
     const fresh = (await s.expense(c)).record;
+    before = await frozen([c.id]);
     const restore = await s.failAudit(c);
     await s.a.crashing('accounting.sweep');
     expect(await s.rows('SELECT 1 FROM accounting.sync_records WHERE company_id = $1 AND record_id = $2', [c.id, fresh])).toEqual([]);
@@ -227,7 +229,9 @@ describe('G6-60 Gate 1, application: nothing Accounting does writes a financial 
     await ok('get /records', '/records');
     await ok('get /records/:recordId', `/records/${c.record}`);
     await ok('get /summary', '/summary');
+    expect(await frozen([c.id])).toEqual(before);
     const last = (await s.expense(c)).record;
+    before = await frozen([c.id]);
     await s.a.sweep();
     const open = randomUUID();
     await ok('post /send-requests', '/send-requests', { requestId: open, recordIds: [last] });

@@ -240,10 +240,11 @@ describe('G6-44 a stopped row that is given a new value', () => {
     await s.correct(c, { amount: '20.00' });
     await s.a.sweep();
     const after = await s.row(c);
+    await runs();
+    expect({ sent: calls(c) - sent, books: s.books.entries(c.reference).map((e) => e.amount) })
+      .toEqual({ sent: 0, books: code === 'max_retries' ? [] : ['12.50'] });
     expect(after).toMatchObject({ status: 'pending', send_request_id: null, attempt_count: 0, failure_code: null });
     expect(after.queued_at.getTime()).toBeGreaterThan(before.queued_at.getTime());
-    await runs();
-    expect(calls(c)).toBe(sent);
   });
 });
 
