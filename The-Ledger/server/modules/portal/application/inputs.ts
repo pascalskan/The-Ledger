@@ -25,6 +25,9 @@ const SENTENCES: Readonly<Record<string, string>> = {
   siteIds: "Choose up to 200 sites.",
   password: "Enter text.",
   token: "Enter text.",
+  summary: "Enter text.",
+  firstName: "Enter text.",
+  roleLabel: "Enter text.",
 };
 
 export function fieldsOf<S extends z.ZodTypeAny>(schema: S, input: unknown): z.output<S> {
@@ -64,3 +67,7 @@ const newPassword = z.preprocess((value) => (typeof value === "string" ? value :
 export const signInFields = z.strictObject({ email, password });
 export const resetRequestFields = z.strictObject({ email });
 export const setPasswordFields = z.strictObject({ token, password: newPassword });
+
+// What staff write for clients. The rules of the text are the domain's.
+export const summaryFields = z.strictObject({ summary: z.string().max(8000) });
+export const crewNameFields = z.strictObject({ firstName: z.string().max(400), roleLabel: z.string().max(400) });
