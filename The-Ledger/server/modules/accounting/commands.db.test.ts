@@ -939,7 +939,13 @@ describe("an answer names the version it saw", () => {
   it("reports no correction when the answer changes neither what is sent nor held", async () => {
     const own = await company();
     const { recordId, attemptId } = await unsettled(own, "update");
-    // Stored and held differ already, and nothing was reported: an `unchanged` changes neither.
+    // The row has seen the correction already and nothing was reported; the books keep 10.00.
+    const correction = await corrected(own, recordId);
+    await seeded(
+      `UPDATE accounting.sync_records SET current_amount = 15, current_sequence = 1, current_correction_id = $2
+        WHERE record_id = $1`,
+      [recordId, correction],
+    );
     await answer(own, recordId, { answer: "unchanged", attemptId, note });
     expect(types(own)).toEqual(["accounting_sync_recorded_by_hand"]);
   });
