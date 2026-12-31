@@ -117,7 +117,7 @@ describe('G6-01 keys and indexes (3.1, 3.5)', () => {
     expect(fk.rows).toHaveLength(1);
   });
 
-  it('G6-01: the five indexes of sync_records', async () => {
+  it('G6-01: the indexes of sync_records', async () => {
     const found = (await h.ownerQuery<{ columns: string; predicate: string | null }>(
       `SELECT (SELECT string_agg(pg_get_indexdef(x.indexrelid, k, true), ' ' ORDER BY k) FROM generate_series(1, x.indnkeyatts) k) AS columns,
               pg_get_expr(x.indpred, x.indrelid) AS predicate
@@ -126,6 +126,7 @@ describe('G6-01 keys and indexes (3.1, 3.5)', () => {
     const wanted: Array<[string, string[]]> = [
       ['company_id provider status queued_at sync_id', []],
       ['company_id send_request_id', ['send_request_id IS NOT NULL', 'pending', 'failed']],
+      ['company_id queued_at sync_id', ['pending', 'failed', 'excluded_at IS NULL', 'needs_check']],
       ['company_id leased_until', ['syncing']],
       ['company_id created_at sync_id', []],
       ['company_id job_id created_at sync_id', []],
@@ -199,7 +200,7 @@ describe('G6-01 the value rules of 3.2', () => {
   it('G6-01 (control): the listed values are accepted', async () => {
     for (const [table, set] of [
       ['settings', { sync_mode: 'automatic', retry_minutes: 1440, default_provider: 'zoho' }],
-      ['providers', { provider: 'freshbooks' }], ['send_requests', { scope: 'records', ended_at: '2026-01-05', ended_how: 'provider_off' }],
+      ['providers', { provider: 'freshbooks' }], ['send_requests', { scope: 'records', record_ids: ['00000000-0000-4000-8000-000000000001'], record_count: 1, ended_at: '2026-01-05', ended_how: 'provider_off' }],
       ['sync_records', { status: 'not_needed', exclude_reason: 'x'.repeat(10), answer_note: 'x'.repeat(500), excluded_at: '2026-01-05', excluded_by: row.ceo }],
       ['sync_attempts', { operation: 'void', outcome: 'unknown', called_at: '2026-01-05', settled_as: 'another', settled_by: row.ceo, settled_at: '2026-01-05' }],
     ] as Array<[string, Record<string, unknown>]>) {

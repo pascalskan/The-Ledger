@@ -342,7 +342,7 @@ describe('G6-23 settings and the default (without the attempted rows)', () => {
     expect([notEnabled.status, notEnabled.body.error?.code]).toEqual([409, 'PROVIDER_NOT_ENABLED']);
     const request = randomUUID();
     await insert(h, 'accounting.send_requests', {
-      company_id: company, request_id: request, provider: 'simulated', requested_by: b.w.ceo.userId, scope: 'records', record_count: 1,
+      company_id: company, request_id: request, provider: 'simulated', requested_by: b.w.ceo.userId, scope: 'records', record_count: 1, record_ids: [b.direct.recordId],
     });
     const set = (recordId: string, sql: string, values: unknown[] = []) =>
       h.ownerQuery(`UPDATE accounting.sync_records SET ${sql} WHERE company_id = $1 AND record_id = $2`, [company, recordId, ...values]);
@@ -357,7 +357,7 @@ describe('G6-23 settings and the default (without the attempted rows)', () => {
     await seedRecord(h, b, 'direct', { record_id: there, reference: `ledger:${there}`, provider: 'xero' });
     const theirs = randomUUID();
     await insert(h, 'accounting.send_requests', {
-      company_id: company, request_id: theirs, provider: 'xero', requested_by: b.w.ceo.userId, scope: 'records', record_count: 1,
+      company_id: company, request_id: theirs, provider: 'xero', requested_by: b.w.ceo.userId, scope: 'records', record_count: 1, record_ids: [there],
     });
     await set(there, 'send_request_id = $3', [theirs]);
     const already = (await syncRow(h, company, there))!;

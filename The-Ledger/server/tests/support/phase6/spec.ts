@@ -12,14 +12,14 @@ export const COLUMNS: Record<string, string[]> = {
   sync_attempts: words(`company_id attempt_id sync_id attempt_no provider reference operation send_key amount currency entry_date category
     job_id sequence correction_id follows_correction simulated request_id requested_by created_at prior called_at outcome error_code
     external_id finished_at late_outcome late_external_id late_at settled_as settled_by settled_at`),
-  send_requests: words('company_id request_id provider requested_by scope cutoff record_count created_at ended_at ended_how'),
+  send_requests: words('company_id request_id provider requested_by scope cutoff record_ids record_count created_at ended_at ended_how'),
 };
 /** 3.2 names no column of `sweep_state` exactly ("for records and for corrections"): its columns are held to their names' sense. */
 export const TABLES = [...Object.keys(COLUMNS), 'sweep_state'];
 
 /** The types section 3 states (3.1, 3.2). A column not listed has no stated type and is not asked. */
 export const TYPES: Array<[column: RegExp, type: string]> = [
-  [/^company_id$/, 'uuid'], [/^send_key$/, 'uuid'],
+  [/^company_id$/, 'uuid'], [/^send_key$/, 'uuid'], [/^record_ids$/, 'uuid[]'],
   [/^(current|held)_amount$|^amount$/, 'numeric(30,2)'],
   [/^(updated_at|changed_at|confirmed_at|queued_at|leased_until|first_attempt_at|next_attempt_at|excluded_at|created_at|called_at|finished_at|late_at|settled_at|cutoff|ended_at)$/, 'timestamp with time zone'],
   [/^(send_from|approved_on|current_entry_date|held_entry_date|entry_date)$/, 'date'],
