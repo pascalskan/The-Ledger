@@ -131,6 +131,20 @@ describe("one pass of a task", () => {
     expect(w.units).toHaveLength(0);
   });
 
+  it("refuses an ended run's runInTransaction even with a later run's live context", async () => {
+    const w = world();
+    let earlier: WorkerTaskJob | undefined;
+    let refusal: unknown;
+    await w.loopOf([
+      task("probe.send", async (job) => {
+        if (earlier === undefined) return void (earlier = job);
+        refusal = await earlier.runInTransaction(job.context, async () => "opened").catch((error: unknown) => error);
+      }),
+    ]).runOnce("probe.send");
+    expect(refusal).toBeInstanceOf(ContextExpiredError);
+    expect(w.units).toHaveLength(0);
+  });
+
   it("waits for a unit the run did not await before the next company", async () => {
     const w = world();
     const gate = deferred();
