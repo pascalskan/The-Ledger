@@ -41,7 +41,7 @@ export const isUnsettled = (attempt: {
 }): boolean =>
   attempt.outcome === "unknown" &&
   attempt.settledAs === null &&
-  (attempt.lateOutcome === null || attempt.lateOutcome === "unknown");
+  attempt.lateOutcome === null;
 
 export function stateName(row: RowFacts): StateName {
   if (row.status === "syncing") return "S";
@@ -71,8 +71,11 @@ export interface Change {
   readonly failureCode: string | null;
   readonly needsCheck: boolean;
   readonly excluded: boolean;
-  /** `default`: the row moves to the default provider. */
-  readonly provider: "kept" | "default";
+  /**
+   * Where the row goes: `attempt`, back to the named attempt's provider, whose books the answer describes;
+   * `default`, to the default provider, or nowhere if there is none. A write of its own, after the others.
+   */
+  readonly provider: "kept" | "attempt" | "default";
   /** `this`: `check_attempt_id` becomes the attempt that answered late. */
   readonly checkAttempt: "kept" | "cleared" | "this";
 }
@@ -160,9 +163,8 @@ export type Trigger =
       readonly typedByHand: boolean;
     }
   | { readonly type: "new_default" }
-  /** The row's `sendFrom` is already the new one. */
+  /** The row's `sendFrom` is already the new one. An earlier date is seen by the next sweep. */
   | { readonly type: "send_from_later" }
-  | { readonly type: "send_from_earlier" }
   | { readonly type: "ask" }
   | { readonly type: "retry" }
   | { readonly type: "exclude" }
@@ -184,11 +186,25 @@ export type Trigger =
 
 type AnswerTrigger = Extract<Trigger, { type: "answer" }>;
 
+/** A row that holds nothing and may move goes to the default provider, whatever brought it there. */
+function placed(decision: Decision, held: Held, unsettled: boolean): Decision {
+  if (decision.kind !== "change") return decision;
+  const { status, needsCheck } = decision.change;
+  return mayMoveProvider({ held, status, needsCheck, unsettled })
+    ? { ...decision, change: { ...decision.change, provider: "default" } }
+    : decision;
+}
+
 function swept(row: RowFacts, state: StateName, previous: SentValue): Decision {
+  // An X row is looked at whether or not the value is new: `send_from` may have moved earlier.
+  if (state === "X" && !shutOut(row)) {
+    if (differs(row.current, row.held)) return changed(row, fresh);
+    return row.failureCode === FAILURE_CODES.beforeSendFrom ? changed(row, done(row.held)) : keep;
+  }
   if (sameSentValue(previous, row.current)) return keep;
   if (differs(row.current, row.held)) {
     if (shutOut(row)) return keep;
-    if (state === "Y" || state === "X") return changed(row, fresh);
+    if (state === "Y") return changed(row, fresh);
     return state === "F" || state === "M" || state === "K" ? changed(row, again) : keep;
   }
   return state === "P" || state === "F" || state === "M" || state === "K" ? changed(row, done(row.held)) : keep;
@@ -209,8 +225,8 @@ function claimed(row: RowFacts, state: StateName, claim: Extract<Trigger, { type
 
 function newDefault(row: RowFacts, state: StateName): Decision {
   if (row.held.state !== "nothing") return keep;
-  if (state === "P" || state === "F" || state === "M") return changed(row, { ...fresh, provider: "default" });
-  return state === "X" ? changed(row, { provider: "default" }) : keep;
+  if (state === "P" || state === "F" || state === "M") return changed(row, fresh);
+  return state === "X" ? changed(row, {}) : keep;
 }
 
 function retried(row: RowFacts, state: StateName): Decision {
@@ -246,7 +262,12 @@ function answered(row: RowFacts, state: StateName, given: AnswerTrigger): Decisi
       return refused("ANSWER_NOT_OFFERED");
     }
   }
-  const settled = { needsCheck: false, checkAttempt: "cleared" } as const;
+  const namesAttempt = given.answer === "attempt" || given.answer === "unchanged";
+  const settled = {
+    needsCheck: false,
+    checkAttempt: "cleared",
+    provider: namesAttempt && given.held.state !== "nothing" ? "attempt" : "kept",
+  } as const;
   if (differs(row.current, given.held) && !shutOut(row, given.held)) return changed(row, { ...fresh, ...settled });
   if (shutOut(row, given.held)) {
     if (state === "X" && row.failureCode === FAILURE_CODES.beforeSendFrom) return keep;
@@ -259,17 +280,13 @@ export function decide(row: RowFacts, trigger: Trigger): Decision {
   const state = stateName(row);
   switch (trigger.type) {
     case "sweep":
-      return swept(row, state, trigger.previous);
+      return placed(swept(row, state, trigger.previous), row.held, row.unsettled);
     case "claim":
-      return claimed(row, state, trigger);
+      return placed(claimed(row, state, trigger), row.held, row.unsettled);
     case "new_default":
-      return newDefault(row, state);
+      return placed(newDefault(row, state), row.held, row.unsettled);
     case "send_from_later":
       return state !== "X" && shutOut(row) ? changed(row, beforeSendFromRow) : keep;
-    case "send_from_earlier":
-      return state === "X" && row.failureCode === FAILURE_CODES.beforeSendFrom && !beforeSendFrom(row)
-        ? changed(row, fresh)
-        : keep;
     case "ask":
       return state === "P" && !row.excluded ? changed(row, { request: "new" }) : refused("NOT_WAITING");
     case "retry":
@@ -279,7 +296,7 @@ export function decide(row: RowFacts, trigger: Trigger): Decision {
     case "include":
       return row.excluded ? changed(row, { excluded: false, queuedAt: "now" }) : keep;
     case "answer":
-      return answered(row, state, trigger);
+      return placed(answered(row, state, trigger), trigger.held, false);
   }
 }
 
@@ -299,6 +316,11 @@ export interface Recorded {
  * Financial answers now. The row always leaves `syncing`: a flag blocks claims, never recording.
  */
 export function recordOutcome(row: RowFacts, recorded: Recorded): Decision {
+  const held = recorded.outcome === "accepted" ? recorded.heldIfAccepted : row.held;
+  return placed(outcomeOf(row, recorded), held, recorded.outcome === "unknown");
+}
+
+function outcomeOf(row: RowFacts, recorded: Recorded): Decision {
   const state = stateName(row);
   if (state !== "S" && state !== "U") return notApplicable;
   const flagged = row.needsCheck;
@@ -336,9 +358,10 @@ export function recordOutcome(row: RowFacts, recorded: Recorded): Decision {
         failureCode: FAILURE_CODES.outcomeUnknown,
       });
     case "not_made":
-      return flagged
-        ? changed(row, flaggedRow)
-        : changed(row, { status: "pending", nextAttempt: "cleared", failureCode: null });
+      if (flagged) return changed(row, flaggedRow);
+      return differs(row.current, row.held)
+        ? changed(row, { status: "pending", nextAttempt: "cleared", failureCode: null })
+        : changed(row, done(row.held));
   }
 }
 
@@ -347,7 +370,8 @@ export const leaseOutcome = (called: boolean): Extract<Outcome, "unknown" | "not
   called ? "unknown" : "not_made";
 
 export interface Late extends Omit<Recorded, "outcome"> {
-  readonly outcome: LateOutcome;
+  /** `unknown` says nothing: the caller stores and audits nothing for it. */
+  readonly outcome: LateOutcome | "unknown";
   /** The answering attempt is the one the row is unsettled on: its answer is the answer. */
   readonly toUnsettledAttempt: boolean;
   /** The person's answer about that attempt, if one was given. */
@@ -355,15 +379,14 @@ export interface Late extends Omit<Recorded, "outcome"> {
   readonly newerAttempt: boolean;
 }
 
-/** An answer for an attempt that already has an outcome. The caller writes `late_outcome` in any case. */
+/** An answer for an attempt that already has an outcome. The caller writes it as `late_outcome`. */
 export function lateAnswer(row: RowFacts, late: Late): Decision {
-  if (late.toUnsettledAttempt) {
-    return late.outcome === "unknown" ? keep : recordOutcome(row, late);
-  }
+  const { outcome } = late;
+  if (outcome === "unknown") return keep;
+  if (late.toUnsettledAttempt) return recordOutcome(row, { ...late, outcome });
   const contradicts =
     late.settledAs !== null &&
-    ((late.outcome === "accepted" && late.settledAs !== "attempt") ||
-      ((late.outcome === "refused" || late.outcome === "not_reached") && late.settledAs === "attempt"));
+    (outcome === "accepted") !== (late.settledAs === "attempt");
   if (!contradicts && !late.newerAttempt) return keep;
   const flag = { needsCheck: true, checkAttempt: "this" } as const;
   const state = stateName(row);

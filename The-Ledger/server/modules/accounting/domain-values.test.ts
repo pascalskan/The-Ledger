@@ -73,6 +73,11 @@ const attempt: SentAttempt = {
 const clearedIds = { state: "nothing", amount: null, attemptId: null, externalId: null, confirmedHow: "by_hand" };
 
 describe("what is held", () => {
+  const current = { answer: "current", current: value, sequence: 3, externalId: null } as const;
+  it("after an accepted create without an id: no id, not the voided entry's", () => {
+    const create = { ...attempt, operation: "create" as const };
+    expect(heldFromAccepted(create, { ...prior, state: "removed" }).externalId).toBeNull();
+  });
   it("after an accepted send: the attempt's values, keeping the id when none came", () => {
     expect(heldFromAccepted(attempt, prior)).toMatchObject({
       state: "present", amount: "11.00", sequence: 1, attemptId: "a2", externalId: "X1", confirmedHow: "provider",
@@ -81,10 +86,20 @@ describe("what is held", () => {
     expect(heldFromAccepted({ ...attempt, operation: "void" }, prior)).toMatchObject({ state: "removed", amount: "0.00" });
   });
   it("answer attempt: by hand, an update keeping the id of prior and a create not", () => {
-    expect(heldAfterAnswer({ answer: "attempt", attempt }, prior)).toMatchObject({
+    expect(heldAfterAnswer({ answer: "attempt", attempt, externalId: null }, prior)).toMatchObject({
       amount: "11.00", externalId: "X1", attemptId: "a2", confirmedHow: "by_hand",
     });
-    expect(heldAfterAnswer({ answer: "attempt", attempt: { ...attempt, operation: "create" } }, prior).externalId).toBeNull();
+    expect(heldAfterAnswer({ answer: "attempt", attempt: { ...attempt, operation: "create" }, externalId: null }, prior).externalId).toBeNull();
+  });
+  it("answer attempt takes a given id", () => {
+    expect(heldAfterAnswer({ answer: "attempt", attempt, externalId: "T1" }, prior)).toMatchObject({
+      externalId: "T1", attemptId: "a2",
+    });
+  });
+  it("answer current with another id than the kept one names no attempt", () => {
+    expect(heldAfterAnswer({ ...current, externalId: "T9" }, prior)).toMatchObject({ externalId: "T9", attemptId: null });
+    expect(heldAfterAnswer({ ...current, externalId: "X1" }, prior)).toMatchObject({ externalId: "X1", attemptId: "a1" });
+    expect(heldAfterAnswer({ ...current, externalId: "T9" }, { ...prior, externalId: null }).attemptId).toBe("a1");
   });
   it("answer unchanged restores prior, how it was confirmed included", () => {
     expect(heldAfterAnswer({ answer: "unchanged", attempt }, prior)).toEqual(prior);
@@ -92,7 +107,6 @@ describe("what is held", () => {
   it("answer nothing clears the ids", () => {
     expect(heldAfterAnswer({ answer: "nothing" }, prior)).toMatchObject(clearedIds);
   });
-  const current = { answer: "current", current: value, sequence: 3, externalId: null } as const;
   const empty: HeldRecord = { ...prior, ...nothing, sequence: null, attemptId: null, externalId: null };
   it("answer current: the record's values, keeping the ids of the entry held", () => {
     expect(heldAfterAnswer(current, prior)).toMatchObject({

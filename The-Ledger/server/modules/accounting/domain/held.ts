@@ -46,9 +46,12 @@ function fromAttempt(attempt: SentAttempt, confirmedHow: ConfirmedHow, keptId: s
   };
 }
 
-/** An accepted send: one without an id keeps the row's. */
+/** A `create` makes a new entry, so only an `update` or `void` without an id keeps the id already known. */
+const keptId = (attempt: SentAttempt, known: string | null): string | null =>
+  attempt.operation === "create" ? null : known;
+
 export const heldFromAccepted = (attempt: SentAttempt, before: HeldRecord): HeldRecord =>
-  fromAttempt(attempt, "provider", before.externalId);
+  fromAttempt(attempt, "provider", keptId(attempt, before.externalId));
 
 const holdingNothing: HeldRecord = {
   state: "nothing",
@@ -62,8 +65,10 @@ const holdingNothing: HeldRecord = {
   ...unconfirmed,
 };
 
+/** Only `attempt` and `current` take an id the person gives. */
 export type AnswerGiven =
-  | { readonly answer: Extract<Answer, "attempt" | "unchanged">; readonly attempt: SentAttempt }
+  | { readonly answer: "attempt"; readonly attempt: SentAttempt; readonly externalId: string | null }
+  | { readonly answer: "unchanged"; readonly attempt: SentAttempt }
   | {
       readonly answer: "current";
       readonly current: SentValue;
@@ -75,8 +80,9 @@ export type AnswerGiven =
 export function heldAfterAnswer(given: AnswerGiven, before: HeldRecord): HeldRecord {
   switch (given.answer) {
     case "attempt": {
-      const { operation, prior } = given.attempt;
-      return fromAttempt(given.attempt, "by_hand", operation === "create" ? null : prior.externalId);
+      const { attempt, externalId } = given;
+      const held = fromAttempt(attempt, "by_hand", keptId(attempt, attempt.prior.externalId));
+      return externalId === null ? held : { ...held, externalId };
     }
     case "unchanged":
       return given.attempt.prior;
@@ -87,14 +93,17 @@ export function heldAfterAnswer(given: AnswerGiven, before: HeldRecord): HeldRec
       if (current.voided && before.state === "nothing") return holdingNothing;
       // The entry the row already holds is the same one, unless it was removed and is now typed again.
       const sameEntry = before.state === "present" || (before.state === "removed" && current.voided);
+      const kept = sameEntry ? before.externalId : null;
+      // Another id than the one kept names another entry, which no send of the row is known to have made.
+      const anotherEntry = externalId !== null && kept !== null && externalId !== kept;
       return {
         state: current.voided ? "removed" : "present",
         amount: current.voided ? "0.00" : current.amount,
         entryDate: current.entryDate,
         category: current.category,
         sequence,
-        attemptId: sameEntry ? before.attemptId : null,
-        externalId: externalId ?? (sameEntry ? before.externalId : null),
+        attemptId: sameEntry && !anotherEntry ? before.attemptId : null,
+        externalId: externalId ?? kept,
         confirmedHow: "by_hand",
         ...unconfirmed,
       };
