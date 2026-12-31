@@ -264,7 +264,7 @@ export class Stage {
    * The statement that does this waits, with every lock its unit has taken, until `release`. The key is held on a
    * connection of its own: the owner pool has two.
    */
-  async pause(table: 'sync_attempts' | 'sync_records', when: string, timing = 'AFTER') {
+  async pause(table: 'sync_attempts' | 'sync_records' | 'providers', when: string, timing = 'AFTER') {
     const key = Math.floor(Math.random() * 1e9);
     const drop = await this.trigger(`accounting.${table}`, when, `PERFORM pg_catalog.pg_advisory_xact_lock_shared(${key})`, timing);
     const holder = await this.holding(`SELECT pg_advisory_xact_lock(${key})`);
@@ -274,6 +274,13 @@ export class Stage {
     };
     this.cleanups.push(holder);
     return release;
+  }
+  /** The owner inside a transaction of its own, for the bulk copy; the caller commits and ends it. */
+  async holdingOpen(): Promise<pg.Client> {
+    const client = new pg.Client({ connectionString: testUrls().owner });
+    await client.connect();
+    await client.query('BEGIN');
+    return client;
   }
   /** Takes a lock on a connection of its own and keeps it until the returned call. */
   async holding(text: string, values: unknown[] = []): Promise<() => Promise<void>> {

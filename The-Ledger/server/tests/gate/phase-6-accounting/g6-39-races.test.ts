@@ -116,13 +116,15 @@ describe('G6-39 (f) one row, two takers', () => {
   it('G6-39: the provider switched off, holding its lock, against a claim: the claim waits and takes nothing', async () => {
     const c = await s.company();
     await s.ask(c);
-    // the switch as 4.8 has it: the provider lock held exclusively, the provider off before it is let go
-    const held = await s.holding(`SELECT pg_advisory_xact_lock(hashtextextended('accounting.provider:' || $1, 0))`, [c.id]);
+    const release = await s.pause('providers', `UPDATE WHEN (NEW.company_id = '${c.id}')`);
+    const switched = Promise.resolve(providerOff(c)());
+    switched.catch(() => undefined);
+    await s.waiting(1);
     const run = s.a.send();
     run.catch(() => undefined);
-    await s.waiting(1);
-    await s.rows(`UPDATE accounting.providers SET enabled = false WHERE company_id = $1`, [c.id]);
-    await held();
+    await s.waiting(2);
+    await release();
+    expect((await switched).status).toBe(200);
     await run;
     expect(await outcomes(c)).toEqual([]);
     await s.booksHold(c, null, []);
