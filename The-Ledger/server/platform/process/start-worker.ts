@@ -17,6 +17,7 @@ import { installCrashHandlers, type RegisterCrashHandlers } from "./crash-handle
 import { noProviderEmailTransport, type EmailTransport } from "../email/transport";
 import { buildRegistries, type Registries } from "../registry/build-registries";
 import { RegistryError } from "../registry/registry-error";
+import { createTaskLoop, type TaskLoop } from "../tasks/task-loop";
 import type { ModuleRegistration } from "../registry/types";
 
 // PS-03, Phase 0 spec §4.5: the worker process start-up sequence.
@@ -29,9 +30,11 @@ import type { ModuleRegistration } from "../registry/types";
 // 3. check the catalogues, wire the ports (human-only ports are not available to
 //    subscribers) and build the subscriber registry; any registry error stops the worker with
 //    one FATAL line before it claims an event;
-// 4. create the outbox worker with an instance ID `<hostname>:<pid>:<8 random hex>` and start it;
-// 5. on SIGINT or SIGTERM: stop (finish the event in hand, claim no more), close the pool, exit 0.
-//    Full graceful shutdown with timeouts is Phase 9.
+// 4. create the outbox worker with an instance ID `<hostname>:<pid>:<8 random hex>` and the loop of
+//    periodic tasks (Phase 6 §4.1), and start both;
+// 5. on SIGINT or SIGTERM: stop both at once (finish the event and the task step in hand, start
+//    nothing new), close the pool, exit 0. Only the task step has a bound; full graceful shutdown
+//    with timeouts is Phase 9.
 
 export interface StartWorkerOptions {
   readonly modules: readonly ModuleRegistration[];
@@ -49,15 +52,18 @@ export interface StartWorkerOptions {
   readonly handleSignals?: boolean;
   /** Default: `process.once` for SIGINT and SIGTERM. Injectable so the shutdown path can be tested in-process. */
   readonly registerShutdown?: (shutdown: () => void) => void;
-  /** Default true: start the polling loop. Tests that drive `runOnce()` themselves pass false. */
+  /** Default true: start both loops. Tests that drive `runOnce()` themselves pass false. */
   readonly startLoop?: boolean;
+  /** Tests only: how long stop() waits for the task step in hand. */
+  readonly taskStopTimeoutMs?: number;
 }
 
 export interface RunningWorker {
   readonly config: WorkerConfig;
   readonly registries: Registries;
   readonly worker: OutboxWorker;
-  /** Stops the loop and closes the pool. */
+  readonly tasks: TaskLoop;
+  /** Stops the loops and closes the pool. */
   stop(): Promise<void>;
 }
 
@@ -90,9 +96,9 @@ export async function startWorker(options: StartWorkerOptions): Promise<RunningW
       logger,
       expectedRole: "ledger_worker",
       exitOnRefusal: config.nodeEnv === "production",
-      // The worker handles one event at a time and each step holds one connection, so two (one
-      // for a subscriber's unit, one for a step run beside it) are all it can use.
-      max: 2,
+      // The outbox loop handles one event at a time and can use two (a subscriber's unit and a step
+      // run beside it); the task loop holds one at a time (Phase 6 §4.1).
+      max: 3,
     });
     const registries = buildRegistries({
       modules: options.modules,
@@ -113,9 +119,20 @@ export async function startWorker(options: StartWorkerOptions): Promise<RunningW
       logger,
       instanceId: newInstanceId(),
     });
+    const tasks = createTaskLoop({
+      tasks: registries.workerTasks,
+      pool,
+      runner: registries.runner,
+      logger,
+      ...(options.taskStopTimeoutMs === undefined ? {} : { stopTimeoutMs: options.taskStopTimeoutMs }),
+    });
     if (options.startLoop !== false) {
       worker.start();
-      logger.info({ instanceId: worker.instanceId, subscribers: registries.subscribers.size }, "worker started");
+      tasks.start();
+      logger.info(
+        { instanceId: worker.instanceId, subscribers: registries.subscribers.size, tasks: registries.workerTasks.length },
+        "worker started",
+      );
     }
 
     const openPool = pool;
@@ -123,9 +140,14 @@ export async function startWorker(options: StartWorkerOptions): Promise<RunningW
       config,
       registries,
       worker,
+      tasks,
       async stop() {
-        await worker.stop();
-        await openPool.end();
+        // Both at once: neither loop starts new work while the other finishes.
+        const [, { finished }] = await Promise.all([worker.stop(), tasks.stop()]);
+        const closed = openPool.end();
+        if (finished) await closed;
+        // A task given up on may hold a connection for ever, which end() would wait for.
+        else void closed.catch((error: unknown) => logger.error({ err: error }, "Could not close the pool"));
       },
     };
     if (options.handleSignals !== false) {

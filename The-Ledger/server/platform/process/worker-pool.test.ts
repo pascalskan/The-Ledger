@@ -4,7 +4,7 @@ import { createLogger } from "../logging/logger";
 import { createRuntimePool } from "../db/client";
 import { startWorker } from "./start-worker";
 
-// Review round 3, item 11: the worker handles one event at a time, so its pool is two connections.
+// Phase 6 §4.1: two connections for the outbox (one event at a time), one for the task loop.
 
 import { stubTenantModule } from "../testing/stub-tenant-module";
 
@@ -14,7 +14,7 @@ vi.mock("../db/client", async (importOriginal) => {
 });
 
 describe("startWorker", () => {
-  it("creates its pool with at most two connections", async () => {
+  it("creates its pool with at most three connections", async () => {
     const logger = createLogger({ service: "worker", level: "fatal", destination: { write: () => undefined } });
     const worker = await startWorker({
       modules: [stubTenantModule()],
@@ -33,7 +33,7 @@ describe("startWorker", () => {
     });
     try {
       expect(createRuntimePool).toHaveBeenCalledTimes(1);
-      expect(vi.mocked(createRuntimePool).mock.calls[0]![0]).toMatchObject({ expectedRole: "ledger_worker", max: 2 });
+      expect(vi.mocked(createRuntimePool).mock.calls[0]![0]).toMatchObject({ expectedRole: "ledger_worker", max: 3 });
     } finally {
       await worker?.stop();
     }
