@@ -10,6 +10,13 @@ export interface PlanInfo {
   readonly limits: Readonly<Record<string, number>>;
 }
 
+/** Who a client of the company rings (Phase 6a §4.4). */
+export interface CompanyContact {
+  readonly name: string;
+  readonly contactEmail: string | null;
+  readonly contactPhone: string | null;
+}
+
 export interface TenantInfo {
   readonly companyId: string;
   readonly status: CompanyStatus;

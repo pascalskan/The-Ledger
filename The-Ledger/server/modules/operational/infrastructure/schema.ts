@@ -55,6 +55,9 @@ export const clients = operationalSchema.table(
     phone: text("phone"),
     billingAddress: text("billing_address"),
     paymentTermsDays: integer("payment_terms_days"),
+    // Phase 6a §4.3: raised by the database alone, each time the client becomes inactive. No role is
+    // granted the column.
+    switchOffs: integer("switch_offs").notNull().default(0),
     createdBy: uuid("created_by").notNull(),
     createdAt: stamped("created_at"),
     updatedAt: stamped("updated_at"),
@@ -67,6 +70,7 @@ export const clients = operationalSchema.table(
     check("clients_phone_check", phoneRule(sql`phone`)),
     check("clients_billing_address_check", textRule(sql`billing_address`, sql`500`)),
     check("clients_payment_terms_days_check", sql`payment_terms_days BETWEEN 0 AND 365`),
+    check("clients_switch_offs_check", sql`switch_offs >= 0`),
     index("clients_company_id_status_client_id_idx").on(table.companyId, table.status, table.clientId),
   ],
 );
@@ -312,6 +316,8 @@ export const jobs = operationalSchema.table(
   },
   (table) => [
     primaryKey({ name: "jobs_pkey", columns: [table.companyId, table.jobId] }),
+    // For the portal's share key (Phase 6a §3.3): a share's site and client are its job's.
+    unique("jobs_job_id_site_id_client_id_key").on(table.companyId, table.jobId, table.siteId, table.clientId),
     // Three columns, so that the client is always the site's (invariant 13).
     foreignKey({
       name: "jobs_site_id_fkey",

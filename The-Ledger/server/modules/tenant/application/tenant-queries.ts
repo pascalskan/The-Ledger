@@ -1,7 +1,7 @@
 import type { Logger, UnitOfWork } from "../../../platform";
 import type { CompanyStatus } from "../domain/company-status";
 import { TenantNotActiveError, TenantNotFoundError } from "../domain/errors";
-import type { PlanInfo, TenantInfo } from "../domain/tenant-info";
+import type { CompanyContact, PlanInfo, TenantInfo } from "../domain/tenant-info";
 import type { TenantRepository } from "../domain/tenant-repository";
 import { requirePlatformAdministrator } from "./authority";
 
@@ -58,6 +58,12 @@ export async function getTenantContext(dependencies: QueryDependencies, uow: Uni
 
 export async function getPlan(dependencies: QueryDependencies, uow: UnitOfWork): Promise<PlanInfo> {
   return (await getTenantContext(dependencies, uow)).plan;
+}
+
+export async function getCompanyContact({ repository }: QueryDependencies, uow: UnitOfWork): Promise<CompanyContact> {
+  const contact = await repository.readContact(uow);
+  if (contact === null) throw new TenantNotFoundError();
+  return contact;
 }
 
 /** Reads the status afresh every time. */

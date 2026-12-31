@@ -101,6 +101,34 @@ describe("columns that never change (G3-03)", () => {
   });
 });
 
+describe("clients.switch_offs (Phase 6a section 4.3)", () => {
+  it("is raised by each change from active to inactive, by any role, and by nothing else", async () => {
+    const { clientId, companyId } = await world();
+    const set = (change: string) => `UPDATE operational.clients SET ${change} WHERE client_id = '${clientId}'`;
+    const count = async () => {
+      const found = await pools.owner.withClient((client) =>
+        client.query("SELECT switch_offs FROM operational.clients WHERE company_id = $1", [companyId]),
+      );
+      return (found.rows[0] as { switch_offs: number }).switch_offs;
+    };
+    expect(await count()).toBe(0);
+    await owner(set("name = 'B'"));
+    await owner(set("status = 'inactive'"));
+    expect(await count()).toBe(1);
+    await owner(set("status = 'inactive', name = 'C'"));
+    await owner(set("status = 'active'"));
+    expect(await count()).toBe(1);
+    expect(await outcome(pools.app, set("status = 'inactive'"))).toBe("ok");
+    expect(await count()).toBe(2);
+    // The app holds no right on the column; the owner, whom no grant stops, meets the trigger.
+    for (const change of ["switch_offs = 0", "switch_offs = 3", "status = 'active', switch_offs = 1"]) {
+      await refused(set(change));
+      expect(await outcome(pools.app, set(change)), change).toBe("42501");
+    }
+    expect(await count()).toBe(2);
+  });
+});
+
 describe("removing a contact", () => {
   it("sets removed_at and removed_by once: neither changes again, back to NULL included", async () => {
     const { contactId, userId, companyId } = await world();

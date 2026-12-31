@@ -96,6 +96,8 @@ Workers do not see client requests. Client-to-company communications are managed
 
 ## REQUEST ROUTING
 
+*Every notification in this document starts once notifications are built (D-59). Until then nobody is told; the request's place in the list, and that it is overdue, are worked out when staff look.*
+
 When a client submits a request:
 
 1. The request is created in `open` status.
@@ -129,7 +131,7 @@ The PM reviewing the request uses the job context to assess the request (e.g., a
 
 An **Additional Service Request** or **Emergency Request** may result in the PM creating a new job. This is a PM/CEO action triggered by the request — the request itself does not create a job automatically.
 
-The request carries a reference to the new job (`resulting_job_id`), set by the person who made the job. This creates a traceable chain from client request to new job. *(v1.1; before, the job was to carry the reference.)*
+The request carries a reference to the new job (`resulting_job_id`), set by the CEO or by the manager the request is routed to. This creates a traceable chain from client request to new job. *(v1.1; before, the job was to carry the reference.)*
 
 **Decision:** Client requests never automatically create jobs. A client's request for additional work is a communication, not a work order. The PM must review the request, assess feasibility, confirm pricing, and create the job through the standard job creation workflow. The Approval Doctrine is preserved: no operational event (including a client request) bypasses the PM/CEO review gate.
 

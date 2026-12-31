@@ -251,7 +251,7 @@ Each module corresponds to a bounded context from BACKEND_DOMAIN_ARCHITECTURE.md
 
 **Maps to:** Client Portal Context
 
-**Owns:** ClientPortalAccount, ClientPortalSession, DocumentShareRecord, ClientRequest, ConversationThread, ConversationMessage (D-08)
+**Owns:** ClientPortalAccount, ClientPortalSession, DocumentShareRecord, ClientRequest, ConversationThread, ConversationMessage (D-08; the last two not built for now, D-59)
 
 **Public API Surface:**
 - `provisionPortalAccount(clientId, ceoId)` → ClientPortalAccount
@@ -261,7 +261,7 @@ Each module corresponds to a bounded context from BACKEND_DOMAIN_ARCHITECTURE.md
 - `submitClientRequest(clientId, requestData)` → ClientRequest
 - `shareDocument(documentId, clientId, ceoOrPmId)` → DocumentShareRecord
 - `acknowledgeClientRequest()`, `declineClientRequest()`, `resolveClientRequest()`
-- `createThread()`, `addMessage()` (portal user); `addStaffReply()` (PM/CEO, via `/api/v1/client-requests/`) (D-08)
+- `createThread()`, `addMessage()` (portal user); `addStaffReply()` (PM/CEO, via `/api/v1/client-requests/`) (D-08; not built for now, D-59)
 - `revokeDocumentShare(shareId, ceoOrPmId)` → share status `revoked`, audited, never deleted (D-08)
 
 **Internal Services:**
@@ -272,7 +272,7 @@ Each module corresponds to a bounded context from BACKEND_DOMAIN_ARCHITECTURE.md
 **Enforcement:**
 - `assertAccessNotesHidden()` — access notes never in portal data projection
 - `assertDocumentExplicitShare()` — no auto-exposure
-- Portal audit catalogue: the 15 portal audit event types in the canonical context plus the 7 client request audit types (D-08)
+- Portal audit catalogue: the list in the Phase 6a plan, §8 (D-08, D-59)
 
 **Dependencies:** Identity Module, Operational Module (job/site/client data)
 

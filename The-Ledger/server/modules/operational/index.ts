@@ -8,6 +8,7 @@ import { createLimitLiftRouter } from "./api/limit-lift-router";
 import { addJobItemRoutes } from "./api/job-item-router";
 import { createClientRouter, createSiteRouter, createWorkerRouter, routerFor } from "./api/router";
 import * as jobSurface from "./application/job-surface";
+import * as portalReads from "./application/portal-reads";
 import * as surface from "./application/public-surface";
 import {
   jobClosurePort,
@@ -30,9 +31,11 @@ import {
   createWorkerUseCases,
 } from "./dependencies";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
+import type { ClientJobFilter, ClientSiteFilter, JobPosition, SiteSelection } from "./domain/portal-reads";
 import { assignmentRepository } from "./infrastructure/assignment-repository";
 import { jobRepository } from "./infrastructure/job-repository";
 import { limitLiftRepository } from "./infrastructure/lift-repository";
+import { portalReadRepository } from "./infrastructure/portal-read-repository";
 import { shiftRepository } from "./infrastructure/shift-repository";
 import { siteRepository } from "./infrastructure/site-repository";
 import { workerProfileRepository } from "./infrastructure/profile-repository";
@@ -53,6 +56,23 @@ export type { JobContextRecord } from "./domain/job-records";
 export type { SiteContextRecord } from "./domain/records";
 export type { SiteStatus } from "./domain/site";
 export type { Classification } from "./domain/worker";
+export type {
+  ClientDeliverable,
+  ClientJob,
+  ClientJobCount,
+  ClientJobFilter,
+  ClientMilestone,
+  ClientSite,
+  ClientSiteFilter,
+  ClientSiteRef,
+  ClientSummary,
+  JobCrewMember,
+  JobPosition,
+  SiteSelection,
+} from "./domain/portal-reads";
+export type { ClientPage } from "./application/portal-reads";
+export type { ClientStatus } from "./domain/client";
+export type { SiteType } from "./domain/site";
 
 const dependencies = { sites: siteRepository, workers: workerProfileRepository };
 const jobDependencies = { jobs: jobRepository, assignments: assignmentRepository };
@@ -83,6 +103,34 @@ export const listOpenShifts = (
   uow: UnitOfWork,
   of: { readonly jobIds: readonly string[]; readonly workerIds: readonly string[] },
 ) => surface.listOpenShifts({ shifts: shiftRepository }, uow, of);
+
+// The portal module's reads (Phase 6a §4.1). No role's scope is applied: the portal gives the client,
+// the sites and the statuses its account reaches.
+const portal = { portal: portalReadRepository };
+export const getClientSummary = (uow: UnitOfWork, clientId: string) =>
+  portalReads.getClientSummary(portal, uow, clientId);
+export const listClientSites = (uow: UnitOfWork, filter: ClientSiteFilter, page: portalReads.ClientPage<string>) =>
+  portalReads.listClientSites(portal, uow, filter, page);
+export const listClientSiteRefs = (uow: UnitOfWork, clientId: string, siteIds: SiteSelection) =>
+  portalReads.listClientSiteRefs(portal, uow, clientId, siteIds);
+export const countClientSites = (uow: UnitOfWork, filter: ClientSiteFilter) =>
+  portalReads.countClientSites(portal, uow, filter);
+export const listClientJobs = (uow: UnitOfWork, filter: ClientJobFilter, page: portalReads.ClientPage<JobPosition>) =>
+  portalReads.listClientJobs(portal, uow, filter, page);
+export const getClientJob = (uow: UnitOfWork, filter: Omit<ClientJobFilter, "jobIds">, jobId: string) =>
+  portalReads.getClientJob(portal, uow, filter, jobId);
+export const countClientJobs = (uow: UnitOfWork, filter: Omit<ClientJobFilter, "jobIds">) =>
+  portalReads.countClientJobs(portal, uow, filter);
+export const listUpcomingClientJobs = (uow: UnitOfWork, filter: Omit<ClientJobFilter, "jobIds">, limit: number) =>
+  portalReads.listUpcomingClientJobs(portal, uow, filter, limit);
+export const listManagedSiteIds = (uow: UnitOfWork, userId: string) =>
+  portalReads.listManagedSiteIds(portal, uow, userId);
+export const listClientJobCrew = (uow: UnitOfWork, clientId: string, jobIds: readonly string[]) =>
+  portalReads.listClientJobCrew(portal, uow, clientId, jobIds);
+export const listClientJobMilestones = (uow: UnitOfWork, clientId: string, jobId: string) =>
+  portalReads.listClientJobMilestones(portal, uow, clientId, jobId);
+export const listClientJobDeliverables = (uow: UnitOfWork, clientId: string, jobId: string) =>
+  portalReads.listClientJobDeliverables(portal, uow, clientId, jobId);
 
 export interface OperationalOptions {
   /** A fake for tests. Without one the module requires `operational.pendingSubmissions`. */

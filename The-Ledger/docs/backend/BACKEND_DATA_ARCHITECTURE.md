@@ -41,7 +41,7 @@ PostgreSQL (single instance)
   ├── financial schema            — financial records (entries, mutations, corrections, payroll)
   ├── financial_intelligence schema — margin snapshots, forecasts, exposure records, KPI snapshots
   ├── inventory schema            — stock items, locations, levels, assets, assignments
-  ├── portal schema               — portal accounts, sessions, document shares, client requests, conversations
+  ├── portal schema               — portal accounts, sessions, document shares, client requests (conversations: not built for now, D-59)
   ├── accounting schema           — provider configs, sync records, reconciliation, exceptions
   ├── intelligence schema         — automation rules, schedules, workflows, activity events
   ├── notification schema         — notification records, delivery records, preferences
@@ -108,7 +108,7 @@ Each aggregate root is persisted in the schema owned by its module. No other mod
 | ClientPortalAccount | portal | Client Portal Module |
 | ClientRequest | portal | Client Portal Module |
 | DocumentShareRecord | portal | Client Portal Module |
-| ConversationThread, ConversationMessage | portal | Client Portal Module (D-08) |
+| ConversationThread, ConversationMessage | portal | Client Portal Module (D-08; not built for now, D-59) |
 | AccountingProviderConfig | accounting | Accounting Integration Module |
 | SyncRecord | accounting | Accounting Integration Module |
 | ReconciliationRecord | accounting | Accounting Integration Module |
