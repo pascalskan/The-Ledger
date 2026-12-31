@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { copyFile, lstat, mkdir, open, realpath, rename, unlink, type FileHandle } from "node:fs/promises";
+import { copyFile, link, lstat, mkdir, open, realpath, rename, unlink, type FileHandle } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -8,13 +8,15 @@ import type { Request, RequestHandler, Response } from "express";
 import { AppError, ForbiddenError, NotFoundError } from "../errors/app-error";
 import { ClientGoneError } from "../errors/platform-errors";
 import { FileStorageError } from "./errors";
-import { EXTENSIONS, isContentType, isFileKey, isIncomingKey, MAX_FILE_BYTES } from "./keys";
+import { EXTENSIONS, isContentType, isFileKey, isIncomingKey, MAX_FILE_BYTES, URL_LIFETIME_SECONDS } from "./keys";
+import { UnreadablePictureError, withoutMetadata } from "./pictures";
 import { createUrlSigner, type VerifiedUrl } from "./signed-url";
 import type { PlatformFileStorage } from "./types";
 
 // The development adapter (Phase 4 spec §6.5): objects are files under `root`. Nothing is created
-// on disk until the first write. Uploads and copies are written beside the target as a `.part` file
-// and renamed over it, so a target is always one whole file. A `.part` name matches no key.
+// on disk until the first write. Uploads and copies are written beside the target as a `.part` file,
+// so a target is always one whole file. An upload is renamed over its target; a copy is linked to its
+// name, which fails where the name is taken: a copy never replaces an object. A `.part` matches no key.
 // Known limit: Windows refuses to rename over a file that is open, so an upload to a key whose
 // download stalls for longer than the retries fails. Nothing downloads an `incoming/` object today.
 
@@ -83,10 +85,35 @@ async function writeAll(handle: FileHandle, chunk: Buffer): Promise<void> {
   }
 }
 
+/** Of two checked keys: the first segment is the company. */
+function assertSameCompany(from: string, to: string): void {
+  if (from.slice(0, from.indexOf("/")) !== to.slice(0, to.indexOf("/"))) {
+    throw new FileStorageError("the keys are of two companies");
+  }
+}
+
+/** Gives a finished part its name, in one step that fails where the name is taken. */
+async function publish(part: string, target: string): Promise<void> {
+  try {
+    await retried(() => link(part, target));
+  } catch (error) {
+    if (codeOf(error) === "EEXIST") throw new FileStorageError("there is an object under the key already");
+    throw error;
+  }
+}
+
 const partOf = (target: string) => `${target}.${randomBytes(8).toString("hex")}.part`;
 
 const hasBody = (req: IncomingMessage) =>
   req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"] ?? 0) > 0;
+
+// A picture is held in memory while its metadata is removed: one at a time in the process.
+let pictureQueue: Promise<unknown> = Promise.resolve();
+function oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+  const turn = pictureQueue.then(work);
+  pictureQueue = turn.catch(() => undefined);
+  return turn;
+}
 
 const tooLarge = () => new AppError("PAYLOAD_TOO_LARGE", 413, "Request body is too large.");
 const tooShort = () => new AppError("BAD_REQUEST", 400, "The request could not be processed.");
@@ -206,6 +233,41 @@ export function createLocalDiskStorage({ root, clock }: LocalDiskOptions): Platf
     }
   }
 
+  /** Null when there is no such object. One past the limit of an upload is not read. */
+  async function readPicture(key: string): Promise<Buffer | null> {
+    const object = await openObject(key);
+    if (object === null) return null;
+    try {
+      if (object.byteSize > MAX_FILE_BYTES) throw new UnreadablePictureError();
+      const bytes = Buffer.alloc(object.byteSize);
+      let length = 0;
+      while (length < bytes.length) {
+        const { bytesRead } = await object.handle.read(bytes, length, bytes.length - length, length);
+        if (bytesRead === 0) break;
+        length += bytesRead;
+      }
+      return bytes.subarray(0, length);
+    } finally {
+      await object.handle.close();
+    }
+  }
+
+  /** Writes a new object, whole or not at all. An object that is there is never written over. */
+  async function createObject(key: string, bytes: Buffer): Promise<void> {
+    const target = (await locate(key, true))!;
+    const part = partOf(target);
+    const handle = await open(part, "wx");
+    try {
+      await writeAll(handle, bytes);
+      await handle.close();
+      await publish(part, target);
+    } finally {
+      // Closing a closed handle does nothing.
+      await handle.close().catch(() => undefined);
+      await retried(() => unlink(part)).catch(() => undefined);
+    }
+  }
+
   const route: RequestHandler = (req, res, next) => {
     guarded(async () => {
       // `req.url` is the raw text below the mount point: nothing has decoded it.
@@ -236,20 +298,23 @@ export function createLocalDiskStorage({ root, clock }: LocalDiskOptions): Platf
       return signer.sign("PUT", key, contentType, byteSize);
     },
 
-    signDownload: async (key, contentType) => {
+    signDownload: async (key, contentType, lifetimeSeconds = URL_LIFETIME_SECONDS) => {
       if (!isFileKey(key)) throw new FileStorageError("the key is not in the accepted form");
       if (!isContentType(contentType)) throw new FileStorageError("the content type is not accepted");
-      return signer.sign("GET", key, contentType);
+      if (!Number.isInteger(lifetimeSeconds) || lifetimeSeconds < 1 || lifetimeSeconds > URL_LIFETIME_SECONDS) {
+        throw new FileStorageError("the link's life is not accepted");
+      }
+      return signer.sign("GET", key, contentType, undefined, lifetimeSeconds);
     },
 
     copy: (from, to) =>
       guarded(async () => {
         if (!isFileKey(to)) throw new FileStorageError("the key is not in the accepted form");
+        if (isFileKey(from)) assertSameCompany(from, to);
         const source = await locate(from, false);
         if (source === null || (await statIfPresent(source)) === null) return false;
         const target = (await locate(to, true))!;
         const part = partOf(target);
-        let renamed = false;
         try {
           try {
             await copyFile(source, part, constants.COPYFILE_EXCL);
@@ -257,12 +322,24 @@ export function createLocalDiskStorage({ root, clock }: LocalDiskOptions): Platf
             if (isAbsent(error)) return false;
             throw error;
           }
-          await retried(() => rename(part, target));
-          renamed = true;
+          await publish(part, target);
           return true;
         } finally {
-          if (!renamed) await retried(() => unlink(part)).catch(() => undefined);
+          await retried(() => unlink(part)).catch(() => undefined);
         }
+      }),
+
+    copyWithoutMetadata: (from, to, contentType) =>
+      guarded(async () => {
+        // An incoming object can still be written by its upload URL: a checked copy never goes there.
+        if (!isFileKey(to) || isIncomingKey(to)) throw new FileStorageError("the key is not in the accepted form");
+        if (isFileKey(from)) assertSameCompany(from, to);
+        return oneAtATime(async () => {
+          const source = await readPicture(from);
+          if (source === null) return false;
+          await createObject(to, await withoutMetadata(source, contentType));
+          return true;
+        });
       }),
 
     inspect: (key) =>

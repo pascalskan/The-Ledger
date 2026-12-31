@@ -10,6 +10,7 @@ export function createRefusingFileStorage(): PlatformFileStorage {
     signUpload: refuse,
     signDownload: refuse,
     copy: refuse,
+    copyWithoutMetadata: refuse,
     inspect: refuse,
     delete: refuse,
     route: (req, res, next) => {
