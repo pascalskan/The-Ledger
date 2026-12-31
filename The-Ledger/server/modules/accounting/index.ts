@@ -2,9 +2,11 @@ import { userAuthorityPort, type ModuleRegistration } from "../../platform";
 import { createRouter } from "./api/router";
 import { createProviderUseCases } from "./application/providers";
 import { createSettingsUseCases } from "./application/settings";
+import { createSweepTask } from "./application/sweep";
 import { createDependencies } from "./dependencies";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 import type { AccountingAdapter } from "./domain/providers";
+import { sweepRepository } from "./infrastructure/sweep-repository";
 
 // The Accounting module's public surface (Phase 6 spec §4.2, §6): its registration.
 
@@ -28,6 +30,9 @@ export function createAccountingModule(options: AccountingModuleOptions = {}): M
     auditEntryTypes: Object.values(AUDIT_CATALOGUE),
     producesEvents: Object.values(EVENT_CATALOGUE),
     requiresPorts: [userAuthorityPort],
+    workerTasks: (deps) => [
+      createSweepTask({ rows: sweepRepository, logger: deps.logger, elapsed: () => performance.now() }),
+    ],
     apiRouters: {
       "/accounting": (deps) => {
         const given = createDependencies(deps, simulatedProvider);
