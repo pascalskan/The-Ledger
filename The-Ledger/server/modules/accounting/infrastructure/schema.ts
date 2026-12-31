@@ -266,6 +266,8 @@ export const sendRequests = accountingSchema.table(
     scope: text("scope").notNull(),
     cutoff: stamped("cutoff"),
     recordCount: integer("record_count").notNull(),
+    // The records named, each once (the use case sees to that); null for `all`. Never updated: no grant.
+    recordIds: uuid("record_ids").array(),
     createdAt: stamped("created_at"),
     endedAt: at("ended_at"),
     endedHow: text("ended_how"),
@@ -276,8 +278,12 @@ export const sendRequests = accountingSchema.table(
     check("send_requests_scope_check", sql`scope IN ('all','records')`),
     check("send_requests_record_count_check", sql`record_count >= 0`),
     check(
+      "send_requests_record_ids_check",
+      sql`(scope = 'all') = (record_ids IS NULL) AND (record_ids IS NULL OR (cardinality(record_ids) BETWEEN 1 AND 200 AND array_position(record_ids, NULL) IS NULL AND record_count = cardinality(record_ids)))`,
+    ),
+    check(
       "send_requests_ended_check",
-      sql`ended_how IN ('lapsed','withdrawn','provider_off') AND (ended_at IS NULL) = (ended_how IS NULL)`,
+      sql`ended_how IN ('done','lapsed','withdrawn','provider_off') AND (ended_at IS NULL) = (ended_how IS NULL)`,
     ),
   ],
 );
@@ -301,14 +307,12 @@ export const sweepState = accountingSchema.table(
     correctionsRecentWatermark: at("corrections_recent_watermark").notNull(),
     correctionsRecentCursorAt: cursorAt("corrections_recent"),
     correctionsRecentCursorId: cursorId("corrections_recent"),
-    correctionsFullCursorAt: cursorAt("corrections_full"),
-    correctionsFullCursorId: cursorId("corrections_full"),
   },
   (table) => [
     primaryKey({ name: "sweep_state_pkey", columns: [table.companyId] }),
     check(
       "sweep_state_cursor_check",
-      sql`(records_recent_cursor_at IS NULL) = (records_recent_cursor_id IS NULL) AND (records_full_cursor_at IS NULL) = (records_full_cursor_id IS NULL) AND (corrections_recent_cursor_at IS NULL) = (corrections_recent_cursor_id IS NULL) AND (corrections_full_cursor_at IS NULL) = (corrections_full_cursor_id IS NULL)`,
+      sql`(records_recent_cursor_at IS NULL) = (records_recent_cursor_id IS NULL) AND (records_full_cursor_at IS NULL) = (records_full_cursor_id IS NULL) AND (corrections_recent_cursor_at IS NULL) = (corrections_recent_cursor_id IS NULL)`,
     ),
   ],
 );

@@ -20,10 +20,9 @@ import type {
   RequestKey,
   SendRequest,
 } from "../domain/command-store";
-import { correctionNotice, sameSentValue } from "../domain/differs";
+import { sameSentValue } from "../domain/differs";
 import { heldAfterAnswer, type AnswerGiven, type HeldRecord, type SentAttempt } from "../domain/held";
 import { PROVIDERS, type Provider } from "../domain/providers";
-import { rowFacts } from "../domain/row-change";
 import { applied, columnsOf } from "../domain/send-columns";
 import {
   decide,
@@ -34,7 +33,6 @@ import {
   type RowFacts,
   type Trigger,
 } from "../domain/state-machine";
-import type { StoredValues } from "../domain/sweep";
 import { ANSWERS, type RequestScope } from "../domain/values";
 import {
   actorFor,
@@ -45,6 +43,7 @@ import {
   type Act,
   type Dependencies,
 } from "./context";
+import { about, factsOf, noticeFor, reportCorrection, settingsNow, valuesNow } from "./row-context";
 import { recordViews, type RecordDependencies, type RecordView } from "./records";
 
 // UC6-05 to 09 (Phase 6 specification §4.5, §4.6, §5): asking to send, withdrawing, retrying, saying what
@@ -145,7 +144,7 @@ const heldBody = z
             : null;
       if (message !== null) issues.addIssue({ code: z.ZodIssueCode.custom, path: [field], message });
     };
-    only("attemptId", ["attempt", "unchanged"], ["attempt"]);
+    only("attemptId", ["attempt", "unchanged"], ["attempt", "unchanged"]);
     only("sequence", ["current"], ["current"]);
     only("note", ANSWERS, ["current", "nothing", "unchanged"]);
     only("externalId", ["attempt", "current"], []);
@@ -178,36 +177,6 @@ function inPath(raw: unknown): string {
   if (!found.success) throw new NotFoundError();
   return found.data.toLowerCase();
 }
-
-const about = (row: Pick<CommandRow, "recordId" | "jobId">) => ({
-  sourceObjectType: "expense_entry",
-  sourceObjectId: row.recordId,
-  jobId: row.jobId,
-  externalReference: row.jobId,
-});
-
-const factsOf = (
-  row: CommandRow,
-  attempts: readonly CommandAttempt[],
-  sendFrom: string | null,
-  current: StoredValues,
-): RowFacts => ({
-  ...rowFacts(
-    {
-      ...row,
-      heldState: row.held.state,
-      heldAmount: row.held.amount,
-      heldEntryDate: row.held.entryDate,
-      heldCategory: row.held.category,
-      currentVoided: current.voided,
-      currentAmount: current.amount,
-      currentEntryDate: current.entryDate,
-      currentCategory: current.category,
-    },
-    { unsettled: attempts.some(isUnsettled), neverAttempted: attempts.length === 0 },
-    sendFrom,
-  ),
-});
 
 /** What a trigger a person pulls decides, or its refusal. */
 function decided(facts: RowFacts, trigger: Trigger): Decision {
@@ -256,17 +225,6 @@ export function createCommandUseCases(deps: CommandDependencies) {
     await deps.settings.lockProvidersShared(uow);
   }
 
-  async function settingsNow(uow: UnitOfWork) {
-    const stored = await deps.settings.read(uow);
-    const enabled = await deps.settings.enabledProviders(uow);
-    const { defaultProvider } = stored;
-    return {
-      enabled,
-      sendFrom: stored.sendFrom,
-      defaultProvider: defaultProvider !== null && enabled.includes(defaultProvider) ? defaultProvider : null,
-    };
-  }
-
   /** 404 unless every record is an expense of the company; answers whether each has a row. */
   async function allRows(uow: UnitOfWork, ids: readonly string[], rows: readonly CommandRow[]): Promise<boolean> {
     const found = new Set(rows.map((row) => row.recordId));
@@ -312,9 +270,8 @@ export function createCommandUseCases(deps: CommandDependencies) {
     const [row] = await commands.lockRows(uow, [recordId]);
     if (row === undefined) throw new NotFoundError();
     const attempts = await commands.attemptsOf(uow, [row.syncId]);
-    const settings = await settingsNow(uow);
-    const [read] = await readAccountingFacts(uow, [recordId]);
-    const values: StoredValues = read === undefined ? row.stored : storedValues(read);
+    const settings = await settingsNow(deps, uow);
+    const values = (await valuesNow(uow, recordId)) ?? row.stored;
     if (row.status === "syncing") throw refusal("SENDING");
 
     const namesAttempt = input.answer === "attempt" || input.answer === "unchanged";
@@ -323,9 +280,7 @@ export function createCommandUseCases(deps: CommandDependencies) {
       ...unsettled.map((attempt) => attempt.attemptId),
       ...(row.needsCheck && row.checkAttemptId !== null ? [row.checkAttemptId] : []),
     ];
-    // `unchanged` may leave the send unnamed: it is then the one offered, or on a repeat the row's.
-    const namedId = namesAttempt ? (input.attemptId ?? offered[0] ?? row.attemptId) : null;
-    const named = attempts.find((attempt) => attempt.attemptId === namedId);
+    const named = attempts.find((attempt) => attempt.attemptId === input.attemptId);
     if (input.answer === "current" && input.sequence !== values.sequence) throw refusal("RECORD_CHANGED");
 
     const given: AnswerGiven | null =
@@ -398,7 +353,7 @@ export function createCommandUseCases(deps: CommandDependencies) {
       default: settings.defaultProvider,
       ...(named === undefined ? {} : { attempt: named.provider }),
     });
-    const notice = correctionNotice(values, after, values.correctionId, row.correctionRequiredFor);
+    const notice = noticeFor(row, values, after, true);
     const note = input.answer === "attempt" ? undefined : input.note;
     await commands.write(uow, row.syncId, {
       ...columns,
@@ -407,7 +362,7 @@ export function createCommandUseCases(deps: CommandDependencies) {
       ...(input.answer === "unchanged" ? {} : { by: userId }),
       ...(note === undefined ? {} : { answerNote: note }),
       ...(excluding ? { exclusion: { by: userId, reason: input.doNotSend! } } : {}),
-      ...(notice === "none" ? {} : { correctionRequiredFor: notice === "report" ? values.correctionId : null }),
+      ...(notice.requiredFor === undefined ? {} : { correctionRequiredFor: notice.requiredFor }),
     });
     if (provider !== undefined) await commands.moveTo(uow, row.syncId, provider);
 
@@ -423,24 +378,9 @@ export function createCommandUseCases(deps: CommandDependencies) {
         held: heldValues(after),
         simulated,
       },
-      metadata: notice === "close" ? { closesCorrection: row.correctionRequiredFor } : {},
+      metadata: notice.closed === null ? {} : { closesCorrection: notice.closed },
     });
-    if (notice === "report") {
-      await uow.audit.append({
-        ...about(row),
-        destinationObjectType: "correction_record",
-        destinationObjectId: values.correctionId!,
-        entryType: AUDIT_CATALOGUE.correctionRequired.type,
-        previousValue: { amount: after.amount, entryDate: after.entryDate, category: after.category },
-        newValue: {
-          amount: values.voided ? "0.00" : values.amount,
-          entryDate: values.entryDate,
-          category: values.category,
-          voided: values.voided,
-          simulated,
-        },
-      });
-    }
+    if (notice.report) await reportCorrection(uow, row, provider ?? row.provider, after, values);
     if (excluding) {
       await uow.audit.append({
         ...about(row),
@@ -461,7 +401,7 @@ export function createCommandUseCases(deps: CommandDependencies) {
       // A record with no row has nothing to mark.
       if (rows.length !== ids.length) throw new NotFoundError();
       const attemptsFor = await byRow(uow, rows);
-      const { sendFrom } = await settingsNow(uow);
+      const { sendFrom } = await settingsNow(deps, uow);
       // Every record is judged before any is written.
       const changes = rows.map((row) => {
         const attempts = attemptsFor(row);
@@ -499,30 +439,26 @@ export function createCommandUseCases(deps: CommandDependencies) {
         const rows = scope === "records" ? await commands.lockRows(uow, ids) : [];
         const complete = scope === "all" || (await allRows(uow, ids, rows));
 
-        const attemptsFor = await byRow(uow, rows);
-        /**
-         * The request of this id if it is this one asked again. Its records are not stored: every id given must
-         * still show that it was named, by the row's stamp or by a send under it, and the counts be equal.
-         */
+        /** The request of this id if it is this one asked again: whatever became of its records since. */
         const same = (found: SendRequest): SendView => {
-          const evidenced = (row: CommandRow) =>
-            row.sendRequestId === found.requestId ||
-            attemptsFor(row).some((attempt) => attempt.requestId === found.requestId);
+          // Both lists hold each id once.
           const repeats =
             found.requestedBy === userId &&
             found.scope === scope &&
             (input.provider === undefined || input.provider === found.provider) &&
-            (scope === "all" || (complete && found.recordCount === ids.length && rows.every(evidenced)));
+            (found.recordIds === null ||
+              (found.recordIds.length === ids.length && found.recordIds.every((named) => ids.includes(named))));
           if (!repeats) throw refusal("ID_IN_USE");
           return viewOf(found);
         };
         const before = await commands.request(uow, input.requestId);
         if (before !== null) return same(before);
 
-        const settings = await settingsNow(uow);
+        const settings = await settingsNow(deps, uow);
         const provider = input.provider ?? settings.defaultProvider;
         if (provider === null || !settings.enabled.includes(provider)) throw refusal("PROVIDER_NOT_ENABLED");
         if (!complete) throw refusal("NOT_WAITING");
+        const attemptsFor = await byRow(uow, rows);
         for (const row of rows) {
           if (row.provider !== provider) throw refusal("NOT_WAITING");
           decided(factsOf(row, attemptsFor(row), settings.sendFrom, row.stored), { type: "ask" });
@@ -533,6 +469,7 @@ export function createCommandUseCases(deps: CommandDependencies) {
           requestedBy: userId,
           scope,
           recordCount: scope === "records" ? ids.length : await commands.countWaiting(uow, provider),
+          recordIds: scope === "records" ? ids : null,
         });
         // Taken while this unit ran.
         if (made === null) return same((await commands.request(uow, input.requestId))!);
@@ -596,7 +533,7 @@ export function createCommandUseCases(deps: CommandDependencies) {
           throw refusal("NOT_RETRYABLE");
         }
         const attempts = await commands.attemptsOf(uow, [row.syncId]);
-        const settings = await settingsNow(uow);
+        const settings = await settingsNow(deps, uow);
         const decision = decided(factsOf(row, attempts, settings.sendFrom, row.stored), { type: "retry" });
         // Already waiting.
         if (decision.kind !== "change") return view(uow, recordId);
@@ -607,6 +544,7 @@ export function createCommandUseCases(deps: CommandDependencies) {
           requestedBy: userId,
           scope: "records",
           recordCount: 1,
+          recordIds: [recordId],
         });
         if (made === null) throw new Error("A new request id was taken");
         const { provider: _, ...columns } = columnsOf(row, [decision], { default: null });
@@ -631,14 +569,5 @@ export function createCommandUseCases(deps: CommandDependencies) {
     sendAgain: (context: ExecutionContext, body: unknown) => mark(context, body, false),
   });
 }
-
-const storedValues = ({
-  voided,
-  amount,
-  entryDate,
-  category,
-  sequence,
-  correctionId,
-}: StoredValues): StoredValues => ({ voided, amount, entryDate, category, sequence, correctionId });
 
 export type CommandUseCases = ReturnType<typeof createCommandUseCases>;

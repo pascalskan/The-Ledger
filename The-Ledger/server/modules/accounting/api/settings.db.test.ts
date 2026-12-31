@@ -234,8 +234,8 @@ const held = (of: Company) => ({
 async function request(of: Company, provider: string): Promise<string> {
   const requestId = randomUUID();
   await owner(
-    `INSERT INTO accounting.send_requests (request_id, company_id, provider, requested_by, scope, record_count)
-     VALUES ($1, $2, $3, $4, 'records', 1)`,
+    `INSERT INTO accounting.send_requests (request_id, company_id, provider, requested_by, scope, record_count, record_ids)
+     VALUES ($1, $2, $3, $4, 'records', 1, ARRAY[gen_random_uuid()])`,
     [requestId, of.companyId, provider, of.ceo.userId],
   );
   return requestId;

@@ -1,4 +1,5 @@
 import type { Provider } from "./providers";
+import type { QueuePatch } from "./row-change";
 import type {
   HeldState,
   LateOutcome,
@@ -75,17 +76,11 @@ export interface AttemptFacts {
   readonly lateOutcome: LateOutcome | null;
 }
 
-/** Only what differs from the row. */
-export interface RowPatch {
-  readonly status?: SyncStatus;
-  readonly attemptCount?: number;
-  readonly failureCode?: string | null;
-  readonly clearRequest?: true;
-  readonly queuedNow?: true;
-  readonly clearNextAttempt?: true;
-  /** In the same statement: these rows hold nothing before and after (§3.3). */
-  readonly provider?: Provider;
-}
+/**
+ * The queue's columns and, where the row takes another provider, that too: in the same statement, since
+ * these rows hold nothing before and after (§3.3).
+ */
+export type RowPatch = QueuePatch & { readonly provider?: Provider };
 
 /**
  * The rows that may be touched; the state machine says which are. Both hold nothing, are not `syncing` and

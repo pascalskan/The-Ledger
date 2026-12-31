@@ -18,6 +18,7 @@ CREATE TABLE "accounting"."send_requests" (
 	"scope" text NOT NULL,
 	"cutoff" timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
 	"record_count" integer NOT NULL,
+	"record_ids" uuid[],
 	"created_at" timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
 	"ended_at" timestamp with time zone,
 	"ended_how" text,
@@ -25,7 +26,8 @@ CREATE TABLE "accounting"."send_requests" (
 	CONSTRAINT "send_requests_provider_check" CHECK (provider IN ('quickbooks','xero','freshbooks','zoho','simulated')),
 	CONSTRAINT "send_requests_scope_check" CHECK (scope IN ('all','records')),
 	CONSTRAINT "send_requests_record_count_check" CHECK (record_count >= 0),
-	CONSTRAINT "send_requests_ended_check" CHECK (ended_how IN ('lapsed','withdrawn','provider_off') AND (ended_at IS NULL) = (ended_how IS NULL))
+	CONSTRAINT "send_requests_record_ids_check" CHECK ((scope = 'all') = (record_ids IS NULL) AND (record_ids IS NULL OR (cardinality(record_ids) BETWEEN 1 AND 200 AND array_position(record_ids, NULL) IS NULL AND record_count = cardinality(record_ids)))),
+	CONSTRAINT "send_requests_ended_check" CHECK (ended_how IN ('done','lapsed','withdrawn','provider_off') AND (ended_at IS NULL) = (ended_how IS NULL))
 );
 --> statement-breakpoint
 CREATE TABLE "accounting"."settings" (
@@ -55,10 +57,8 @@ CREATE TABLE "accounting"."sweep_state" (
 	"corrections_recent_watermark" timestamp with time zone NOT NULL,
 	"corrections_recent_cursor_at" timestamp with time zone,
 	"corrections_recent_cursor_id" uuid,
-	"corrections_full_cursor_at" timestamp with time zone,
-	"corrections_full_cursor_id" uuid,
 	CONSTRAINT "sweep_state_pkey" PRIMARY KEY("company_id"),
-	CONSTRAINT "sweep_state_cursor_check" CHECK ((records_recent_cursor_at IS NULL) = (records_recent_cursor_id IS NULL) AND (records_full_cursor_at IS NULL) = (records_full_cursor_id IS NULL) AND (corrections_recent_cursor_at IS NULL) = (corrections_recent_cursor_id IS NULL) AND (corrections_full_cursor_at IS NULL) = (corrections_full_cursor_id IS NULL))
+	CONSTRAINT "sweep_state_cursor_check" CHECK ((records_recent_cursor_at IS NULL) = (records_recent_cursor_id IS NULL) AND (records_full_cursor_at IS NULL) = (records_full_cursor_id IS NULL) AND (corrections_recent_cursor_at IS NULL) = (corrections_recent_cursor_id IS NULL))
 );
 --> statement-breakpoint
 CREATE TABLE "accounting"."sync_attempts" (

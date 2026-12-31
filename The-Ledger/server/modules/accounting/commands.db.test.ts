@@ -352,7 +352,7 @@ describe("asking to send", () => {
     expect(types(own)).toHaveLength(1);
   });
 
-  it("does not take other records for the same ones once the first carry it no longer", async () => {
+  it("remembers the records named, whatever became of them since", async () => {
     const own = await company();
     const [first, second] = [await row(own), await row(own)];
     const requestId = randomUUID();
@@ -366,19 +366,18 @@ describe("asking to send", () => {
     expect(await askRefused(own, { requestId: again, recordIds: [await row(own)] })).toEqual([409, "ID_IN_USE"]);
   });
 
-  it("answers a repeat whose record has since been sent under the request", async () => {
+  it("answers a repeat although the records carry it no longer, and stores the ids", async () => {
     const own = await company();
-    const id = await row(own);
-    const body = { requestId: randomUUID(), recordIds: [id] };
+    const ids = [await row(own), await row(own)];
+    const body = { requestId: randomUUID(), recordIds: ids };
     const made = await ask(own, body);
-    await attempt(own, id, { outcome: "accepted" });
-    await seeded("UPDATE accounting.sync_attempts SET request_id = $2, requested_by = $3 WHERE company_id = $1", [
-      own.companyId,
-      body.requestId,
-      own.ceo.userId,
-    ]);
-    await seeded("UPDATE accounting.sync_records SET send_request_id = NULL WHERE record_id = $1", [id]);
-    expect(await ask(own, body)).toEqual(made);
+    await good(own.ceo, "post", "/do-not-send", { recordIds: ids, reason });
+    expect(await ask(own, { ...body, recordIds: [ids[1], ids[0], ids[1]] })).toEqual(made);
+    const [kept] = await owner<{ record_ids: string[] }>(
+      "SELECT record_ids FROM accounting.send_requests WHERE request_id = $1",
+      [body.requestId],
+    );
+    expect([...kept!.record_ids].sort()).toEqual([...ids].sort());
   });
 
   it("refuses the same id with other content, also from another CEO", async () => {
@@ -618,7 +617,7 @@ describe("what the other books hold", () => {
   it("`unchanged`: restores what was held before, to the microsecond, who and how", async () => {
     const own = await company();
     const { recordId, attemptId } = await unsettled(own, "update");
-    const found = await answer(own, recordId, { answer: "unchanged", note });
+    const found = await answer(own, recordId, { answer: "unchanged", attemptId, note });
     expect(found).toMatchObject({ accountingStatus: "waiting", correctionRequired: true });
     expect(await stored(recordId)).toMatchObject({
       held_amount: "10.00",
@@ -636,20 +635,21 @@ describe("what the other books hold", () => {
 
   it("offers neither `unchanged` for a create or once a later send was accepted, nor `attempt` for a refused one", async () => {
     const own = await company();
-    const { recordId: created } = await unsettled(own, "create");
-    expect(await answerRefused(own, created, { answer: "unchanged", note })).toEqual([409, "ANSWER_NOT_OFFERED"]);
+    const { recordId: created, attemptId: createdBy } = await unsettled(own, "create");
+    const onCreate = { answer: "unchanged", attemptId: createdBy, note };
+    expect(await answerRefused(own, created, onCreate)).toEqual([409, "ANSWER_NOT_OFFERED"]);
 
     const later = await row(own, { ...sentBefore, status: "needs_attention", needs_check: true });
     const first = await attempt(own, later, { operation: "update", outcome: "unknown", late: "accepted" });
     await attempt(own, later, { operation: "update", outcome: "accepted" });
     await seeded("UPDATE accounting.sync_records SET check_attempt_id = $2 WHERE record_id = $1", [later, first]);
-    expect(await answerRefused(own, later, { answer: "unchanged", note })).toEqual([409, "ANSWER_NOT_OFFERED"]);
+    expect(await answerRefused(own, later, { answer: "unchanged", attemptId: first, note })).toEqual([409, "ANSWER_NOT_OFFERED"]);
 
     const refused = await row(own, { ...sentBefore, status: "needs_attention", needs_check: true });
     const sent = await attempt(own, refused, { operation: "update", outcome: "refused" });
     await seeded("UPDATE accounting.sync_records SET check_attempt_id = $2 WHERE record_id = $1", [refused, sent]);
     expect(await answerRefused(own, refused, { answer: "attempt", attemptId: sent })).toEqual([409, "ANSWER_NOT_OFFERED"]);
-    expect(await answer(own, refused, { answer: "unchanged", note })).toMatchObject({
+    expect(await answer(own, refused, { answer: "unchanged", attemptId: sent, note })).toMatchObject({
       accountingStatus: "waiting",
       checkAttemptId: null,
     });
@@ -761,10 +761,10 @@ describe("what the other books hold", () => {
 
   it("reports the correction an answer leaves differing, and closes it when nothing differs", async () => {
     const own = await company();
-    const { recordId } = await unsettled(own, "update");
+    const { recordId, attemptId } = await unsettled(own, "update");
     const correction = await corrected(own, recordId);
     // The books kept 10.00; the record is now 15.00.
-    const found = await answer(own, recordId, { answer: "unchanged", note });
+    const found = await answer(own, recordId, { answer: "unchanged", attemptId, note });
     expect(found).toMatchObject({ correctionRequired: true, current: { amount: "15.00", sequence: 1 } });
     expect((await stored(recordId)).correction).toBe(correction);
     expect(types(own)).toEqual(["accounting_sync_recorded_by_hand", "accounting_sync_correction_required"]);
@@ -802,6 +802,7 @@ describe("what the other books hold", () => {
     for (const body of [
       {},
       { answer: "attempt" },
+      { answer: "unchanged", note },
       { answer: "current", note },
       { answer: "current", sequence: 0 },
       { answer: "nothing" },
@@ -809,7 +810,7 @@ describe("what the other books hold", () => {
       { answer: "nothing", note: "x".repeat(501) },
       { answer: "nothing", note: "a bell\u0007 in the note" },
       { answer: "nothing", note, externalId: "E" },
-      { answer: "unchanged", note, externalId: "E" },
+      { answer: "unchanged", attemptId: randomUUID(), note, externalId: "E" },
       { answer: "nothing", note, sequence: 0 },
       { answer: "nothing", note, doNotSend: "no" },
       { answer: "current", sequence: 0, note, externalId: "x".repeat(101) },

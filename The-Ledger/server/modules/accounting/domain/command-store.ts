@@ -44,8 +44,6 @@ export interface CommandAttempt {
   readonly outcome: Outcome | null;
   readonly lateOutcome: LateOutcome | null;
   readonly settledAs: SettledAs | null;
-  /** The request it was sent under. */
-  readonly requestId: string | null;
   /** What the row held before this send, money and times as the text stored. */
   readonly prior: HeldRecord;
 }
@@ -56,6 +54,8 @@ export interface SendRequest {
   readonly requestedBy: string;
   readonly scope: RequestScope;
   readonly recordCount: number;
+  /** The records named, each once; null for `all`. */
+  readonly recordIds: readonly string[] | null;
   /** ISO text to the microsecond. */
   readonly createdAt: string;
   readonly endedAt: string | null;
@@ -68,6 +68,7 @@ export interface NewRequest {
   readonly requestedBy: string;
   readonly scope: RequestScope;
   readonly recordCount: number;
+  readonly recordIds: readonly string[] | null;
 }
 
 /** One statement over a row; the provider moves in a statement of its own (§3.3). */

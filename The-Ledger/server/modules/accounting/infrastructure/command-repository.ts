@@ -27,6 +27,7 @@ const REQUEST = {
   requestedBy: sendRequests.requestedBy,
   scope: sendRequests.scope,
   recordCount: sendRequests.recordCount,
+  recordIds: sendRequests.recordIds,
   createdAt: micros(sql`${sendRequests.createdAt}`),
   endedAt: micros(sql`${sendRequests.endedAt}`),
   endedHow: sendRequests.endedHow,
@@ -38,6 +39,7 @@ const requestOf = (row: {
   requestedBy: string;
   scope: string;
   recordCount: number;
+  recordIds: string[] | null;
   createdAt: string | null;
   endedAt: string | null;
   endedHow: string | null;
@@ -145,7 +147,6 @@ export const commandRepository: CommandRepository<UnitOfWork> = {
         outcome: row.outcome as Outcome | null,
         lateOutcome: row.lateOutcome as LateOutcome | null,
         settledAs: row.settledAs as SettledAs | null,
-        requestId: row.requestId,
         prior: {
           state: before.state as HeldState,
           amount: before.amount,
@@ -224,7 +225,12 @@ export const commandRepository: CommandRepository<UnitOfWork> = {
   async insertRequest(uow, request) {
     const [row] = await uow.tx
       .insert(sendRequests)
-      .values(tenantValues(sendRequests, uow.context, request))
+      .values(
+        tenantValues(sendRequests, uow.context, {
+          ...request,
+          recordIds: request.recordIds === null ? null : [...request.recordIds],
+        }),
+      )
       .onConflictDoNothing({ target: [sendRequests.companyId, sendRequests.requestId] })
       .returning(REQUEST);
     return row === undefined ? null : requestOf(row);
