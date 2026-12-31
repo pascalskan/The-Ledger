@@ -947,7 +947,7 @@ describe("a reset over the link limit", () => {
   });
 });
 
-it("writes the account when a password is set, so a link being sent is not kept", async () => {
+it("writes the account when a password is set, so a link being sent is not stored", async () => {
   const own = await account();
   const stamp = async () =>
     (await owner<{ at: string }>("SELECT updated_at::text AS at FROM portal.accounts WHERE account_id = $1", [own.accountId]))[0]!.at;
