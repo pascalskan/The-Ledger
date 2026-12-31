@@ -7,7 +7,7 @@ export const day = (offset: number): string => new Date(Date.now() + offset * 86
 export const at = (offset: number): string => new Date(Date.now() + offset * 86_400_000).toISOString();
 
 /** A direct cost of the books' CEO, approved at `approvedAt` (left out: now). */
-export async function cost(h: Harness, b: Books, approvedAt?: string): Promise<string> {
+export async function cost(h: Harness, b: Pick<Books, 'w'>, approvedAt?: string): Promise<string> {
   const { companyId, j1, ceo, ceo2 } = b.w;
   return p5.committed(h, async (c) => {
     const id = await p5.pendingExpense(c, { companyId, jobId: j1, submitterId: ceo.userId, billable: false, directReason: 'Gate direct reason' });
