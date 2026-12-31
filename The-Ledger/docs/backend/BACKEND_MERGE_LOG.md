@@ -12,7 +12,7 @@ This is the record of the theoretical GitHub. Every job assigned to a subagent, 
 
 Only the PM edits this file.
 
-**Closed phases are archived.** This file keeps the job index for every phase and the full entries of phases that are not closed yet. The entries of a closed phase live in `merge-log/PHASE-<n>.md` (0 to 5 so far); agents open those only for an entry the PM points them to.
+**Closed phases are archived.** This file keeps the job index for every phase and the full entries of phases that are not closed yet. The entries of a closed phase live in `merge-log/PHASE-<n>.md` (0 to 6 so far); agents open those only for an entry the PM points them to.
 
 ---
 
@@ -20,6 +20,14 @@ Only the PM edits this file.
 
 | Job | Phase | Agent | Branch | Status | Merge SHA |
 |---|---|---|---|---|---|
+| phase-6 gate jobs G2 and G3 | 6 Accounting Integration | backend-test-engineer | agent/backend-test-engineer/phase-6-gate-prep | Merged | c5e911a9 |
+| phase-6-accounting-send and -commands (M4a, M4b) | 6 Accounting Integration | backend-module-engineer (two instances) | agent/backend-module-engineer/phase-6-accounting-send; agent/backend-module-engineer/phase-6-accounting-commands | Merged, reviews complete | 9cc64566 |
+| phase-6-accounting-sweep (M3b) | 6 Accounting Integration | backend-module-engineer | agent/backend-module-engineer/phase-6-accounting-sweep | Merged, reviews complete | 2258e418 |
+| phase-6-accounting-settings (M3a) | 6 Accounting Integration | backend-module-engineer (second instance) | agent/backend-module-engineer/phase-6-accounting-settings | Merged, reviews complete | 8971c97b |
+| phase-6 gate job G1 | 6 Accounting Integration | backend-test-engineer | agent/backend-test-engineer/phase-6-gate-prep | Merged | 416361af |
+| phase-6-accounting-1 (M1, M2) | 6 Accounting Integration | backend-module-engineer | agent/backend-module-engineer/phase-6-accounting-1 | Merged, reviews complete | ee3598d5 |
+| phase-6 periodic tasks (P1) | 6 Accounting Integration | backend-platform-engineer | agent/backend-platform-engineer/phase-6-tasks | Merged, reviews complete | a351d4e2 |
+| phase-6 test preparation (T0) | 6 Accounting Integration | backend-test-engineer | agent/backend-test-engineer/phase-6-gate-prep | Merged | 37766add |
 | phase-6-spec (plan, draft 0.4) | 6 Accounting Integration | backend-architect | agent/backend-architect/phase-6-spec | Merged; approved by the owner December 31, 2026 (v1.0) | cc954e19 |
 | phase-5 closing points (0065, list of exports, list of requests) | 5 Financial Normalization | backend-module-engineer (two instances) | agent/backend-module-engineer-2/phase-5-financial-5; agent/backend-module-engineer/phase-5-financial-6 | Merged, reviews complete | f5f119c7 and 5f414eb1, in 1700beb8 |
 | phase-5 gate job G5, in two halves | 5 Financial Normalization | backend-test-engineer (two instances) | agent/backend-test-engineer/phase-5-gate-5; agent/backend-test-engineer-2/phase-5-gate-4 | Merged | 8a09450d |
@@ -188,17 +196,3 @@ The review round owed since D-18 to D-21. Three independent Sonnet reviewers, re
 | The corrections, read again (two) | No blocker. Gaps in the new texts and in five gate rows, corrected. One point was wrong (a manager who is the only CEO: the built check already answers yes), shown by the other reviewer in the code. **The last corrections were read by the PM only** | both |
 
 PM rulings: 4a stays before 5 (5 could go first without stock and equipment, at the price of more work, and no company uses the system yet). Hours above the shift are marked, not blocked. Goods written off while a report waits stay a stated limit.
-
-### phase 6 plan, first draft — backend-architect — Merged as a draft, December 30, 2026
-
-Version 0.4 (e1a37685). Documents only; not approved; no code. Owner questions: its §12.
-
-| Round | Focus (independent Sonnet reviewers) | Findings | Result |
-|---|---|---|---|
-| 1 | Doctrine, rights, secrets | 1 blocking: the sending worker could have joined amounts to worker ids, so read each person's pay. 8 should fix | The worker reads two views of expenses and no table; time is not sent |
-| 2 | Races, crashes, SQL | 3 blocking: a resend forgot that an earlier send was unknown; a proven send could not be recorded; one ineligible row stopped all sending. 9 should fix | Automatic settling of unknown sends cut: a person answers |
-| 3 | Use, dead ends, fit | 2 blocking: a deleted entry and a changed provider had no way out. 6 should fix | One command, "what the other books hold now"; comparison split off as a part that can come later |
-| Recheck of 0.2 | All three | 2 blocking: a row stuck in `syncing` (found twice); a correction that never arrived had no true answer. The rest smaller | State rules written as tables; a fourth answer |
-| Recheck of 0.3 | Races only | None blocking, 4 should fix | Corrected by the PM in 0.4, **read by the PM only** |
-
-Measured by the PM on the test database, rolled back: the views work with no right on the tables behind them; figures in §3.4. No test suite was run (no code changed).
