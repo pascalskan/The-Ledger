@@ -116,7 +116,7 @@ beforeAll(async () => {
   );
   if (config.mode !== "full") throw new Error("the API tests need full mode");
   auth = await importAuthKeys(config);
-  const logger = createLogger({ service: "api", level: "warn", destination: { write: (line) => void logged.push(line) } });
+  const logger = createLogger({ service: "api", level: "info", destination: { write: (line) => void logged.push(line) } });
   root = mkdtempSync(path.join(os.tmpdir(), "ledger-shares-"));
   const store = createTestFileStorage({ root });
   disk = store;
@@ -893,5 +893,141 @@ describe("the database", () => {
         [made.shareId, w.other],
       ),
     ).toBe("23503");
+  });
+});
+
+describe("the nets under a share", () => {
+  it("has the database refuse the original's key, and a report not approved or of another job", async () => {
+    const w = await world();
+    const r = await report(w);
+    const waiting = await report(w, { status: "pending_review" });
+    const elsewhere = await w.job(w.acme, w.depot, w.pm, "Gates");
+    const insert = (submissionId: string, jobId: string, key: string) =>
+      owner(
+        `INSERT INTO portal.document_shares (company_id, client_id, site_id, job_id, kind, category, title,
+           report_submission_id, source_file_id, storage_key, content_type, size_bytes, shared_by)
+         VALUES ($1, $2, $3, $4, 'report_photo', 'site_photo', 'x', $5, $6, $7, 'image/jpeg', 10, $8)`,
+        [w.companyId, w.acme, w.depot, jobId, submissionId, r.jpeg.fileId, key, w.ceo.userId],
+      );
+    const fresh = () => storedFileKey(w.companyId, randomUUID());
+    const refused = (constraint: string) => ({ constraint });
+    await expect(insert(r.id, w.live, r.jpeg.key)).rejects.toMatchObject(refused("document_shares_copy_only"));
+    await expect(insert(r.id, w.live, incomingFileKey(w.companyId, randomUUID()))).rejects.toMatchObject(
+      refused("document_shares_copy_only"),
+    );
+    await expect(insert(waiting.id, w.live, fresh())).rejects.toMatchObject(refused("document_shares_approved_report"));
+    await expect(insert(r.id, elsewhere, fresh())).rejects.toMatchObject(refused("document_shares_approved_report"));
+    await insert(r.id, w.live, fresh());
+  });
+
+  it("logs a copy before it starts, by its object id alone", async () => {
+    const w = await world();
+    const r = await report(w);
+    let atCopy: string[] = [];
+    afterCopy = async () => {
+      atCopy = logged.filter((line) => line.includes("shared_copy_started") && line.includes(w.companyId));
+    };
+    await shared(w.pm, photoShare(r.jpeg.fileId));
+    afterCopy = async () => {};
+    expect(atCopy).toHaveLength(1);
+    expect(atCopy[0]).toContain(copies.at(-1)!.split("/")[2]);
+    expect(atCopy[0]).not.toContain("/files/");
+  });
+
+  it("keeps the copy where the commit that names it fails, and says so", async () => {
+    const w = await world();
+    const r = await report(w);
+    // Raised at COMMIT: after every statement of the unit, the insert included.
+    await owner(`CREATE FUNCTION public.test_fail_commit() RETURNS trigger LANGUAGE plpgsql AS
+      $$ BEGIN RAISE EXCEPTION 'the commit fails'; END $$`);
+    try {
+      await owner(`CREATE CONSTRAINT TRIGGER test_fail_commit AFTER INSERT ON portal.document_shares
+        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.title = 'Lost commit') EXECUTE FUNCTION public.test_fail_commit()`);
+      const res = await share(w.pm, photoShare(r.jpeg.fileId, { title: "Lost commit" }));
+      expect(res.status).toBe(500);
+    } finally {
+      await owner("DROP TRIGGER IF EXISTS test_fail_commit ON portal.document_shares");
+      await owner("DROP FUNCTION public.test_fail_commit()");
+    }
+    const key = copies.at(-1)!;
+    expect(await disk.inspect(key)).not.toBeNull();
+    expect(removed).not.toContain(key);
+    const warnings = logged.filter((line) => line.includes("shared_copy_commit_unknown") && line.includes(w.companyId));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(key.split("/")[2]);
+  });
+});
+
+describe("a job's manager and the shares", () => {
+  const listed = async (who: Person, query = "") =>
+    (await call(who, "get", `/client-portal/shares${query}`)).body;
+
+  it("moves them to the new manager, and another's job or cursor shows a manager nothing more", async () => {
+    const w = await world();
+    const r = await report(w);
+    const theirs = await w.job(w.acme, w.yard, w.otherPm, "Gates");
+    const first = await shared(w.ceo, summaryShare((await report(w, { jobId: theirs })).id));
+    const second = await shared(w.pm, summaryShare(r.id));
+    const third = await shared(w.pm, summaryShare(r.id));
+    expect((await listed(w.pm, `?jobId=${theirs}`)).data).toEqual([]);
+    const page = await listed(w.ceo, "?limit=2");
+    const after = `?cursor=${encodeURIComponent(page.pagination.nextCursor)}`;
+    expect((await listed(w.ceo, after)).data.map((s: { shareId: string }) => s.shareId)).toEqual([first.shareId]);
+    expect((await listed(w.pm, after)).data).toEqual([]);
+    expect((await listed(w.pm, `${after}&jobId=${theirs}`)).data).toEqual([]);
+
+    await owner("UPDATE operational.jobs SET assigned_pm_id = $2, updated_at = now() WHERE job_id = $1", [w.live, w.otherPm.userId]);
+    expect((await listed(w.pm)).data).toEqual([]);
+    expect(code(await revoke(w.pm, second.shareId))).toEqual([404, "NOT_FOUND"]);
+    expect((await listed(w.otherPm)).data.map((s: { shareId: string }) => s.shareId)).toEqual([
+      third.shareId, second.shareId, first.shareId,
+    ]);
+    expect((await revoke(w.otherPm, second.shareId)).status).toBe(200);
+  });
+
+  it("has a revoke wait for the job's lock, and see the manager committed under it", async () => {
+    const w = await world();
+    const r = await report(w);
+    const made = await shared(w.pm, summaryShare(r.id));
+    const res = await whileHolding(lockJob(w.live), () => revoke(w.pm, made.shareId), [
+      ["UPDATE operational.jobs SET assigned_pm_id = $2, updated_at = now() WHERE job_id = $1", [w.live, w.otherPm.userId]],
+    ]);
+    expect(code(res)).toEqual([404, "NOT_FOUND"]);
+    expect((await portalCall(w.client, "get", `/documents/${made.shareId}`)).status).toBe(200);
+  });
+});
+
+describe("what can be shared", () => {
+  const shareable = (who: Person, query: string) => call(who, "get", `/client-portal/shareable?${query}`);
+
+  it("pages the job's reports, at most 50 a page", async () => {
+    const w = await world();
+    const [older, newer] = [await report(w), await report(w)];
+    const one = (await shareable(w.pm, `jobId=${w.live}&limit=1`)).body;
+    const two = (await shareable(w.pm, `jobId=${w.live}&limit=1&cursor=${encodeURIComponent(one.pagination.nextCursor)}`)).body;
+    const ids = [...one.data.reports, ...two.data.reports].map((found: { submissionId: string }) => found.submissionId);
+    expect(ids.sort()).toEqual([older.id, newer.id].sort());
+    expect([one.pagination.hasMore, two.pagination.hasMore]).toEqual([true, false]);
+    expect((await shareable(w.pm, `jobId=${w.live}&limit=200`)).body.pagination.limit).toBe(50);
+  });
+
+  it("has nothing for a cancelled or draft job, and says an inactive client cannot sign in", async () => {
+    const w = await world();
+    const r = await report(w);
+    expect((await shareable(w.pm, `jobId=${w.live}`)).body.data.hasPortalAccess).toBe(true);
+    const drafted = randomUUID();
+    await ok(w.ceo, "/jobs", {
+      jobId: drafted, siteId: w.depot, clientId: w.acme, title: "Later", assignedPmId: w.pm.userId, scheduledDate: "2032-01-01",
+    });
+    await owner("UPDATE operational.clients SET status = 'inactive' WHERE client_id = $1", [w.acme]);
+    expect((await shareable(w.pm, `jobId=${w.live}`)).body.data.hasPortalAccess).toBe(false);
+    const draft = await shareable(w.pm, `jobId=${drafted}`);
+    expect([draft.status, draft.body.data.reports]).toEqual([200, []]);
+    await owner(
+      "UPDATE operational.jobs SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancellation_reason = 'x' WHERE job_id = $1",
+      [w.live, w.ceo.userId],
+    );
+    const cancelled = await shareable(w.pm, `jobId=${w.live}`);
+    expect([cancelled.status, cancelled.body.data.reports]).toEqual([200, []]);
   });
 });

@@ -80,6 +80,8 @@ export interface Shareable extends Page<ShareableReport> {
   readonly hasPortalAccess: boolean;
 }
 
+const SHAREABLE_PAGE_MAX = 50;
+
 interface Actor {
   readonly userId: string;
   readonly role: string;
@@ -233,6 +235,8 @@ export function createStaffDocuments(deps: DocumentDependencies) {
     const objectId = randomUUID();
     const copy = storedFileKey(context.companyId, objectId);
     let named = false;
+    // Before anything is written, so that a copy left by a process that died can be found.
+    deps.logger.info({ companyId: context.companyId, objectId }, "shared_copy_started");
     try {
       const contentType = photo.contentType as FileContentType;
       // A missing original of an approved report is a fault of the store, not of the file.
@@ -336,7 +340,10 @@ export function createStaffDocuments(deps: DocumentDependencies) {
     /** The job's approved reports, for a job the actor may share from. */
     async shareable(context: ExecutionContext, query: Readonly<Record<string, unknown>>): Promise<Shareable> {
       const actor = actorOf(context);
-      const { limit, after, filters } = documentQuery(query, documentFilters.shareable, "submissionId");
+      const asked = documentQuery(query, documentFilters.shareable, "submissionId");
+      const { after, filters } = asked;
+      // Each report of a page is read by a statement of its own.
+      const limit = Math.min(asked.limit, SHAREABLE_PAGE_MAX);
       return deps.run(context, async (uow) => {
         const owner = await getJobOwner(uow, filters.jobId);
         if (owner === null) throw new NotFoundError();
