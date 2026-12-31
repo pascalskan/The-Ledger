@@ -658,6 +658,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "record_ids": {
+          "name": "record_ids",
+          "type": "uuid[]",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -704,9 +710,13 @@
           "name": "send_requests_record_count_check",
           "value": "record_count >= 0"
         },
+        "send_requests_record_ids_check": {
+          "name": "send_requests_record_ids_check",
+          "value": "(scope = 'all') = (record_ids IS NULL) AND (record_ids IS NULL OR (cardinality(record_ids) BETWEEN 1 AND 200 AND array_position(record_ids, NULL) IS NULL AND record_count = cardinality(record_ids)))"
+        },
         "send_requests_ended_check": {
           "name": "send_requests_ended_check",
-          "value": "ended_how IN ('lapsed','withdrawn','provider_off') AND (ended_at IS NULL) = (ended_how IS NULL)"
+          "value": "ended_how IN ('done','lapsed','withdrawn','provider_off') AND (ended_at IS NULL) = (ended_how IS NULL)"
         }
       },
       "isRLSEnabled": false
@@ -863,18 +873,6 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
-        },
-        "corrections_full_cursor_at": {
-          "name": "corrections_full_cursor_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "corrections_full_cursor_id": {
-          "name": "corrections_full_cursor_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {},
@@ -892,7 +890,7 @@
       "checkConstraints": {
         "sweep_state_cursor_check": {
           "name": "sweep_state_cursor_check",
-          "value": "(records_recent_cursor_at IS NULL) = (records_recent_cursor_id IS NULL) AND (records_full_cursor_at IS NULL) = (records_full_cursor_id IS NULL) AND (corrections_recent_cursor_at IS NULL) = (corrections_recent_cursor_id IS NULL) AND (corrections_full_cursor_at IS NULL) = (corrections_full_cursor_id IS NULL)"
+          "value": "(records_recent_cursor_at IS NULL) = (records_recent_cursor_id IS NULL) AND (records_full_cursor_at IS NULL) = (records_full_cursor_id IS NULL) AND (corrections_recent_cursor_at IS NULL) = (corrections_recent_cursor_id IS NULL)"
         }
       },
       "isRLSEnabled": false
@@ -1199,7 +1197,7 @@
         },
         "sync_attempts_error_code_check": {
           "name": "sync_attempts_error_code_check",
-          "value": "length(error_code) BETWEEN 1 AND 100 AND error_code = btrim(error_code) AND error_code !~ '[\\u0001-\\u001f\\u007f-\\u009f\\u2028\\u2029]'"
+          "value": "error_code ~ '^[A-Za-z0-9_.-]{1,64}$'"
         },
         "sync_attempts_external_id_check": {
           "name": "sync_attempts_external_id_check",
@@ -1533,7 +1531,35 @@
             }
           ],
           "isUnique": false,
-          "where": "send_request_id IS NOT NULL AND status IN ('pending','failed')",
+          "where": "send_request_id IS NOT NULL AND status IN ('pending','syncing','failed','needs_attention')",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "sync_records_eligible_idx": {
+          "name": "sync_records_eligible_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "queued_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "sync_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "status IN ('pending','failed') AND excluded_at IS NULL AND NOT needs_check",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -1677,7 +1703,7 @@
         },
         "sync_records_failure_code_check": {
           "name": "sync_records_failure_code_check",
-          "value": "length(failure_code) BETWEEN 1 AND 100 AND failure_code = btrim(failure_code) AND failure_code !~ '[\\u0001-\\u001f\\u007f-\\u009f\\u2028\\u2029]'"
+          "value": "failure_code ~ '^[A-Za-z0-9_.-]{1,64}$'"
         },
         "sync_records_attempt_count_check": {
           "name": "sync_records_attempt_count_check",

@@ -1,4 +1,4 @@
-import { and, desc, eq, lt, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, sql, type SQL } from "drizzle-orm";
 import { tenantScope, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { Provider } from "../domain/providers";
 import { isUnsettled } from "../domain/state-machine";
@@ -12,10 +12,9 @@ import type {
   SettledAs,
   SyncStatus,
 } from "../domain/values";
+import { micros, VERSION } from "./row-version";
 import { syncAttempts, syncRecords } from "./schema";
 import { settingsRepository } from "./settings-repository";
-
-const micros = (time: SQL) => sql<string | null>`to_char(${time} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
 /** `displayStatus` of the domain, for filtering and counting; a test holds the two together. */
 export const STATUS = sql<RowStatus>`CASE
@@ -43,6 +42,7 @@ async function rowsWhere(uow: UnitOfWork, condition: SQL | undefined, limit: num
       nextAttemptAt: micros(sql`${syncRecords.nextAttemptAt}`),
       confirmedAt: micros(sql`${syncRecords.confirmedAt}`),
       correctionRequired: CORRECTION,
+      version: VERSION,
       outcome: syncAttempts.outcome,
       settledAs: syncAttempts.settledAs,
       lateOutcome: syncAttempts.lateOutcome,
@@ -55,7 +55,7 @@ async function rowsWhere(uow: UnitOfWork, condition: SQL | undefined, limit: num
     .where(tenantWhere(syncRecords, uow.context, condition))
     .orderBy(desc(syncRecords.createdAt), desc(syncRecords.syncId))
     .limit(limit);
-  return found.map(({ row, createdAt, nextAttemptAt, confirmedAt, correctionRequired, ...attempt }) => ({
+  return found.map(({ row, createdAt, nextAttemptAt, confirmedAt, correctionRequired, version, ...attempt }) => ({
     syncId: row.syncId,
     createdAt: createdAt!,
     recordId: row.recordId,
@@ -77,6 +77,7 @@ async function rowsWhere(uow: UnitOfWork, condition: SQL | undefined, limit: num
     attemptCount: row.attemptCount,
     nextAttemptAt,
     excludedReason: row.excludeReason,
+    version: version!,
     answerNote: row.answerNote,
     current: {
       amount: row.currentAmount,
@@ -120,6 +121,9 @@ export const recordRepository: RecordRepository<UnitOfWork> = {
     const [row] = await rowsWhere(uow, eq(syncRecords.recordId, recordId), 1);
     return row ?? null;
   },
+
+  many: (uow, recordIds) =>
+    rowsWhere(uow, inArray(syncRecords.recordId, [...recordIds]), recordIds.length),
 
   async attempts(uow, syncId, before, limit) {
     const found = await uow.tx

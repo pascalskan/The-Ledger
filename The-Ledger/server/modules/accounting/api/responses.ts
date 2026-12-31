@@ -35,6 +35,7 @@ const record = {
   attemptCount: z.number().int(),
   nextAttemptAt: z.string().nullable(),
   excludedReason: z.string().nullable(),
+  version: z.string(),
   unsettledAttemptId: z.string().nullable(),
   checkAttemptId: z.string().nullable(),
   answerNote: z.string().nullable(),
@@ -89,6 +90,16 @@ export const summarySchema = z.strictObject({
   counts: z.record(z.string(), z.number().int()),
   correctionRequired: z.number().int(),
   simulated: z.number().int(),
+});
+
+export const sendSchema = z.strictObject({
+  requestId: z.string(),
+  provider: z.string(),
+  scope: z.enum(["all", "records"]),
+  recordCount: z.number().int(),
+  createdAt: z.string(),
+  endedAt: z.string().nullable(),
+  endedHow: z.string().nullable(),
 });
 
 function shaped(schema: z.ZodTypeAny, value: unknown): unknown {

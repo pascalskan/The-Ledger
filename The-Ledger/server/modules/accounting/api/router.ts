@@ -10,7 +10,7 @@ import { providerSchema, sendList, sendOne, settingsSchema } from "./responses";
 // looked at; credentials are refused and the input is read by the use case.
 
 /** A route that takes no query refuses one. It runs after the role check. */
-const noQuery: RequestHandler = (req, _res, next) => {
+export const noQuery: RequestHandler = (req, _res, next) => {
   const known = z.strictObject({}).safeParse(req.query).success;
   next(known ? undefined : new ValidationError(undefined, { query: ["This request takes no query."] }));
 };
