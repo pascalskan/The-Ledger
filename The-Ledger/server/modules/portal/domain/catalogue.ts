@@ -14,10 +14,14 @@ export const AUDIT_CATALOGUE = {
   accountChanged: { type: "client_portal_account_changed", jobRequired: false },
   linkRequested: { type: "client_portal_link_requested", jobRequired: false },
   sessionsEnded: { type: "client_portal_sessions_ended", jobRequired: false },
+  passwordSet: { type: "client_portal_password_set", jobRequired: false },
+  login: { type: "client_portal_login", jobRequired: false },
+  logout: { type: "client_portal_logout", jobRequired: false },
 } as const satisfies Record<string, Registration>;
 
 export const EVENT_CATALOGUE = {
   passwordLinkRequested: { type: "PortalPasswordLinkRequested", jobRequired: false },
   provisioned: { type: "ClientPortalProvisioned", jobRequired: false },
   deactivated: { type: "ClientPortalDeactivated", jobRequired: false },
+  login: { type: "ClientPortalLogin", jobRequired: false },
 } as const satisfies Record<string, Registration>;

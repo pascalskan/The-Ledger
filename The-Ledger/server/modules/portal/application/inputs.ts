@@ -23,6 +23,8 @@ const SENTENCES: Readonly<Record<string, string>> = {
   contactName: "Enter text.",
   allSites: "Say whether the account sees all the client's sites.",
   siteIds: "Choose up to 200 sites.",
+  password: "Enter text.",
+  token: "Enter text.",
 };
 
 export function fieldsOf<S extends z.ZodTypeAny>(schema: S, input: unknown): z.output<S> {
@@ -51,3 +53,14 @@ export function scopeOf(input: { readonly allSites: boolean; readonly siteIds?: 
   if (input.siteIds === undefined) throw new ValidationError(undefined, { siteIds: [SENTENCES.siteIds] });
   return { allSites: false, siteIds: [...new Set(input.siteIds)] };
 }
+
+// The public routes' bodies, with Identity's bounds: a request waiting for a password turn holds
+// only these. The rules of a password are the domain's.
+const password = z.string().min(1).max(256);
+const token = z.string().max(128);
+// Whatever is no text reaches the domain as none, which answers with the rule's own sentence.
+const newPassword = z.preprocess((value) => (typeof value === "string" ? value : ""), z.string().max(256));
+
+export const signInFields = z.strictObject({ email, password });
+export const resetRequestFields = z.strictObject({ email });
+export const setPasswordFields = z.strictObject({ token, password: newPassword });

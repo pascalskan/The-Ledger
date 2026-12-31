@@ -1,6 +1,7 @@
 import {
   ForbiddenError,
   NotFoundError,
+  type DbTransaction,
   type EmailCapability,
   type ExecutionContext,
   type Logger,
@@ -24,7 +25,10 @@ export { may, type Act };
 /** Operational's clients and sites, as far as an account command needs them. */
 export interface Clients {
   /** Null for an unknown id or another company's. No lock. */
-  read(uow: UnitOfWork, clientId: string): Promise<{ readonly status: "active" | "inactive" } | null>;
+  read(
+    uow: UnitOfWork,
+    clientId: string,
+  ): Promise<{ readonly status: "active" | "inactive"; readonly switchOffs: number } | null>;
   /** True if every id is a site of that client. */
   ownsSites(uow: UnitOfWork, clientId: string, siteIds: readonly string[]): Promise<boolean>;
 }
@@ -46,7 +50,7 @@ export interface Dependencies {
   readonly credentials: CredentialRepository<UnitOfWork>;
   readonly sessions: SessionRepository<UnitOfWork>;
   readonly links: LinkRepository<UnitOfWork>;
-  readonly counters: LinkCounterRepository<UnitOfWork>;
+  readonly counters: LinkCounterRepository<DbTransaction>;
 }
 
 /** The signed-in person's id, or 403 if the act is not theirs: decided before any input is read. */

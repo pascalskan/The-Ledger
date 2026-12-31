@@ -182,9 +182,9 @@ describe("access rows", () => {
     const counter = await inUnit(own.companyId, async (uow) => {
       await credentialRepository.insert(uow, accountId);
       await credentialRepository.clear(uow, accountId);
-      const first = await linkCounterRepository.lock(uow, hash, "invitation");
-      await linkCounterRepository.save(uow, hash, "invitation", { ...first, count: 2, blockedUntil: new Date(0) });
-      return linkCounterRepository.lock(uow, hash, "invitation");
+      const first = await linkCounterRepository.lock(uow.tx, hash, "invitation");
+      await linkCounterRepository.save(uow.tx, hash, "invitation", { ...first, count: 2, blockedUntil: new Date(0) });
+      return linkCounterRepository.lock(uow.tx, hash, "invitation");
     });
     expect(counter.count).toBe(2);
     const staff = await pools.owner.withClient(
