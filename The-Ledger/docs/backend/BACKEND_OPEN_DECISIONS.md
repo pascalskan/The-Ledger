@@ -204,7 +204,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 **Conflict.** The frontend portal has conversation threads, project milestones and deliverables, and audited document-access revocation. The backend docs' `portal` schema lists only accounts, sessions, document shares and client requests.
 
 **Recommendation.**
-- Conversations (threads and messages): owned by the Client Portal module, `portal` schema. Staff replies come through `/api/v1/client-requests/` (PM/CEO); portal users through `/portal/v1/`.
+- Conversations (threads and messages): owned by the Client Portal module, `portal` schema. Staff replies come through `/api/v1/client-requests/` (PM/CEO); portal users through `/portal/v1/`. *(Not built for now: D-59.)*
 - Milestones and deliverables: owned by Operational Core as part of the job (they describe the work), shown to clients only through portal projections.
 - Document revocation: a status change on `DocumentShareRecord` (`active → revoked`), audited, never a delete.
 - The 15 portal audit event types in the canonical context are adopted as the portal audit catalogue. *(Since D-59: the list in Phase 6a §8.)*

@@ -355,12 +355,12 @@ Future    Document Intelligence Module — not part of v1
 **Reference engines:** `portalAuth.ts`, `portalProjections.ts`, `portalProjectModels.ts`, `portalDocuments.ts`, `portalCommunication.ts`, `portalRequests.ts`, `portalFinancialModels.ts`, `portalAudit.ts`, `portalActivity.ts`, `portalBranding.ts`.
 
 **Includes:**
-- `portal` schema: portal accounts, portal sessions, document share records, client requests, conversation threads and messages (per D-08)
+- `portal` schema: portal accounts, portal sessions, document share records, client requests (per D-08). Conversation threads and messages are left out for now (D-59)
 - CEO-only provisioning and deactivation; separate portal authentication and token
 - Projection layer: explicit whitelists only, as in `portalProjections.ts`; access notes, costs, margins, payroll, review data, sync state and worker surnames are unreachable
 - Explicit document sharing and audited revocation
 - Client requests: 8 types, 6-state lifecycle, routing to the job's PM, escalation derived not stored, mandatory resolution notes and decline reasons, human actor required; never enter the Review Centre
-- The 15 portal audit event types plus the 7 client request audit types
+- The audit types of the plan's §8 (D-59)
 - Financial views (invoices, payment status, quotes, variations, credit notes, payments) only after Phase 5 and D-07
 
 **Gate:**
