@@ -1,8 +1,8 @@
 # THE LEDGER — BACKEND OPEN DECISIONS
 
-Version: 1.7
-Status: APPROVED — D-01 … D-16 approved by the owner on October 20, 2026; D-17 decided by the PM under the owner's delegation the same day; D-18 … D-24 decided by the owner on December 26, 2026, D-25 … D-31 on December 27, 2026, D-32 … D-42 on December 28, 2026, D-43 … D-51 on December 30, 2026, and D-52 and D-53 on December 31, 2026
-Date: December 30, 2026
+Version: 1.8
+Status: APPROVED — D-01 … D-16 approved by the owner on October 20, 2026; D-17 decided by the PM under the owner's delegation the same day; D-18 … D-24 decided by the owner on December 26, 2026, D-25 … D-31 on December 27, 2026, D-32 … D-42 on December 28, 2026, D-43 … D-51 on December 30, 2026, and D-52 and D-53 on December 31, 2026; D-54 … D-58 decided by the PM the same day, left to the PM by the owner
+Date: December 31, 2026
 Authority: Backend Documentation Reconciliation Pass
 
 ---
@@ -85,6 +85,11 @@ The frontend engines are reference behaviour, not specification. Where an engine
 | D-51 | The other Phase 5 answers | Phase 5 | APPROVED (owner, December 30, 2026) |
 | D-52 | Phase 6 is built in part | Phase 6 | APPROVED (owner, December 31, 2026) |
 | D-53 | What accounting receives, and who sees it | Phase 6 | APPROVED (owner, December 31, 2026) |
+| D-54 | The first accounting system | Phase 6, part 6.4 | DECIDED (PM, left to the PM by the owner, December 31, 2026) |
+| D-55 | A pass issued a moment "in the future" | Phase 0 | DECIDED (PM, left to the PM by the owner, December 31, 2026) |
+| D-56 | Two older lines of the canonical context | Canonical context | DECIDED (PM, left to the PM by the owner, December 31, 2026) |
+| D-57 | The e-mail service | Phases 0, 2 | DECIDED (PM; the owner asked for a free option, December 31, 2026) |
+| D-58 | The client portal is planned before financial intelligence | Phases 6a, 6b | DECIDED (PM, left to the PM by the owner, December 31, 2026) |
 
 ---
 
@@ -793,6 +798,63 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - A CEO decides their own control only while no other CEO is active (as D-36).
 
 **Docs changed for D-52 and D-53.** The canonical context (Financial Controls), FINANCIAL_RECORD_CORRECTION_DOMAIN, DOMAIN_MODEL_SUMMARY, BACKEND_EVENT_, BACKEND_DATA_, BACKEND_INFRASTRUCTURE_ and BACKEND_SERVICE_ARCHITECTURE, the roadmap, and the Phase 6 specification.
+
+---
+
+## D-54 — The first accounting system
+
+**Decision.** Left to the PM by the owner, December 31, 2026: **Xero, for now.** If the first company uses another system, that one comes first instead. Nothing is built for it yet: part 6.4 and the real connection stay one later job with its own plan (D-52).
+
+**Why.** Its interface takes a key with each request that stops a repeated send from being entered twice, which Phase 6 relies on.
+
+**To check in that job:** how long Xero remembers the key, that it covers the kind of entry we send, what a connection costs a developer, and a test company to try it on.
+
+---
+
+## D-55 — A pass issued a moment "in the future"
+
+**Decision.** Left to the PM by the owner, December 31, 2026: an access token whose issue time is **at most 5 seconds** ahead of the server's clock is accepted. More than that is refused, as before. The expiry stays exact, and a token still lasts at most 15 minutes.
+
+**Why.** A small step back of the clock refused a person who had just signed in (Phase 6 handoff 8.4). A token must still carry our signature, so nobody can use the 5 seconds to make one.
+
+**Changes** the Phase 0 rule R2-14 (§4.3), for platform and portal tokens alike.
+
+---
+
+## D-56 — Two older lines of the canonical context
+
+**Decision.** Left to the PM by the owner, December 31, 2026. Wording only, to match D-52 and D-53:
+- "Entity mapping (which entities sync to which providers)" is now "Which records are sent (approved expenses only, D-53)".
+- "Under Investigation — Being reviewed by assigned user" is now "Being reviewed by the CEO".
+
+---
+
+## D-57 — The e-mail service
+
+**Question (owner).** Use what MGDrivePro uses if it fits; look for a free option.
+
+**Found.** MGDrivePro names no service. It signs in to an ordinary mailbox over SMTP. A mailbox is a poor fit here: sign-in codes must arrive within seconds and not in spam.
+
+**Decision (PM): Resend, on its free plan.** 3,000 e-mails a month, 100 a day, 3 domains (its own pages, December 31, 2026). It works over plain HTTPS, so no package is installed. It adds no logo and does not rewrite links unless asked to. Brevo allows 300 a day and keeps data in the EU, but its help pages say the free plan always shows its logo.
+
+**What that means.**
+- **At 100 e-mails in a day nothing more is sent** until midnight UTC: no worker can sign in and no link arrives. The limit counts for the whole Resend account, so for every company on it. The paid plan has no daily limit.
+- Resend keeps the messages for 30 days, in the United States. Its agreement covers transfers from the UK. Whoever can open that account could read a code or link that still works: the account needs two-step sign-in, and the key may only send.
+- A web domain is needed, to send from. Without one Resend sends only to the account's own address.
+
+**Built switched off.** With no key and sender set, everything behaves as before: nothing is sent.
+
+**Only the owner can do:** open the account, accept its terms, confirm the domain, and put the key and the sender's address in Replit's Secrets.
+
+**Changes** D-21 and OQ2-07 ("chosen later").
+
+---
+
+## D-58 — The client portal is planned before financial intelligence
+
+**Decision.** Left to the PM by the owner, December 31, 2026: Phase 6a is planned next, without its money pages. Phase 6b waits until invoices are designed (D-07).
+
+**Why.** Phase 6b is mostly margin, profit and exposure, which need what clients are invoiced. Phase 5 shows no margin on any job for that reason (D-51). Built now, 6b would show costs and little else, and would have to be built again. The PM had first recommended 6b and was wrong.
 
 ---
 

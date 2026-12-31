@@ -2,9 +2,9 @@
 
 ## Canonical Context Document
 
-Version: 7.4
+Version: 7.5
 Status: Active Source of Truth
-Last Updated: December 27, 2026
+Last Updated: December 31, 2026
 
 Repository Baseline:
 main (Phase 6.8 merged; Domain Definition Program complete)
@@ -144,7 +144,7 @@ The CEO controls:
 - Which providers are enabled
 - Which provider is the default
 - Sync policies (automatic vs manual, retry behaviour)
-- Entity mapping (which entities sync to which providers)
+- Which records are sent (approved expenses only, D-53)
 
 Settings never bypass approval workflows.
 
@@ -185,7 +185,7 @@ Every resolution or rejection generates an immutable audit entry.
 Exception statuses:
 
 - Open — Detected, not yet assigned
-- Under Investigation — Being reviewed by assigned user
+- Under Investigation — Being reviewed by the CEO
 - Awaiting Approval — Resolution prepared, pending CEO sign-off
 - Resolved — CEO-approved resolution applied
 - Rejected — Closed without resolution

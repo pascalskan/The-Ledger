@@ -107,10 +107,12 @@ Playwright was not run again: no page, page test or development server file chan
 
 ## 8.4 For the owner
 
+Settled the same day, left to the Project Manager: D-54 (Xero for now), D-55 (5 seconds) and D-56 (both lines).
+
 - Which accounting system comes first.
 - **A signed-in person can, very rarely, be told to sign in again** when the server's clock steps back a moment after their pass was issued. Seen once in a test on Replit; the cause is inferred, not observed. It would be likelier with several servers. The approved rule (Phase 0, R2-14) allows no difference at all. Recommended: allow a few seconds for a pass that looks issued in the future, and keep the expiry strict. Best decided before anyone can sign in.
 - Two lines of the canonical context are older than D-52 and D-53 and were left alone: "Entity mapping (which entities sync to which providers)" could read "Which records are sent (approved expenses only)", and "Being reviewed by assigned user" could read "Being reviewed by the CEO".
 
 # 9. RECOMMENDED NEXT STEPS
 
-By the roadmap: Phase 6a (client portal) or 6b (financial intelligence), each with its plan first for the owner's approval. Track F, the switch of the screens to this backend, may start too; signing in needs the e-mail service first.
+By the roadmap: Phase 6a (client portal) or 6b (financial intelligence), each with its plan first for the owner's approval. Settled the same day: 6a first, because 6b needs invoices (D-58). Track F, the switch of the screens to this backend, may start too; signing in needs the e-mail service first.

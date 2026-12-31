@@ -94,7 +94,7 @@ Future    Document Intelligence Module — not part of v1
 | 5 | Financial Normalization | `financial` | 4, 4a | D-09 (payroll export only), D-07 (invoice documents only) |
 | 6 | Accounting Integration | `accounting` | 5 | — |
 | 6a | Client Portal | `portal` | 3 (financial views need 5 and D-07) | D-08, D-07 |
-| 6b | Financial Intelligence | `financial_intelligence` | 5 | — |
+| 6b | Financial Intelligence | `financial_intelligence` | 5, invoices (D-07) | D-07, D-58 |
 | 7 | Intelligence & Automation | `intelligence`, `notification` | 4, 5 | D-01 |
 | 8 | Reporting & Analytics | `reporting` | 5, 6, 6b, 7 | — |
 | 9 | Production Hardening | all | 0–8 | D-10, D-11, D-19 |
