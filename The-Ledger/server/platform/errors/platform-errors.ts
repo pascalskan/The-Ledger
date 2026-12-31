@@ -99,9 +99,20 @@ export class TenantStatusLookupError extends Error {
  * or an answer that cannot be judged (Phase 0 §4.11.5). Answered as TenantStatusLookupError is.
  */
 export class UserAuthorityCheckError extends Error {
-  constructor(options: { cause: unknown }) {
-    super("The user authority check failed", options);
+  constructor(options: { cause: unknown }, message = "The user authority check failed") {
+    super(message, options);
     this.name = "UserAuthorityCheckError";
+  }
+}
+
+/**
+ * The portal's authority check could not be made (PA6a-03). Answered as UserAuthorityCheckError is,
+ * being one.
+ */
+export class PortalAuthorityCheckError extends UserAuthorityCheckError {
+  constructor(options: { cause: unknown }) {
+    super(options, "The portal authority check failed");
+    this.name = "PortalAuthorityCheckError";
   }
 }
 
@@ -177,6 +188,15 @@ export class PoolBusyError extends ServiceBusyError {
     super(options);
     // As text: the production build minifies, and the class's own name does not survive it.
     this.name = "PoolBusyError";
+  }
+}
+
+/** 429 RATE_LIMITED with `Retry-After`: a portal account over its request limit (PA6a-09). */
+export class RateLimitedError extends AppError {
+  readonly retryAfterSeconds: number;
+  constructor(retryAfterSeconds: number) {
+    super("RATE_LIMITED", 429, "Too many requests. Please try again shortly.");
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 

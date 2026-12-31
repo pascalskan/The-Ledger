@@ -12,7 +12,14 @@ import { createApiApp } from "../http/app";
 import { createLogger } from "../logging/logger";
 import type { ModuleRegistration } from "./types";
 import { buildRegistries } from "./build-registries";
-import { stubTenantModule, TEST_SESSION_IDS, withoutStatusLookup } from "../testing/stub-tenant-module";
+import {
+  stubPortalModule,
+  stubTenantModule,
+  TEST_PORTAL_CLIENT_ID,
+  TEST_PORTAL_SESSION_ID,
+  TEST_SESSION_IDS,
+  withoutStatusLookup,
+} from "../testing/stub-tenant-module";
 
 // Namespaces, public routes, contextOf and the route template through nested routers
 // (spec 4.8, G0-48, the trackRoute case of PS-06).
@@ -44,7 +51,7 @@ beforeAll(async () => {
 const db: DbPool = { role: "ledger_app", withClient: async () => ({}) as never, end: async () => undefined };
 const token = () => signPlatformToken({ sub: user, company_id: company, role: "pm", email: "pm@example.test", sid: TEST_SESSION_IDS.pm }, auth.platform);
 const portalToken = () =>
-  signPortalToken({ sub: randomUUID(), company_id: company, client_id: randomUUID(), role: "client" }, auth.portal);
+  signPortalToken({ sub: randomUUID(), company_id: company, client_id: TEST_PORTAL_CLIENT_ID, role: "client", sid: TEST_PORTAL_SESSION_ID }, auth.portal);
 
 const alpha: ModuleRegistration = {
   name: "alpha",
@@ -102,7 +109,7 @@ function build(modules: readonly ModuleRegistration[]) {
   const lines: string[] = [];
   const logger = createLogger({ service: "api", level: "debug", destination: { write: (c: string) => void lines.push(c) } });
   const registries = withoutStatusLookup(
-    buildRegistries({ modules: [...modules, stubTenantModule()], process: "api", pool: db, logger, nodeEnv: "test" }),
+    buildRegistries({ modules: [...modules, stubTenantModule(), stubPortalModule()], process: "api", pool: db, logger, nodeEnv: "test" }),
   );
   const app = createApiApp({ config, logger, db, auth, registries });
   const records = () => lines.map((l) => JSON.parse(l) as Record<string, any>);

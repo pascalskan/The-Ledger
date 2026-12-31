@@ -12,6 +12,7 @@ import { ContextExpiredError } from "../errors/platform-errors";
 import { createLogger } from "../logging/logger";
 import { startApi, type RunningApi } from "../process/start-api";
 import {
+  portalAuthorityPort,
   tenantStatusPort,
   userAuthorityPort,
   type TenantStatus,
@@ -47,6 +48,17 @@ function appUrl(): string {
   testDatabase();
   return process.env.LEDGER_APP_DATABASE_URL_TEST!;
 }
+
+const portalClient = randomUUID();
+/** Every session of every account is live, on this file's lifecycle version. */
+const portalStub: ModuleRegistration = {
+  name: "portal",
+  providesPorts: [
+    bind(portalAuthorityPort, () => ({
+      check: async () => ({ clientId: portalClient, session: { live: true, tenantLifecycleVersion: 3 } }),
+    })),
+  ],
+};
 
 const ok = (role: PlatformRole = "pm", version = 3): UserAuthority => ({
   status: "active",
@@ -115,7 +127,7 @@ async function api(options: Options = {}) {
     ],
   };
   const started = await startApi({
-    modules: [probe, tenant, identity],
+    modules: [probe, tenant, identity, portalStub],
     env: {
       NODE_ENV: "test",
       LEDGER_APP_DATABASE_URL: appUrl(),
@@ -314,14 +326,15 @@ describe("fails closed with a 500", () => {
 });
 
 describe("where there is no session", () => {
-  it("a portal request is not checked, and has no sid to give", async () => {
+  it("a portal request is not checked as a staff one: the portal's own check admits it, with its sid", async () => {
     const { get, seen, keys, subject } = await api();
+    const sid = randomUUID();
     const portal = await signPortalToken(
-      { sub: randomUUID(), company_id: subject.company_id, client_id: randomUUID(), role: "client" },
+      { sub: randomUUID(), company_id: subject.company_id, client_id: portalClient, role: "client", sid },
       keys.portal,
     );
     expect((await get("/portal/v1/__probe/x", portal)).status).toBe(200);
-    expect((await get("/portal/v1/__probe/sid", portal)).status).toBe(500);
+    expect((await get("/portal/v1/__probe/sid", portal)).body).toEqual({ sid });
     expect(seen.checks).toEqual([]);
   });
 

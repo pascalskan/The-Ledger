@@ -2,8 +2,9 @@ import type { RequestHandler, Router } from "express";
 import type { Logger } from "pino";
 import { buildTypeCatalogue, CatalogueError, type TypeCatalogue } from "../audit/catalogue";
 import { createAuthCapability } from "../auth/auth-capability";
+import { createPortalAuthCapability, PORTAL_PASSWORD_PLACES } from "../auth/portal-auth-capability";
 import { createPasswords, type PasswordEngine, type PasswordsOptions, type PasswordService } from "../auth/passwords";
-import type { PlatformKeys } from "../auth/jwt";
+import type { JoseSigningKey, PlatformKeys } from "../auth/jwt";
 import { isVitest, type Env, type NodeEnv, type TwoFactorKey } from "../config";
 import { withOriginCheck } from "../http/origin-check";
 import { createEmailCapability } from "../email/email-capability";
@@ -27,11 +28,20 @@ import { createWorkerTaskList } from "../tasks/task-registry";
 import type { RegisteredWorkerTask } from "../tasks/types";
 import { createTenantStatusLookup } from "../tenant-status/tenant-status-lookup";
 import { guardUserAuthority } from "./user-authority-guard";
-import { CAPABILITY_MODULES, type AuthCapability, type Capability, type EmailCapability } from "./capabilities";
+import {
+  CAPABILITY_MODULES,
+  EMAIL_KINDS,
+  type AuthCapability,
+  type Capability,
+  type EmailCapability,
+  type PortalAuthCapability,
+} from "./capabilities";
 import {
   PLATFORM_REQUIRER,
+  portalAuthorityPort,
   tenantStatusPort,
   userAuthorityPort,
+  type PortalAuthorityPort,
   type TenantStatusPort,
   type UserAuthorityPort,
 } from "./platform-ports";
@@ -65,6 +75,8 @@ export interface BuildRegistriesOptions {
   /** The platform token keys and the two-factor keys: the API needs both if a module declares `auth`. */
   readonly tokenKeys?: Pick<PlatformKeys, "privateKey">;
   readonly twoFactorKeys?: readonly TwoFactorKey[];
+  /** The portal's signing key: the API needs it if a module declares `portal_auth`. */
+  readonly portalTokenKey?: JoseSigningKey;
   /** PASSWORD_THREADS. Default: 2, or 1 on a one-processor host. */
   readonly passwordThreads?: number;
   /** Tests only: runs in-process in place of the password threads, behind the same queue. */
@@ -102,6 +114,11 @@ export interface PlatformPorts {
   tenantStatus(): TenantStatusPort;
   /** The bound `platform.userAuthority` implementation, on the same terms as `tenantStatus`. */
   userAuthority(): UserAuthorityPort;
+  /**
+   * The bound `platform.portalAuthority` implementation, or undefined when no module provides it,
+   * which an API with portal routers refuses at start-up. Throws in a script runtime.
+   */
+  portalAuthority(): PortalAuthorityPort | undefined;
 }
 
 export interface Registries {
@@ -123,8 +140,8 @@ export interface Registries {
   /** Platform-only: the implementations of the ports the platform itself requires. */
   readonly platformPorts: PlatformPorts;
   /**
-   * Starts the password threads if this process built `deps.auth` (the API, for a module that
-   * declares it); otherwise does nothing. Rejects if no thread can start and hash.
+   * Starts the password threads if this process built `deps.auth` or `deps.portalAuth` (the API,
+   * for a module that declares one); otherwise does nothing. Rejects if no thread can start and hash.
    */
   startPasswords(): Promise<void>;
 }
@@ -230,8 +247,8 @@ function checkPublicRoutes(modules: readonly ModuleRegistration[]): void {
       if (route.origin !== undefined && route.origin !== "required" && route.origin !== "same_if_sent") {
         throw new RegistryError(`Module "${module.name}" declares the public route ${label} with an unknown origin rule`);
       }
-      // case aside, as the router matches it
-      if (route.surface === "api" && route.origin === undefined && /^\/auth(\/|$)/i.test(route.path)) {
+      // case aside, as the router matches it; both surfaces (PA6a-05)
+      if (route.origin === undefined && /^\/auth(\/|$)/i.test(route.path)) {
         throw new RegistryError(
           `Module "${module.name}" declares the public route ${label}, which is under /auth and declares no origin`,
         );
@@ -244,6 +261,10 @@ function checkPublicRoutes(modules: readonly ModuleRegistration[]): void {
         throw new RegistryError(
           `Module "${module.name}" declares the public route ${label} (${route.surface}) outside its own namespaces`,
         );
+      }
+      // A public portal route has no account check, and only under /auth has it an origin rule.
+      if (route.surface === "portal" && !/^\/auth(\/|$)/i.test(route.path)) {
+        throw new RegistryError(`Module "${module.name}" declares the public route ${label} on the portal outside /auth`);
       }
       const key = `${route.surface} ${label}`;
       const owner = seen.get(key);
@@ -308,7 +329,8 @@ function creationOrder(provided: PortPlan["provided"]): string[] {
   return order;
 }
 
-function planPorts(modules: readonly ModuleRegistration[], requireWiring: boolean): PortPlan {
+/** `servesPortal`: this process mounts portal routers, so it must be able to check their requests. */
+function planPorts(modules: readonly ModuleRegistration[], requireWiring: boolean, servesPortal: boolean): PortPlan {
   const tokens = new Map<string, PortToken<unknown>>();
   const remember = (token: PortToken<unknown>) => {
     const known = tokens.get(token.name);
@@ -359,7 +381,11 @@ function planPorts(modules: readonly ModuleRegistration[], requireWiring: boolea
   // The platform requires its own ports in the api and worker: unbound is refused like any other port.
   // In this order, so that a missing status port is the one named when both are.
   if (requireWiring) {
-    for (const token of [tenantStatusPort, userAuthorityPort]) {
+    // The portal's check is optional (PA6a-03): a provider is never refused as unrequired, and only an
+    // API with portal routers requires one.
+    remember(portalAuthorityPort);
+    optional.add(portalAuthorityPort.name);
+    for (const token of [tenantStatusPort, userAuthorityPort, ...(servesPortal ? [portalAuthorityPort] : [])]) {
       remember(token);
       const entry = required.get(token.name) ?? { token, modules: [] };
       entry.modules.push(PLATFORM_REQUIRER);
@@ -395,7 +421,9 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
   checkNamespaces(modules, isVitest(options.env));
   checkPublicRoutes(modules);
   checkCapabilities(modules);
-  const plan = planPorts(modules, options.process !== "script");
+  const servesPortal =
+    options.process === "api" && modules.some((module) => Object.keys(module.portalRouters ?? {}).length > 0);
+  const plan = planPorts(modules, options.process !== "script", servesPortal);
 
   const runner = createUnitOfWorkRunner({
     pool,
@@ -428,12 +456,13 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
       platformPorts: Object.freeze({
         tenantStatus: noPlatformPorts,
         userAuthority: noPlatformPorts,
+        portalAuthority: noPlatformPorts,
       }),
       startPasswords: async () => undefined,
     });
   }
 
-  // One queue and one set of threads per process, made only if some module gets deps.auth.
+  // One queue and one set of threads per process, made only if some module gets deps.auth or deps.portalAuth.
   let passwordService: PasswordService | undefined;
   const passwords = () =>
     (passwordService ??= createPasswords({
@@ -503,6 +532,23 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
       });
     }
 
+    let portalAuth: PortalAuthCapability | undefined;
+    if (options.process === "api" && declares("portal_auth")) {
+      const { portalTokenKey } = options;
+      if (portalTokenKey === undefined) {
+        throw new RegistryError(
+          `Module "${module.name}" declares the capability "portal_auth", which needs the portal token key`,
+        );
+      }
+      portalAuth = createPortalAuthCapability({
+        pool,
+        logger,
+        lockTimeoutMs: options.defaultLockTimeoutMs,
+        tokenKey: portalTokenKey,
+        passwords: passwords().limited(PORTAL_PASSWORD_PLACES),
+      });
+    }
+
     let email: EmailCapability | undefined;
     if (options.process !== "script" && declares("email")) {
       const { appOrigin, emailTransport } = options;
@@ -511,11 +557,12 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
           `Module "${module.name}" declares the capability "email", which needs the application origin and an e-mail transport`,
         );
       }
-      email = createEmailCapability({ appOrigin, transport: emailTransport });
+      email = createEmailCapability({ appOrigin, transport: emailTransport, kinds: EMAIL_KINDS[module.name]! });
     }
 
     return Object.freeze({
       ...(auth === undefined ? {} : { auth }),
+      ...(portalAuth === undefined ? {} : { portalAuth }),
       ...(email === undefined ? {} : { email }),
       runInTransaction: runner.forModule(module.name),
       adopt: (uow: UnitOfWork) => adoptUnit(uow, module.name),
@@ -659,6 +706,7 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
   const platformPorts: PlatformPorts = Object.freeze({
     tenantStatus: () => implementations.get(tenantStatusPort.name) as TenantStatusPort,
     userAuthority: () => implementations.get(userAuthorityPort.name) as UserAuthorityPort,
+    portalAuthority: () => implementations.get(portalAuthorityPort.name) as PortalAuthorityPort | undefined,
   });
   const taskList = createWorkerTaskList(workerTasks, subscribers.map((entry) => entry.subscriber.name));
   return Object.freeze({

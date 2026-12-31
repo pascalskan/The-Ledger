@@ -104,6 +104,8 @@ export interface BuildAppOptions {
   readonly passwordEngine?: PasswordEngine;
   /** A test adapter of Phase 4 §6.5 in place of the default one. */
   readonly fileStorage?: object;
+  /** The clock of the portal request limit, in milliseconds (PA6a-09). Each built app counts on its own. */
+  readonly portalRequestClock?: () => number;
 }
 
 export interface TestWorker {
@@ -195,6 +197,7 @@ export async function createHarness(options: { modules?: readonly ModuleRegistra
       defaultLockTimeoutMs: config.apiLockTimeoutMs,
       // what a module with `auth` or `email` needs, as `createApiApp` would pass it
       tokenKeys: appAuth.platform,
+      portalTokenKey: appAuth.portal,
       twoFactorKeys: config.twoFactorKeys,
       appOrigin: config.appOrigin,
       emailTransport: appOptions.emailTransport ?? noProviderEmailTransport,
@@ -202,7 +205,14 @@ export async function createHarness(options: { modules?: readonly ModuleRegistra
       // typed late: the option arrives with Phase 4's platform job
       ...((appOptions.fileStorage === undefined ? {} : { fileStorage: appOptions.fileStorage }) as object),
     });
-    const app = createApiApp({ config, logger: appLogger, db, auth: appAuth, registries });
+    const app = createApiApp({
+      config,
+      logger: appLogger,
+      db,
+      auth: appAuth,
+      registries,
+      ...(appOptions.portalRequestClock === undefined ? {} : { portalRequestClock: appOptions.portalRequestClock }),
+    });
     return { app, config, registries, logger: appLogger };
   }
 

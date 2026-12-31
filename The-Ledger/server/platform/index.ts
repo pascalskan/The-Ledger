@@ -77,8 +77,10 @@ export type {
 export type { PortBinding, PortToken, Ports } from "./registry/ports";
 export type { WorkerTask, WorkerTaskJob } from "./tasks/types";
 export { bind, definePort } from "./registry/ports";
-export { tenantStatusPort, userAuthorityPort } from "./registry/platform-ports";
+export { portalAuthorityPort, tenantStatusPort, userAuthorityPort } from "./registry/platform-ports";
 export type {
+  PortalAuthority,
+  PortalAuthorityPort,
   TenantStatus,
   TenantStatusAndVersion,
   TenantStatusPort,
@@ -95,7 +97,10 @@ export type {
   Capability,
   EmailCapability,
   EmailMessage,
+  PortalAccessTokenClaims,
+  PortalAuthCapability,
   SealedSecret,
+  VerifiedPortalAccount,
   VerifiedUser,
 } from "./registry/capabilities";
 
@@ -106,5 +111,12 @@ export type { Logger } from "pino";
 export { ServiceBusyError } from "./errors/platform-errors";
 export type { Passwords, PasswordTurn } from "./registry/capabilities";
 
-// PA2-04: the refresh cookie (Phase 0 §4.11.4).
-export { clearRefreshCookie, readRefreshCookie, setRefreshCookie } from "./http/refresh-cookie";
+// PA2-04 and PA6a-04: the two refresh cookies, staff and portal (Phase 0 §4.11.4).
+export {
+  clearPortalRefreshCookie,
+  clearRefreshCookie,
+  readPortalRefreshCookie,
+  readRefreshCookie,
+  setPortalRefreshCookie,
+  setRefreshCookie,
+} from "./http/refresh-cookie";

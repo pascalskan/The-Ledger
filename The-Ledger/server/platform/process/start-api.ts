@@ -117,6 +117,7 @@ export async function startApi(options: StartApiOptions): Promise<RunningApi | u
         nodeEnv: config.nodeEnv,
         defaultLockTimeoutMs: config.apiLockTimeoutMs,
         tokenKeys: auth.platform,
+        portalTokenKey: auth.portal,
         twoFactorKeys: config.twoFactorKeys,
         ...(config.passwordThreads === undefined ? {} : { passwordThreads: config.passwordThreads }),
         ...(options.passwordThreadOptions === undefined ? {} : { passwordThreadOptions: options.passwordThreadOptions }),
