@@ -1,7 +1,6 @@
 /**
  * PHASE-6a-client-portal.md §9: G6a-19, G6a-20, G6a-22, G6a-26 and G6a-30 as far as the staff routes go (§5.3, §6.2),
- * with G6a-23 for the request commands. The portal's submit route is not mounted yet: its rows are `todo`, and requests
- * are written by `seedRequest`.
+ * with G6a-23 for the request commands. Requests are written by `seedRequest`; what a client sends is in `g6a-21`.
  */
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -499,8 +498,3 @@ describe('G6a-30: the request routes as a worker and as a manager of nothing her
   });
 });
 
-describe('what waits for the portal\'s submit route', () => {
-  it.todo('G6a-19: the same request key with other content is 409 ID_IN_USE; with the same content 200 and nothing new');
-  it.todo('G6a-19: the 21st request of a client in a day and the 101st open one are 429; an emergency with no company phone is 422');
-  it.todo('G6a-20 and G6a-21: every type submitted; no row of review, financial or operational changes');
-});

@@ -369,12 +369,18 @@ describe('UC6a-01 to UC6a-05 and G6a-23: what each command does, records and ann
     expect((await setPassword(gate, lastPortalToken(gate.email, account.email), NEW_PASSWORD)).status).toBe(204);
   });
 
-  // Plan and code differ: the 429 is thrown inside the unit, so the sessions and the password survive. Told to be changing.
-  it.fails('reset password within 5 minutes of the invitation: still 429, and the access is ended all the same', async () => {
-    const account = await activate(gate, await client());
+  it('reset password over the link limit: 429, and the password is cleared and every session ended all the same', async () => {
+    const c = await client();
+    const account = await activate(gate, c);
     const session = await signInPortal(gate, account);
+    const [entry, ...more] = await added(account.accountId, () => staff(gate, 'post', url(account.accountId, '/reset-password'), ceo), 429);
+    expect(more).toEqual([]);
+    expect(entry).toMatchObject({ entry_type: 'client_portal_link_requested', previous_value: { status: 'active' }, new_value: { status: 'invited' }, ...byCeo(c.clientId) });
+    expectCode(await who(gate, session.accessToken), 401, 'UNAUTHENTICATED');
+    expectCode(await refresh(gate, session.cookie), 401, 'UNAUTHENTICATED');
+    expectCode(await login(gate, account.email), 401, 'INVALID_CREDENTIALS');
+    expect((await staff(gate, 'get', url(account.accountId), ceo)).body.data.status).toBe('invited');
     expectCode(await staff(gate, 'post', url(account.accountId, '/reset-password'), ceo), 429, 'TOO_MANY_ATTEMPTS');
-    expect((await who(gate, session.accessToken)).status).toBe(401);
   });
 
   it('end all sessions: each dead, the password still works, one entry with the count; with none, nothing written', async () => {
