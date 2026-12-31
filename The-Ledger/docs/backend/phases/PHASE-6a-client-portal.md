@@ -1,10 +1,10 @@
 # THE LEDGER — PHASE 6a SPECIFICATION: CLIENT PORTAL MODULE
 
-Version: 0.2 — December 31, 2026 (PM rulings after reviews A and B, and on late e-mail links)
+Version: 0.3 — December 31, 2026 (PM rulings after reviews A, B and C)
 Status: DRAFT for the owner. Nothing is built before the questions of §12 are answered and the plan is approved
 Author: backend architect
 Branch: `agent/backend-architect/phase-6a-spec`, cut from `backend` at `16cbd565`
-Depends on: Phases 0 to 5 and 6.1 to 6.3, built and tested, and the branch `agent/backend-platform-engineer/email-and-clock` (D-55, D-57), not yet merged. Next free migration: 0071.
+Depends on: Phases 0 to 5 and 6.1 to 6.3, built and tested, and the branch `agent/backend-platform-engineer/email-and-clock` (D-55, D-57), not yet merged. Next free migration: 0071. D-55 and D-57 are built on that branch only.
 
 **Who is who.** "CEO" and "manager" (PM) are people at the company that uses The Ledger. A "client" is that company's customer; a "portal user" is the person signing in for a client. "The owner" owns The Ledger.
 
@@ -14,7 +14,7 @@ Depends on: Phases 0 to 5 and 6.1 to 6.3, built and tested, and the branch `agen
 
 ### 1.1 Parts
 
-Each part is built, reviewed and gated on its own. **Jobs P2 and I0 (§11.1), the e-mail budget and the slow retry of links, protect the staff sign-in that exists today: they are built and merged first, on their own, with nothing of the portal.**
+Each part is built, reviewed and gated on its own. **Jobs P2 and I0 (§11.1), the e-mail budget and waiting links, protect the staff sign-in that exists today: they are built and merged first, on their own, with nothing of the portal.**
 
 | Part | Contents | If left for later |
 |---|---|---|
@@ -22,7 +22,7 @@ Each part is built, reviewed and gated on its own. **Jobs P2 and I0 (§11.1), th
 | 6a.2 | Client requests | Clients keep ringing and writing |
 | 6a.3 | Sharing approved reports (text, then photos) | No documents in the portal |
 | 6a.3u | Uploading certificates, method statements and risk assessments, then sharing them | Little loss at first; document requests are answered outside the portal |
-| 6a.4 | Conversations | **Least loss**: a general enquiry does the same job |
+| 6a.4 | Conversations | Least: clients use requests, each answered once |
 
 Order: 6a.1 first; 6a.2 and 6a.3 in either order; 6a.3u after 6a.3; 6a.4 last.
 
@@ -60,7 +60,6 @@ Used: the canonical context; `CLIENT_PORTAL_DOMAIN` 1.1 and `CLIENT_REQUEST_DOMA
 | `deps.auth` and `deps.email` are for `identity` only. `auth` signs **staff** tokens, makes staff contexts and opens two-factor secrets | `platform/registry/capabilities.ts` |
 | E-mail has four message kinds with fixed staff paths; no daily count. A link event is given up after 5 attempts, about 15 seconds | `capabilities.ts`, `email-capability.ts`, `events/outbox-worker.ts` |
 | The refresh cookie's name and path are fixed to `/api/v1/auth/refresh` | `platform/http/refresh-cookie.ts` |
-| D-55 and the Resend transport of D-57 are built on `email-and-clock`, not on this branch | `jwt.ts`, `email/resend-transport.ts` there |
 | Milestones and deliverables **exist** (tables, rules, staff routes), without internal notes; removed rows are marked, not deleted | migrations 0027 to 0030, `operational/domain/job-items.ts` |
 | A client is `active` or `inactive`; there is no archived client | `operational` `clients_status_check` |
 | A job has one `description` and no `source_request_id`; a user has one `display_name` | `operational` and `identity` schemas |
@@ -75,21 +74,16 @@ Used: the canonical context; `CLIENT_PORTAL_DOMAIN` 1.1 and `CLIENT_REQUEST_DOMA
 |---|---|---|
 | C6a-01 | Canonical "15 portal audit types" omits the frozen `client_portal_deactivated` and `client_request_submitted`, and has `client_created_request` for the same act as the latter | The union, with one type for submission: `client_request_submitted` (§8). Money types are registered by the phase that builds those pages |
 | C6a-02 | Portal documents give one 15-minute token and nothing to renew or end it; Phase 2 has rotating refresh, revocable sessions and a per-request check | Phase 2's rules (§4.2). The canonical doctrine of human control needs access that can be ended at once |
-| C6a-03 | Auth document claim `portal_id`; code `sub` | `sub` (Phase 0 §4.3) |
 | C6a-04 | Frozen "temporary password or invitation link"; Phase 2: nobody types another person's password | Link only |
 | C6a-05 | Frozen: PM sees requests "for jobs they are assigned to"; D-25: a PM sees every client, site, job and worker | Frozen stands for requests and conversations: D-25 does not list them (§5.3) |
 | C6a-06 | D-28: a PM has CEO rights on own clients; frozen and roadmap: only the CEO provisions and deactivates | CEO only. A PM can still switch an own client to `inactive`, which closes the portal (§4.3, question 4) |
-| C6a-07 | Frozen "a new job carries `source_request_id`"; `operational` cannot import `portal` and has no column | A link record in `portal`, made by a person (§5 UC6a-15). Same chain, no change to jobs |
-| C6a-08 | Frozen: resolved becomes `closed` "automatically after 7 days"; no automation may act on requests | Worked out when read, as `issueStatusAt` does; no task writes it. A person may close earlier |
-| C6a-09 | Frozen list of audit types has `client_request_escalated`; escalation is worked out when read | Nothing writes it in 6a. Phase 7 writes it when it tells the CEO |
+| C6a-07 | Frozen "a new job carries `source_request_id`"; `operational` cannot import `portal` and has no column | Columns on the request in `portal`, set by a person (UC6a-15). Same chain, no change to jobs |
+| C6a-08 | Frozen: resolved becomes `closed` after 7 days, and escalation is audited; no automation may act on requests | Both are worked out when read; nothing writes them in 6a. A person may close earlier; Phase 7 writes `client_request_escalated` when it tells the CEO |
 | C6a-10 | Infrastructure document "portal-scoped signed URLs"; a link already issued outlives a revocation | Portal links last 60 seconds (PA6a-10) |
-| C6a-11 | Prototype: several accounts per client, per-account permissions, "Pending" | Frozen: one account per client, no permissions |
-| C6a-12 | Prototype: money pages, a Messages section, job timeline, drawing and ZIP documents, restore of a revoked share, routing and escalation shown to the client, "not found" messages that differ | The frozen documents and §10 |
 | C6a-13 | Frozen crew "first name + role"; the backend has neither a first name nor a client-safe role (Phase 3 §1.5) | Staff enter both (§3, `staff_client_names`). Nothing is split or guessed |
-| C6a-14 | Brief: "milestones and deliverables do not exist in Operational yet"; they do | Shown in 6a.1. Cost: one public read and two entries in the field table |
-| C6a-15 | D-38: files are kept as sent, and **only the sender, the job's manager and the CEO** see them. Frozen portal: photos shown if shared. Brief: a shared document is shared as it was | A client sees a photo only if the CEO or that manager shares it, and sees a **copy without metadata** (§4.5). The kept original and who sees it are unchanged. This widens D-38 and is part of question 5 |
+| C6a-15 | D-38: files are kept as sent, and **only the sender, the job's manager and the CEO** see them. Frozen portal: photos shown if shared | A client sees a photo only if the CEO or that manager shares it, and sees a **copy without metadata** (§4.5). This widens D-38 (question 5) |
 
-**Proposed wording changes (not made).** Portal domain: sign-in is by invitation link; a session may be renewed for up to 30 days; "switched off" (`inactive`) client closes the portal; the audit list adds the types of §8. Request domain: the chain to a job is a link record; `closed` after 7 days is read, not written. API architecture: add the staff namespace `/api/v1/client-portal`. Canonical context: 15 portal types become the list of §8. Auth document: claim `sub`, plus `sid`. D-08: its count of portal audit types becomes the list of §8. D-38: add that a client sees a stripped copy of a photo shared with them.
+**Proposed wording changes (not made).** Portal domain: sign-in by invitation link; a session renewable for up to 30 days; an `inactive` client closes the portal; the audit types of §8 (the canonical context and D-08 count them too). Request domain: the job is held on the request; `closed` is read, not written. API architecture: the staff namespace `/api/v1/client-portal`. Auth document: claim `sub`, plus `sid`. D-38: a client sees a stripped copy of a photo shared with them.
 
 ---
 
@@ -101,13 +95,14 @@ New schema `portal`, in `drizzle.config.ts` `schemaFilter`. Every table but `sig
 
 | Table | Columns | Keys, checks |
 |---|---|---|
-| `accounts` | `account_id`, `client_id`, `email` (≤254, normalised as Identity does), `contact_name` (1–100), `status` (`invited`, `active`, `deactivated`), `all_sites boolean` (default true), `link_requested_at?`, `last_login_at?`, `deactivated_at?`, `deactivated_by?`, `created_by`, `created_at`, `updated_at` | Unique `(company_id, client_id)`: one account per client, reactivated, never replaced. Unique `email` across the table. FK client. `status='deactivated'` iff `deactivated_at` and `deactivated_by` set |
+| `accounts` | `account_id`, `client_id`, `email` (≤254, normalised as Identity does), `contact_name` (1–100), `status` (`invited`, `active`, `deactivated`), `all_sites boolean` (default true), `last_login_at?`, `deactivated_at?`, `deactivated_by?`, `created_by`, `created_at`, `updated_at` | Unique `(company_id, client_id)`: one account per client, reactivated, never replaced. `email` unique **among accounts not deactivated**. FK client. `status='deactivated'` iff `deactivated_at` and `deactivated_by` set |
 | `account_sites` | `account_id`, `site_id`, `added_by`, `added_at`, `removed_at?`, `removed_by?` | Unique `(account_id, site_id) WHERE removed_at IS NULL`. The site's client is the account's (trigger). At most 200 live |
 | `credentials` | `account_id`, `password_hash?` (null: no usable password), `changed_at` | One per account. Kept apart so that account reads never select it |
 | `password_tokens` | As `identity.password_tokens`; `purpose` `invitation` or `reset` | Same hashes, lifetimes (72 h, 1 h), one live link per account, used-or-superseded check |
-| `sessions` | As `identity.sessions`: `session_id`, `account_id`, `created_at`, `absolute_expires_at` (+30 days), `lifecycle_version`, `revoked_at?`, `revoked_reason?` | At most 20 live per account |
+| `sessions` | As `identity.sessions`: `session_id`, `account_id`, `created_at`, `absolute_expires_at` (+30 days), `lifecycle_version`, `client_switch_offs integer`, `revoked_at?`, `revoked_reason?` | At most 20 live per account |
 | `refresh_tokens` | As `identity.refresh_tokens` | Unique `token_hash`; one unrotated per session |
 | `sign_in_attempts` | `address_hash`, `purpose` (`sign_in`, `reset`, `invitation`), `failure_count`, `window_started_at`, `blocked_until?` | No company (unknown addresses have none). **Its own table**, so the portal's forms can never block a staff address |
+| `link_waits` | `account_id`, and the columns of §4.6 | Primary key `(company_id, account_id)` |
 
 An address may also be a member of staff's: the stores, tokens and counters are separate, and neither side is told. The same address cannot serve two clients (`409 ADDRESS_IN_USE`, own).
 
@@ -132,12 +127,11 @@ A share is **a copy**: text with its corrections, or a new stored file. Later co
 
 | Table | Columns | Rules |
 |---|---|---|
-| `client_requests` | `request_id` (server-made), `request_key` (made by the client's screen), `client_id`, `account_id`, `type` (the eight codes), `subject` (1–150), `details` (1–2000), `site_id?`, `job_id?`, `status` (`open`, `acknowledged`, `in_progress`, `resolved`, `closed`, `declined`), `submitted_at`, `acknowledged_by?/at?`, `started_by?/at?`, `resolved_by?/at?`, `resolution_note?` (1–2000), `declined_by?/at?`, `decline_reason?` (1–2000), `closed_by?/at?` | Unique `(company_id, client_id, request_key)`, so another client's key answers as a free one. `job_id` set means `site_id` set, both the client's. Resolved or closed iff note and resolver; declined iff reason and decliner; `closed` iff `closed_*` |
-| `request_jobs` | `request_id`, `job_id`, `linked_by`, `linked_at` | Primary key `(company_id, request_id)`; unique `job_id` |
+| `client_requests` | `request_id` (server-made), `request_key` (made by the client's screen), `client_id`, `account_id`, `type` (the eight codes), `subject` (1–150), `details` (1–2000), `site_id?`, `job_id?`, `status` (`open`, `acknowledged`, `in_progress`, `resolved`, `closed`, `declined`), `submitted_at`, `acknowledged_by?/at?`, `started_by?/at?`, `resolved_by?/at?`, `resolution_note?` (1–2000), `declined_by?/at?`, `decline_reason?` (1–2000), `closed_by?/at?`, `resulting_job_id?`, `linked_by?/at?` | Unique `(company_id, client_id, request_key)`, so another client's key answers as a free one. `job_id` set means `site_id` set, both the client's. Resolved or closed iff note and resolver; declined iff reason and decliner; `closed` iff `closed_*`. `resulting_job_id` unique, set once with its `linked_*` |
 | `threads` | `thread_id` (server-made), `thread_key` (client-made), `client_id`, `account_id`, `subject` (1–150), `topic` (`general_enquiry`, `project_question`, `documentation_query`), `site_id?`, `job_id?`, `created_at`, `last_message_at` | Unique `(company_id, client_id, thread_key)`. No status, routing or escalation (frozen) |
 | `messages` | `message_id` (server-made), `message_key` (sender-made), `thread_id`, `account_id?` **xor** `user_id?`, `body` (1–2000), `created_at` | Unique `(company_id, thread_id, message_key)`. Insert only |
 
-There are no internal notes: none are asked for, so there is none to leak (own).
+There are no internal notes (own).
 
 ### 3.5 Triggers, indexes, grants
 
@@ -147,25 +141,23 @@ Triggers (each raises `23514` or `55000`, as Phase 4's):
 - `password_tokens`, `refresh_tokens`, `sessions`: as Identity's (used, superseded, rotated, revoked once).
 - `document_shares`, `share_observations`: nothing changes but `active` to `revoked`, once; observations never.
 - `client_requests`: content never changes (frozen constraint 2); status only along §5.3; a set stamp never changes. A `resolved`, `closed` or `declined` request has a staff id in the matching `*_by`.
-- `messages`, `request_jobs`: no update.
+- `messages`: no update. `uploads`: `storage_key` set once, on completion.
 - One exception everywhere, for erasure (§3.6): a free-text column may become exactly `[erased]`.
 
-Indexes: `accounts (company_id, created_at, account_id)`; `password_tokens (account_id, expires_at)`; `sessions (account_id) WHERE revoked_at IS NULL`; `account_sites (company_id, account_id, site_id)`; `document_shares (company_id, client_id, shared_at, share_id)`, `(company_id, shared_at, share_id)` and `(company_id, job_id)`; `client_requests (company_id, client_id, submitted_at, request_id)`, `(company_id, submitted_at, request_id)`, `(company_id, status, submitted_at, request_id)`, `(company_id, job_id)`, `(company_id, site_id)`; `threads (company_id, client_id, last_message_at, thread_id)`, `(company_id, last_message_at, thread_id)`, `(company_id, job_id)`, `(company_id, site_id)`; `messages (company_id, thread_id, created_at, message_id)`. Every keyset ends in the id.
+Indexes: one for each list's keyset, by company and by client, every one ending in the id; `status`, `job_id` and `site_id` where a list filters or routes on them; `sessions (account_id) WHERE revoked_at IS NULL`; `link_waits (company_id, next_try_at)`.
 
 | Role | Grants in `portal` |
 |---|---|
-| `ledger_app` | `SELECT` all; `INSERT` all; column `UPDATE` only of the columns named mutable above (status, stamps, counters, hashes, erasable text) |
-| `ledger_worker` | `SELECT` `accounts`, `password_tokens`, `sessions`; `INSERT`/`UPDATE` `password_tokens` (sending links); `UPDATE` `sessions.revoked_*` (suspension). Nothing else |
+| `ledger_app` | `SELECT` all; `INSERT` all but `link_waits`; column `UPDATE` only of the columns named mutable above (status, stamps, counters, hashes, erasable text), `link_waits.closed_at` among them |
+| `ledger_worker` | `SELECT` `accounts`, `password_tokens`, `sessions`; `INSERT`/`UPDATE` `password_tokens`; `SELECT`, `INSERT`, `UPDATE` `link_waits`; `UPDATE` `sessions.revoked_*` (suspension). Nothing else |
 
-`portal` gives neither role any right in another schema. The two new columns of §4.1 come with their own modules' grants.
-
-`uploads` changes only once, when `storage_key` is set on completion.
+`portal` gives neither role any right in another schema. The new columns and table of §4.1 come with their own modules' grants.
 
 **One platform table** (PA6a-07), in the existing `intelligence` schema, with no company:
 
 | Table | Columns | Keys, checks | Grants |
 |---|---|---|---|
-| `intelligence.email_daily_counts` | `day date` (UTC), and `integer` columns `code`, `ceo_public`, `staff_person`, `staff_public` (job P2); `portal_person`, `portal_public` (added by job P1) | Primary key `(day)`; each `>= 0`, default 0 | `ledger_app`, `ledger_worker`: `SELECT`, `INSERT`, `UPDATE` |
+| `intelligence.email_daily_counts` | `day date` (UTC), and `integer` columns `code`, `ceo_public`, `person`, `public` | Primary key `(day)`; each `>= 0`, default 0 | `ledger_app`, `ledger_worker`: `SELECT`, `INSERT`, `UPDATE` |
 
 ### 3.6 Personal data and erasure (D-19, D-29; the command is Phase 9's)
 
@@ -189,16 +181,15 @@ Module `server/modules/portal`. It uses the public surfaces of `identity`, `oper
 | PA6a-06 | E-mail: the capability is opened to `portal` with its own kinds, `portal_invitation` and `portal_reset` (words in `linkEmail`, link `<origin>/portal/set-password#token=`). A module can send only its own kinds |
 | PA6a-07 | The daily e-mail budget of §4.6; `EmailRefused` and `EmailDeliveryError` gain `dayLimit` (the Resend transport sets it for `daily_quota_exceeded`, which it now reduces to a plain refusal) |
 | PA6a-08 | Password queue: calls for the portal hold at most 5 places, waiting or working. Above that, `SERVICE_BUSY` |
-| PA6a-09 | A request limit per portal account, in the process: 60 a minute, 1,000 a day; `429 RATE_LIMITED` |
+| PA6a-09 | A request limit per portal account, in the process: 60 a minute; `429 RATE_LIMITED` |
 | PA6a-10 | `FileStorage`: a copy that removes photo metadata (§4.5), and a download link with a shorter life (the portal asks for 60 s). The Phase 9 adapter must keep both |
-| PA6a-11 | An event type may be registered with a retry rule: **attempt, `occurredAt` and error in; next time or "give up" out**. The outbox worker uses it in place of 5 attempts, and so does stale-lock recovery, row by row, with no error. `PasswordLinkRequested` and `PortalPasswordLinkRequested` have one |
 
 **In other modules.**
 
 | Module | Change |
 |---|---|
-| `identity` | Its index exports, for application code only (Phase 0 import rule 3 keeps them out of `domain/`): password rules, address normalisation, secret token, sensitive wrapper, link and attempt figures, refresh judgement. `portal` writes none of these again. They are plain functions and value types, not Identity's records, so import rule 7 holds. The platform is not made their owner, because Identity's `domain/` uses them and may not import platform code (rule 3). For §4.6: column `users.link_requested_at` (set in the unit that records a link event), `linkWaitingSince` in its user answers, the worker's read of `password_tokens.created_at` and `used_at` where not yet granted, the asker and recipient's role on each link message, and the day-spent answer |
-| `operational` | Public reads, each filtering in SQL: client name, status and `inactivated_at`; sites of a client (ids optional, paged); jobs of a client for a **set** of sites and a set of statuses, paged, and one job; job counts by status and the next jobs, for the dashboard; the sites a manager manages (`listManagedJobIds` exists); current crew (assignments not removed) of up to 200 jobs; milestones and deliverables not removed. One column, `clients.inactivated_at`, set when a client becomes `inactive`; the unique key of §3.3 |
+| `identity` | Its index exports, for application code only (Phase 0 import rule 3 keeps them out of `domain/`): password rules, address normalisation, secret token, sensitive wrapper, link and attempt figures, refresh judgement. These are plain functions and types, so rule 7 holds; rule 3 stops the platform owning them. For §4.6: table `link_waits` (and `sort`: `password` or `set_up`; primary key `(company_id, user_id, sort)`; `ledger_worker` `SELECT`, `INSERT`, `UPDATE`; `ledger_app` `SELECT`, `UPDATE (closed_at)`), the task `identity.sendWaitingLinks`, `linkWaitingSince` in its user answers, the asker and recipient's role on each link message, and the day-spent answer |
+| `operational` | Public reads, each filtering in SQL: client name, status and `switch_offs`; sites of a client (ids optional, paged); jobs of a client for a **set** of sites and a set of statuses, paged, and one job; job counts by status and the next jobs, for the dashboard; the sites a manager manages (`listManagedJobIds` exists); current crew (assignments not removed) of up to 200 jobs; milestones and deliverables not removed. One column, `clients.switch_offs integer`, raised each time a client becomes `inactive`; the unique key of §3.3 |
 | `review_centre` | Public reads: approved reports of a job; one approved report with its corrections applied and its last correction number, **from one statement**; one arrived photo of an approved report; last correction numbers of up to 200 reports. **Nothing of a pending, rejected or withdrawn item** |
 | `tenant` | A public read of the company's name, contact e-mail and phone |
 
@@ -206,10 +197,10 @@ Module `server/modules/portal`. It uses the public surfaces of `identity`, `oper
 
 Phase 2 §4.4 to §4.7 apply to portal accounts, with these differences only:
 
-- One step: e-mail and password, then a session. No second step (question 1). No re-entry of the password inside a session.
+- One step: e-mail and password, then a session. As Identity's `sign-in.ts`, the hash is compared with no lock held, then **checked unchanged under the account lock** before a session is made. The client's `status` and `switch_offs` are read in one statement, and the session stores that value. No second step (question 1). No re-entry of the password inside a session.
 - Access token: the portal token (HS256, `aud ledger-portal`, 15 minutes) with `sid`. Refresh: 7 days, 30 days at most, the reuse rule, 20 live sessions, cookie of PA6a-04. Every `/portal/v1/auth` route checks `Origin`.
 - One `401 INVALID_CREDENTIALS` for an unknown address, a wrong password, an invited or deactivated account and a client that is `inactive`. A suspended company is named only after a right password.
-- Links are asked for by the CEO (invitation) or by a signed-out person (reset), recorded as an event and sent by the worker. The reset answer is the same whatever the address. While an account is `invited`, every link is an invitation. While the client is `inactive`, none is asked for and none sets a password; one already waiting may still arrive, and does nothing. The worker gains no right in `operational`.
+- Links are asked for by the CEO (invitation) or by a signed-out person (reset), recorded as an event and sent by the worker. The reset answer is the same whatever the address. While an account is `invited`, every link is an invitation. While the client is `inactive`, none is asked for and none sets a password; one already waiting may still arrive (the worker cannot see the client), and does nothing. The worker gains no right in `operational`.
 - A CEO who puts an address of their own on an account can sign in as the client, and the audit says `client`. The account change is audited under the CEO's name.
 - The Phase 9 lock-out obligation covers the portal too.
 
@@ -218,23 +209,23 @@ Phase 2 §4.4 to §4.7 apply to portal accounts, with these differences only:
 | Cause | What happens | When it bites |
 |---|---|---|
 | Account deactivated | Sessions and links revoked in the same unit | Next request |
-| Client set `inactive` (CEO, or its PM) | Nothing is written to the account. The check, sign-in, refresh and set-by-link read the client each time; a session made before `inactivated_at` never works again | Next request. Active again: the password works, old sessions do not (question 4) |
+| Client set `inactive` (CEO, or its PM) | Nothing is written to the account. The check, sign-in, refresh and set-by-link read the client each time; a session works only while its `client_switch_offs` **equals** the client's `switch_offs` | Next request. Active again: the password works, old sessions never do (question 4) |
 | Company suspended or terminated | The tenant check refuses at once; a subscriber revokes sessions of an older lifecycle version; reactivation restores none | Next request |
-| Address changed, password set or reset, reuse of a rotated token | Sessions revoked (all, all, that one) | Next request |
+| Address changed, password reset or set, reactivation, reuse of a rotated token | Sessions revoked (the last: that one); the first two and reactivation also revoke the live links, in the same unit | Next request |
 | Scope narrowed | Nothing revoked: scope is read on every request | Next request |
 | A download link already issued | Cannot be recalled | Within 60 seconds |
 
-The check refuses with what staff's ended session answers (`user-authority-check.ts`: `401`, not authenticated, invalid token); a suspended company as today. **A contact who has left is dealt with by deactivating the account or changing its address; `inactive` is not the tool for that.**
+The check refuses with what staff's ended session answers (`user-authority-check.ts`: `401`, not authenticated, invalid token); a suspended company as today. **A contact who has left is dealt with by deactivating the account or changing its address; `inactive` is not the tool for that.** A new contact on an account sees the client's earlier requests, messages and documents.
 
 ### 4.4 What a client may see
 
-**Scope.** Always the `client_id` of the token, never one sent in a request. A site is **in scope** if it is the client's and, where `all_sites` is false, in the account's list, **whatever its status**. A site is **listed** if it is in scope and `active` or `inactive`. A job is **visible** if its site is in scope and it is `scheduled`, `active`, `pending_closure` or `closed`. A share, request or thread is in scope if it names no site or a site in scope; one tied to a job no longer visible stays, with `job: null`. So an archived site leaves the site list and answers `404` itself, while its jobs, shares, requests and threads stay readable. Anything else answers `404 NOT_FOUND`, **byte for byte as an id that does not exist**, another company's included. All of this is worked out on every read, in SQL, before paging.
+**Scope.** Always the `client_id` of the token, never one sent in a request. A site is **in scope** if it is the client's and, where `all_sites` is false, in the account's list, **whatever its status**. A site is **listed** if it is in scope and `active` or `inactive`. A job is **visible** if its site is in scope and it is `scheduled`, `active`, `pending_closure` or `closed`. A share, request or thread is in scope if it names no site or a site in scope; one tied to a job no longer visible stays, with `job: null`. An archived site itself answers `404`; what belongs to it stays readable. Anything else answers `404 NOT_FOUND`, **byte for byte as an id that does not exist**, another company's included. All of this is worked out on every read, in SQL, before paging.
 
 **The field table.** Every portal answer is built by naming these fields; nothing is made by removing fields from a record. A field not marked "shown" never leaves.
 
 | Thing and field | Source | Shown | Why |
 |---|---|---|---|
-| Company name, contact e-mail, phone | `tenant` | Yes | Who to ring |
+| Company name, contact e-mail, phone; `emergencyAvailable` | `tenant` | Yes | Who to ring |
 | Account: `email`, `contactName`; client `name` | `accounts`, `operational` | Yes | Their own |
 | Client e-mail, phone, billing address, payment terms | `operational` | No | Commercial or unneeded |
 | Site: `siteId`, `name`, address (4 parts), `siteType`, `status` | `operational` | Yes | Frozen |
@@ -242,7 +233,7 @@ The check refuses with what staff's ended session answers (`user-authority-check
 | Site coordinates, contacts, manager, address history | | No | Internal |
 | Job: `jobId`, `title`, `site {siteId, name}`, `scheduledDate`, `scheduledEndDate`, `status` | `operational` | Yes | Frozen. The end date belongs to the schedule (own) |
 | Job `summary` | `job_summaries` | Yes, or `null` | Frozen "summary" |
-| Job `managerName` | the PM's `display_name` | Yes | Frozen "PM name" |
+| Job `managerName` | the PM's `display_name` | Yes; `null` if that person is deactivated or no longer a manager | Frozen "PM name" |
 | Job `description`, closure notes, cancellation reason, internal ids | | No | Internal |
 | Crew: `name`, `role`, `onSite` (only for `scheduled` and `active` jobs) | `staff_client_names` for the current assignees; `onSite` = an open shift on the job | Yes; `name` and `role` `null` without an entry | Frozen; question 3 |
 | Surname, display name, contacts, classification, `profile_label`, rate, hours, shift times, user ids | | **Never** | Frozen; canonical |
@@ -252,9 +243,9 @@ The check refuses with what staff's ended session answers (`user-authority-check
 | Share: `shareId`, `title`, `category`, `site`, `job`, `sharedAt`, `contentType`, `sizeBytes` | `document_shares` | Yes | Only `active` shares. Lists carry no report text |
 | In the share detail only: `workSummary`, `observations {type, description}` | `document_shares` | Yes | The detail is audited |
 | Share: who shared, source ids, `correction_no`, storage key, revoked shares | | No | Internal |
-| Request: `requestId`, `type`, `subject`, `details`, `site`, `job`, `status`, `submittedAt`, `resolutionNote`, `declineReason`, `resolvedAt`, `declinedAt` | `client_requests` | Yes | Frozen |
+| Request: `requestId`, `type`, `subject`, `site`, `job`, `status`, `submittedAt`, `resolutionNote`, `declineReason`, `resolvedAt`, `declinedAt`; `details` in the detail only | `client_requests` | Yes | Frozen |
 | Request routing, escalation, who acted, linked job | | No | Frozen |
-| Thread and message: `subject`, `topic`, `site`, `job`, `body`, `from` (`client` or `company`), `senderName`, `createdAt` | `threads`, `messages`; staff `display_name` | Yes | Only CEOs and PMs write |
+| Thread and message: `subject`, `topic`, `site`, `job`, `body`, `from` (`client` or `company`), `senderName`, `createdAt` | `threads`, `messages`; `senderName`: the client's name, or the staff `display_name` | Yes | Only CEOs and PMs write |
 | Money of any kind; unapproved, rejected or withdrawn work; reasons for rejection; issues; expenses; timesheets; review comments; audit entries; sync state; stock and equipment | | **Never** | D-07; canonical |
 
 Text written by staff (titles, summaries, notes) is shown as written and could itself name an amount or a person; the screen that writes it says that the client reads it (Track F).
@@ -263,37 +254,39 @@ Text written by staff (titles, summaries, notes) is shown as written and could i
 
 - **Who:** the CEO, or the PM who manages the job now; for a site document, the site's PM. Their act is the approval to show it. The server takes client, site and job **from the source** (report, photo or upload), never from the request.
 - **`report_summary`:** an **approved** report of a visible-status job. The sharer previews it and names the correction number seen; if it is no longer the last, `409 CONTENT_CHANGED`: look again. The summary and the observations chosen (none, some or all) are copied with every correction applied (Phase 4 §4.16a). The staff list marks a share `correctedSince` when the report has a later correction; the client is told nothing until staff share again.
-- **`report_photo`:** one arrived photo of an approved report, **copied to a new key without metadata**: only what is needed to draw the picture is kept. JPEG: a **new** JFIF header without a thumbnail, the frame, table, restart, scan and Adobe segments, and, where the original had an orientation, a new EXIF segment holding that one tag. PNG: `IHDR`, `PLTE`, `IDAT`, `IEND`, `tRNS`, `gAMA`, `cHRM`, `sRGB`, `pHYs`, `sBIT`, `bKGD`. Everything else goes, the colour profile and what follows the end of the picture included (the video of a "motion photo"), so **some photos look slightly duller**. A file that cannot be parsed is refused (`422 NOT_SHAREABLE`). The original is not touched (D-38). What is visible **in** the picture is the sharer's to check.
+- **`report_photo`:** one arrived photo of an approved report, **copied to a new key without metadata**: only what is needed to draw the picture is kept. **Every kept segment and chunk is rebuilt, or its length checked against its content**, so nothing rides along inside one. JPEG: the frame, table, restart, scan and Adobe segments; a **new** JFIF header without a thumbnail, only where there is no Adobe segment; and, where the original had an orientation, a new EXIF segment holding that one tag. PNG: `IHDR`, `PLTE`, `IDAT`, `IEND`, `tRNS`, `gAMA`, `cHRM`, `sRGB`, `pHYs`, `sBIT`, `bKGD`. Everything else goes, the colour profile and what follows the end of the picture included (the video of a "motion photo"), so **some photos look slightly duller**. A file that cannot be parsed is refused (`422 NOT_SHAREABLE`). The original is not touched (D-38). What is visible **in** the picture is the sharer's to check.
 - **`file`** (6a.3u): an upload by the CEO or that PM, checked as Phase 4's files; pictures are stripped as above; a PDF is shared as it is, author name and all, and the screen says so.
 - **Never:** receipts, expense or issue photos, anything not approved.
 - **Download:** the share is `active` and in scope; a 60-second link; audited. **Revoke** sets `revoked`, keeps the row and file, and is final; sharing again makes a new share.
 
-### 4.6 E-mail budget and late links (D-57)
+### 4.6 E-mail budget and waiting links (D-57)
 
 100 messages a day cover the whole Resend account, sign-in codes included. **The portal adds** one for each invitation, resend or address change and one for each reset; signing in adds none. **The risk**, true of Identity today: public forms send e-mail, five a day per address, so 20 known addresses would use all 100 and no worker could sign in.
 
-**The budget** (platform, for both modules). A unit is reserved **before** the provider is called, by **one conditional upsert** on the day's row: PostgreSQL locks the row and tests the condition on its latest version, so no older snapshot decides and no other lock is needed. The counter has **its own one-connection pool** in each process (the worker's three connections may all be held during sends): one committed statement that holds nothing else and waits for nothing. A unit is **given back**, to the day it was reserved on, only if one was reserved and the service surely refused (`EmailDeliveryError.refused`). It is kept when the outcome is unknown, a time-out included: a long outage can use up an allowance for that day (accepted).
+**The budget** (platform). A unit is reserved **before** the provider is called, by **one conditional upsert** on the day's row, so the condition is tested on its latest version. The counter has **its own one-connection pool**, made and closed by the two entry points: one committed statement that holds nothing else and waits for nothing. A unit is **given back**, to the day it was reserved on, only if one was reserved and the service surely refused (`EmailDeliveryError.refused`); an unknown outcome keeps it.
 
-Settings and defaults: total `T` 90 (instances sharing one Resend account get shares adding to under 100); kept for signing in `R` 50; kept for CEOs' own resets `C` 5; staff public `S` 10; portal `P` 20, of which public `Q` 10. Every class also needs the day's total under `T`.
+Settings: total `T` 90 (instances sharing one Resend account get shares adding to under 100); kept for signing in `R` 50; kept for CEOs' own resets `C` 5; public `S` 10. Every class also needs the day's total under `T`.
 
 | Column | Counts | Also needs |
 |---|---|---|
 | `code` | Sign-in codes; authenticator set-up links | — |
 | `ceo_public` | Public resets addressed to a CEO | own < `C`; all but `code` < `T−R` |
-| `staff_person` | Staff links asked by a signed-in person or the operator | all but `code` and `ceo_public` < `T−R−C` |
-| `staff_public` | Other staff links asked while signed out | as `staff_person`, and own < `S` |
-| `portal_person` | Portal links asked by the CEO | as `staff_person`, and both portal columns < `P` |
-| `portal_public` | Portal links asked while signed out | as `portal_person`, and own < `Q` |
+| `person` | Links asked by a signed-in person or the operator, staff or portal | all but `code` and `ceo_public` < `T−R−C` |
+| `public` | Other links asked while signed out, staff or portal | as `person`, and own < `S` |
 
-Every setting is at least 1, `R + C < T`, `S ≤ T−R−C`, and with the portal `Q ≤ P ≤ T−R−C` and `S + Q ≤ T−R−C`, else the start stops with a `ConfigError`. **P2 has no portal column, setting or condition; P1 adds them.** So 50 messages always stay for signing in, and an outsider can use at most 25, five of which go to a CEO's own mailbox.
+Every setting is at least 1, `R + C < T` and `S ≤ T−R−C`, else the start stops with a `ConfigError`. So 50 always stay for signing in, and **an outsider can use at most 15**: 10, and 5 that go to a CEO's own mailbox. A flood of either public form can stop the other's resets for a day.
 
-- **A CEO's own reset:** `C` protects it from requests for other people's addresses, not from a day's total used up by codes, nor from five requests for that CEO's own address. Units are kept rather than an operator command because no operator command sends a reset to an active CEO (`resend-invitation` is for the invited; `create-recovery-ceo` makes another account).
-- **Public or person** is read from the event's envelope: public means no actor and purpose `reset`. Identity's payload does not change.
-- A counter error, a busy counter pool and a budget refusal all leave as `EmailDeliveryError(refused)`, and a sign-in challenge ends as today. With `dayLimit` (the day's budget, or Resend's daily quota) Identity answers `503 EMAIL_UNAVAILABLE` saying that no more codes can be sent today, `Retry-After` to midnight UTC, not 60 seconds.
+- **A CEO's own reset:** `C` protects it from requests for other people's addresses, not from codes using up the day, nor from five requests for that CEO's own address. No operator command sends a reset to an active CEO, hence kept units.
+- **Public or person:** public means the event has no actor and its purpose is `reset`.
+- A counter error, a busy counter pool and a budget refusal leave as `EmailDeliveryError(refused)`, and a sign-in challenge ends as today. With `dayLimit` Identity answers `503 EMAIL_UNAVAILABLE`, saying that no more codes can be sent today, `Retry-After` to midnight UTC.
 
-**Late links** (the retry rule of PA6a-11). Retried after 1, 5 and 15 minutes, then hourly; after `dayLimit`, not before 00:05 UTC. Given up (dead-lettered, logged) once the next time would be more than 48 hours after an invitation was asked for, or 1 hour after a reset or set-up link: **a reset held back by `dayLimit` is normally given up**, and in practice only invitations reach the next day. The token is made when it is sent, so a late link has its full life. An event is dropped, unsent, only if a link of its sort (password, or set-up) has been made since it was asked for, a password link has been used since, the person is deactivated or no longer qualifies, or the company is not active. A request alone cancels nothing, so a stranger's cannot cancel a CEO's invitation. A waiting row is not claimed, so it delays nothing. After a send fails as unreachable or unknown, link subscribers fail at once for 60 seconds, **before reserving a unit**, so an outage costs the queue one slow send a minute.
+**Waiting links.** The outbox does not change: a link event is tried once, at once, and is then finished. **Only** if the send fails as `EmailDeliveryError` does the subscriber write, in its own unit, one row in `identity.link_waits` or `portal.link_waits` (any other error keeps today's event retries). Columns: `asked_at` (the newest request's), `by_person` (asked by a signed-in person or the operator; it decides the budget class of a retry), `attempts integer`, `next_try_at?` (null: no longer tried), `leased_until?`, `closed_at?`. A newer request starts the tries again but never turns `by_person` off while the row is open; **reopening a closed row resets every column**.
 
-**What the CEO sees.** `linkWaitingSince` on a user, and on a portal account, is `link_requested_at` while no link token has been made or used since: held back, still failing or given up. It ends when a link is sent or a password set, and is `null` for a deactivated person.
+- **The task** (`<module>.sendWaitingLinks`, `server/platform/tasks`, every minute, a company at a time) takes at most three due rows. An unreachable or unknown answer **stops the run**, so an outage costs one slow send; a refusal (a cap, a bad address) reschedules that row and goes on. It reads status, address and kind of link **when it sends**.
+- **Lease,** as `accounting.send`: one unit takes a row `FOR NO KEY UPDATE SKIP LOCKED` and sets `leased_until` two minutes ahead; the send is outside any unit; a second unit locks the row and writes (token stored and row closed, or next try) **only if it is still open with the `leased_until` this worker set**. So two workers never send the same row, and a link made or a password set meanwhile is not superseded. **A worker that dies between send and store** leaves a dead link in the mailbox; when the lease passes the row is sent again, costing one more unit.
+- **Next try** after 1, 5, 15 minutes, then hourly; after `dayLimit`, after midnight UTC. No longer tried after 48 hours (invitation) or 1 hour (reset, set-up), so a reset held by a spent day is normally lost.
+- **Closed** when a link of its sort is made, a password is set, or the person no longer qualifies. Storing a token checks that the address is still the one it was sent to, as `delivery.ts` does.
+- **What the CEO sees:** `linkWaitingSince`, the `asked_at` of an open password row of an `invited` person. An unsent invitation stays visible; an unsent public reset does not.
 
 ### 4.7 Other limits
 
@@ -317,8 +310,8 @@ One unit each: authority, locks, read, check, write, audit, event. A repeat that
 | UC6a-01 | Provision: `clientId`, `email`, `contactName`, `siteIds` or all. Account `invited`, link event | CEO | Client `active` (`422 CLIENT_INACTIVE`); `409 CLIENT_HAS_ACCOUNT`, `409 ADDRESS_IN_USE`; sites of the client (`404`) |
 | UC6a-02 | Change `contactName` or `email`. A new address revokes sessions and links, clears the password, returns to `invited`, sends a link. It never reactivates | CEO | As above; `409 ACCOUNT_DEACTIVATED` |
 | UC6a-03 | Set site scope | CEO | |
-| UC6a-04 | Deactivate / reactivate, which asks for the address again (`invited`, password cleared, link sent) | CEO | `409 ADDRESS_IN_USE` |
-| UC6a-05 | Send an invitation again / **reset password** (clears it, ends sessions, `invited`, link) / end all sessions | CEO | Account not `deactivated` (`409 ACCOUNT_DEACTIVATED`); Phase 2's link limits |
+| UC6a-04 | Deactivate / reactivate, which asks for the address again (`invited`, password cleared, old links revoked, new link sent) | CEO | `409 ADDRESS_IN_USE` |
+| UC6a-05 | Send an invitation again / **reset password** (clears it, revokes sessions and links, `invited`, new link) / end all sessions | CEO | Account not `deactivated` (`409 ACCOUNT_DEACTIVATED`); Phase 2's link limits |
 | UC6a-06 | Write a job summary | CEO; the job's PM | Any job status |
 | UC6a-07 | Set a crew member's client-facing name and role | CEO for any worker; a PM only for workers now on a job they manage | The user is a worker; `403` |
 | UC6a-08 | Upload; share; revoke (6a.3) | §4.5 | `422 NOT_SHAREABLE`; `409 CONTENT_CHANGED` |
@@ -328,13 +321,13 @@ One unit each: authority, locks, read, check, write, audit, event. A repeat that
 | UC | Command | Checks |
 |---|---|---|
 | UC6a-09 | Sign in, refresh, sign out, ask for a reset, set a password by link | §4.2 |
-| UC6a-10 | Submit a request: `requestKey`, `type`, `subject`, `details`, `siteId?`, `jobId?` | A named job is visible and gives the site, archived or not (a different `siteId` is `404`); a site named alone is listed. Same key and content: `200`; else `409 ID_IN_USE`. `429` |
+| UC6a-10 | Submit a request: `requestKey`, `type`, `subject`, `details`, `siteId?`, `jobId?` | A named job is visible and gives the site, archived or not (a different `siteId` is `404`); a site named alone is listed. Same key and content: `200`; else `409 ID_IN_USE`. `emergency` only with a company contact phone (`422 EMERGENCY_UNAVAILABLE`). `429` |
 | UC6a-11 | Start a thread; send a message | As above; the thread in scope |
 | UC6a-12 | Read (§6), download | Scope |
 
 ### 5.3 Staff, requests and conversations
 
-**Routing is worked out on each read:** the request's job's manager; with no job, the site's manager; with neither, the CEO. The CEO sees all; a PM sees and acts on those routed to them now; a worker nothing.
+**One routing rule, for requests and threads, worked out on each read:** the job's manager; with no job, the site's manager; else, or if that person is deactivated or no longer a manager, the CEO. The CEO sees all; a PM sees and acts on those routed to them now; a worker nothing.
 
 **Steps** (all by a person; a system context is refused): `open → acknowledged → in_progress`; `acknowledged` or `in_progress` `→ resolved` (note required); `open`, `acknowledged` or `in_progress` `→ declined` (reason required); `resolved → closed`. A declined request is never reopened. Read as `closed` seven days after `resolved_at`. Note and reason are shown to the client.
 
@@ -343,10 +336,10 @@ One unit each: authority, locks, read, check, write, audit, event. A repeat that
 | UC | Command | Who |
 |---|---|---|
 | UC6a-13 | Acknowledge, start, resolve, decline, close | CEO; the routed PM. `409 STEP_NOT_ALLOWED` |
-| UC6a-14 | Reply in a thread | CEO; the PM of the thread's job or site |
-| UC6a-15 | Link a job to an `additional_service` or `emergency` request. The job is made first, by a person, on the normal route | CEO; the routed PM, who also manages the job. Same client, same site when the request names one; `409 ALREADY_LINKED` |
+| UC6a-14 | Reply in a thread | CEO; the routed PM |
+| UC6a-15 | Link a job to an `additional_service` or `emergency` request (`resulting_job_id`). The job is made first, by a person, on the normal route | CEO; the routed PM, who also manages the job. Same client, same site when the request names one; `409 ALREADY_LINKED` |
 
-A request creates and changes nothing outside `portal`, and nothing about it enters the Review Centre. A `site_access` request changes a site only when a person edits the site. A `document_request` is answered by sharing and then resolving.
+A request creates and changes nothing outside `portal`, and nothing about it enters the Review Centre.
 
 ### 5.4 Races and lock order
 
@@ -355,9 +348,9 @@ Order: the acting staff user (`lockAndConfirm`) → Operational rows, through it
 | Race | Settled by |
 |---|---|
 | Deactivate vs sign-in, refresh, submit, message; counts (requests, threads, sessions) | Each locks the account `FOR NO KEY UPDATE`, as Identity's `lockUsers`, then confirms `active` and a live session |
-| Two provisions | The unique keys |
+| Two provisions; two answers to one request | The unique keys; the request row locked, and the second finds the new status |
 | PM removed from a job or site vs their answer or share | `lockJobForSubmission` then `isJobManager`; `lockSiteForUse` for a site |
-| Two answers to one request | The request row locked; the second finds the new status |
+| Two workers, one waiting link | The row lease of §4.6 |
 | Correction vs share | The share stores the correction number it read; a later one shows as `correctedSince` |
 | Job cancelled, site archived, scope narrowed, client switched off vs a read or submit | No lock: visibility is recomputed on the next read. A request that just beat a switch-off stays and staff see it |
 | Revoke vs download | The download reads the share in its unit; a link made just before lives 60 s |
@@ -374,30 +367,30 @@ Shapes name the fields of §4.4; lists are the platform's `{ data, pagination }`
 |---|---|
 | `POST /auth/login`*, `/auth/refresh`*, `/auth/refresh/logout`* | `{ accessToken }` and the cookie; logout `204` |
 | `POST /auth/password-reset`* `{email}`; `POST /auth/password`* `{token, password}` | `202` always; `204` |
-| `GET /me` | company name, contact; client name; account |
+| `GET /me` | company name, contact, `emergencyAvailable`; client name; account |
 | `GET /dashboard` | counts of sites, jobs by status and open requests; next 5 jobs; latest 5 documents |
 | `GET /sites`, `/sites/:siteId` | Site |
 | `GET /jobs?siteId&status`, `/jobs/:jobId` | Job summary in the list; with crew, milestones, deliverables in the detail |
-| `GET /documents?siteId&jobId`, `/documents/:shareId`; `POST /documents/:shareId/download` | Share; `{ url, expiresAt }` |
-| `GET /requests`, `/requests/:requestId`; `POST /requests` | Request; `201` |
-| `GET /threads`, `/threads/:threadId`; `POST /threads`; `POST /threads/:threadId/messages` | Thread, with its messages as a page; `201` |
+| `GET /documents?siteId&jobId&category`, `/documents/:shareId`; `POST /documents/:shareId/download` | Share; `{ url, expiresAt }` |
+| `GET /requests?jobId`, `/requests/:requestId`; `POST /requests` | Request; `201` |
+| `GET /threads?jobId`, `/threads/:threadId`; `POST /threads`; `POST /threads/:threadId/messages` | Thread, with its messages as a page; `201` |
 
 ### 6.2 `/api/v1` (staff token)
 
 | Method and path | UC |
 |---|---|
-| `GET, POST /client-portal/accounts`; `GET, PATCH …/:accountId`; `PUT …/:accountId/sites`; `POST …/:accountId/deactivate`, `/reactivate`, `/send-link`, `/end-sessions` | 01 to 05 (CEO only, reads included) |
+| `GET, POST /client-portal/accounts`; `GET, PATCH …/:accountId`; `PUT …/:accountId/sites`; `POST …/:accountId/deactivate`, `/reactivate`, `/send-link`, `/reset-password`, `/end-sessions` | 01 to 05 (CEO only, reads included) |
 | `GET, PUT /client-portal/job-summaries/:jobId` | 06 |
 | `GET /client-portal/crew-names`; `PUT …/:userId` | 07 |
-| `GET /client-portal/shareable?jobId`; `GET, POST /client-portal/shares`; `POST …/:shareId/revoke`; `POST /client-portal/uploads` (a signed upload link); `POST …/uploads/:uploadId/complete` (checks and keeps the file, as Phase 4's) | 08 (CEO all; PM own) |
+| `GET /client-portal/shareable?jobId&siteId`; `GET, POST /client-portal/shares`; `POST …/:shareId/revoke`; `POST /client-portal/uploads` (a signed upload link); `POST …/uploads/:uploadId/complete` (checks and keeps the file, as Phase 4's) | 08 (CEO all; PM own) |
 | `GET /client-requests?status&escalated`, `…/:requestId`; `POST …/:requestId/acknowledge`, `/start`, `/resolve`, `/decline`, `/close`, `/job` | 13, 15 |
 | `GET /client-requests/threads`, `…/threads/:threadId`; `POST …/threads/:threadId/messages` | 14 |
 
-Staff answers carry ids, names, stamps, routing and `escalated`; never a hash or a token.
+Staff answers carry ids, names, stamps, routing and `escalated` (request lists no `details`); a thread says who wrote last; `shareable` (for a job or a site) says `hasPortalAccess`, whether the client can sign in, and no more about the account. Never a hash or a token.
 
 ### 6.3 Refusals
 
-`400`; `401` `INVALID_CREDENTIALS`, `TOKEN_EXPIRED` and Phase 2's others; `403` (role, origin, suspended company); `404 NOT_FOUND`; `409` `CLIENT_HAS_ACCOUNT`, `ADDRESS_IN_USE`, `ACCOUNT_DEACTIVATED`, `ID_IN_USE`, `STEP_NOT_ALLOWED`, `ALREADY_LINKED`, `CONTENT_CHANGED`; `422` `CLIENT_INACTIVE`, `NOT_SHAREABLE`; `429` `TOO_MANY_ATTEMPTS`, `RATE_LIMITED`; `503 SERVICE_BUSY`. On `/portal/v1`, `403` is never an answer about another client's thing: that is `404`.
+`400`; `401` `INVALID_CREDENTIALS`, `TOKEN_EXPIRED` and Phase 2's others; `403` (role, origin, suspended company); `404 NOT_FOUND`; `409` `CLIENT_HAS_ACCOUNT`, `ADDRESS_IN_USE`, `ACCOUNT_DEACTIVATED`, `ID_IN_USE`, `STEP_NOT_ALLOWED`, `ALREADY_LINKED`, `CONTENT_CHANGED`; `422` `CLIENT_INACTIVE`, `NOT_SHAREABLE`, `EMERGENCY_UNAVAILABLE`; `429` `TOO_MANY_ATTEMPTS`, `RATE_LIMITED`; `503 SERVICE_BUSY`. On `/portal/v1`, `403` is never an answer about another client's thing: that is `404`.
 
 ---
 
@@ -455,14 +448,14 @@ Rows in `server/tests/gate/phase-6a-client-portal/`. **A** attack refused, **G**
 | G6a-09 | Refresh token reused; 21st session; refresh racing deactivation | Session revoked; oldest ended; nothing issued | A, R |
 | G6a-10 | A set-password link used twice, expired, after an address change; a staff link on the portal and the reverse | Refused | A |
 | G6a-11 | Block the portal counters for an address that is also staff; ask staff resets for the portal account | The other side unaffected | A |
-| G6a-12 | Flood both public reset forms with known addresses, two of staff first; then a worker signs in, a CEO invites and a CEO resets their own password | At most 25 sent for the outsider; code, invitation and the CEO's reset are sent | A |
+| G6a-12 | Flood both public reset forms with known addresses, two of staff first; then a worker signs in, a CEO invites and a CEO resets their own password | At most 15 sent for the outsider; code, invitation and the CEO's reset are sent | A |
 | G6a-13 | Flood portal sign-in; a member of staff signs in | Portal gets `SERVICE_BUSY`; staff sign in | R |
 | G6a-14 | CEO-only commands as PM, worker, portal; a second account; an address in use | `403` / `401` / `409`; nothing written | A |
-| G6a-15 | Unnamed crew member; named one; removed assignee; completed job | No name; the entered name; absent; no crew | A, G |
+| G6a-15 | Unnamed crew member; named one; removed assignee; completed job; a manager deactivated or made a worker, with a request and a thread open | No name; the entered name; absent; no crew; `managerName` `null`, routed to the CEO | A, G |
 | G6a-16 | Share a pending, rejected or withdrawn report, a receipt, an issue photo; a PM on another's job; send `clientId`, `siteId` or `jobId` with a share; insert a mismatched share row; share a preview a correction has overtaken | `422` / `403` / `400` / `23503` / `409`; nothing copied | A |
-| G6a-17 | Share, then correct the report; photograph with GPS, EXIF, XMP, comment, **thumbnail, colour-profile text** and trailing video; a broken file | The share is unchanged and marked for staff; the downloaded bytes hold none of them but the orientation, it draws the same way up, the original still has all; broken: `422` | A, G |
+| G6a-17 | Share, then correct the report; photograph with GPS, EXIF, XMP, comment, thumbnail, colour-profile text, trailing video and **extra bytes inside a JFIF header and an Adobe segment**; a broken file | The share is unchanged and marked for staff; the downloaded bytes hold none of them but the orientation, it draws the same way up, the original still has all; broken: `422` | A, G |
 | G6a-18 | Revoke; then list, read, download; use the old link after 60 s; `UPDATE` or `DELETE` a share as `ledger_app` | Gone; refused | A |
-| G6a-19 | Request: every step out of order; no note; no reason; as system, as worker, as a PM it is not routed to; repeat id with other content; over the limits | Refused | A |
+| G6a-19 | Request: every step out of order; no note; no reason; as system, as worker, as a PM it is not routed to; repeat key with other content; over the limits; `emergency` with no company phone | Refused | A |
 | G6a-20 | Requests of each type; move the clock past each threshold and past seven days | `escalated` and `closed` as §5.3 with **no row changed** | G |
 | G6a-21 | Submit every request type; count rows in `review`, `financial`, `operational` | Unchanged | A |
 | G6a-22 | Two provisions; two answers; correction vs share; manager removed vs answer | One wins | R |
@@ -473,15 +466,14 @@ Rows in `server/tests/gate/phase-6a-client-portal/`. **A** attack refused, **G**
 | G6a-27 | Reply or read a thread as a PM it is not routed to, or as a worker | `403`; nothing written | A |
 | G6a-28 | Upload: wrong type, false content type, over 10 MB, another company's or client's site, complete twice, share before completing | Refused; no stored copy | A |
 | G6a-29 | More than 60 requests a minute on one account; another account at the same time | `429`; the other unaffected | A |
-| G6a-30 | **Every** `/api/v1/client-portal` and `/client-requests` route as a worker | `403`; nothing written | A |
-| G6a-31 | The same routes as a PM who does not manage the job or site, crew names included | `403` or `404`, or an empty list; nothing written | A |
-| G6a-32 | Client `inactive`, then `active`: old access and refresh tokens; the password; a set-password link used meanwhile | Old sessions dead; password works; link refused | A, G |
-| G6a-33 | Budget: parallel reservations at a limit; a refused and an unknown send; counter down; day spent at sign-in; impossible settings | Never over; refunded and kept; challenge ended; "today"; start refused | A, R |
-| G6a-34 | Provider down past five attempts, then up; day spent; asked twice; **a public reset for an invited user while the CEO's invitation waits**; a set-up and a reset waiting together; user deactivated meanwhile; past 48 hours and 1 hour; a killed worker's stale row; another event queued behind | Sent late once; after midnight; once; **the invitation still goes**; each goes; none; dead-lettered; recovered by the rule; not delayed beyond one send | A, G |
+| G6a-30 | **Every** `/api/v1/client-portal` and `/client-requests` route as a worker, and as a PM who does not manage the job or site, crew names included | `403` or `404`, or an empty list; nothing written | A |
+| G6a-31 | Client `inactive`, then `active`: old access and refresh tokens; the password; a set-password link used meanwhile; **a sign-in held across the switch off and on** | Old sessions dead; password works; link refused; the held session never works | A, G, R |
+| G6a-32 | Budget: parallel reservations at a limit; a refused and an unknown send; counter down; day spent at sign-in; impossible settings | Never over; refunded and kept; challenge ended; "today"; start refused | A, R |
+| G6a-33 | Waiting links: provider down, then up; day spent; a public reset while the CEO's invitation waits; two workers; a worker killed between send and store; user deactivated or address changed meanwhile; a password set during a send; a public reset after a CEO's row has closed; past 48 hours and 1 hour | Sent once; after midnight; the invitation still goes, as a person's; one sends; sent again, the second link works; none, or to the new address; nothing written; counted as public; not tried | A, R, G |
 
 ### 9.1 Deliberate breaks (each must turn a row red)
 
-Drop the client filter from one list query (01); add one field to one answer (02); select `access_notes` in the site read (02, 03); skip the portal authority check (05); read the client's status only at sign-in (05); let the check pass with no provider (06); give `portal` the `auth` capability (04, registry test); show `display_name` for crew (02, 15); copy a photo unstripped (17); read a share's text from the report instead of the copy (17); share the portal's counters with Identity's (11); remove the public-form limit (12); put `cancelled` in the visible statuses (07); read the counter before updating it (33); give link events the standard schedule (34).
+Drop the client filter from one list query (01); add one field to one answer (02); select `access_notes` in the site read (02, 03); skip the portal authority check (05); read the client's status only at sign-in (05); let the check pass with no provider (06); give `portal` the `auth` capability (04, registry test); show `display_name` for crew (02, 15); copy a photo unstripped (17); read a share's text from the report instead of the copy (17); share the portal's counters with Identity's (11); remove the public-form limit (12); put `cancelled` in the visible statuses (07); read the counter before updating it (32); ignore the row lease, or keep `by_person` when a row reopens (33).
 
 ---
 
@@ -498,8 +490,17 @@ Drop the client filter from one list query (01); add one field to one answer (02
 | Request routing, escalation and resulting job shown | Not shown to the client |
 | Messages section; thread statuses Open, Awaiting, Closed | A tab of Requests; no status |
 | Audit log in the browser | Server audit |
+| Company name on the sign-in page | Not built |
+| Recent activity | Not built |
+| Job counts per site | Not built |
+| Crew count on job cards | Not built |
+| Other contacts | Not built |
+| Visit time window | Not built |
+| Request number | Not built |
+| Document search and sort | Not built |
+| Message count | Not built |
 
-Screens must also: say on every field staff write for clients that the client reads it; warn about pictures and PDF author names; on an `emergency` request show the company's phone and say that nobody is told at once (question 2).
+No screen may say that somebody "has been notified". Screens must also: say on every field staff write for clients that the client reads it; warn about pictures and PDF author names; on an `emergency` request show the company's phone and say that nobody is told at once (question 2).
 
 ---
 
@@ -509,24 +510,24 @@ Screens must also: say on every field staff write for clients that the client re
 
 | Job | Agent | Contents | May change |
 |---|---|---|---|
-| P2 | platform | **First, after `email-and-clock` is merged:** PA6a-07 and 11 | `server/platform/**`, its migration |
+| P2 | platform | **First, after `email-and-clock` is merged:** PA6a-07 | `server/platform/**`, its migration |
 | I0 | module | **With P2:** Identity's part of §4.6 | `identity/**`, its migration |
-| G0 | test | 33, 34, the staff half of 12 | tests |
-| P1 | platform | PA6a-01 to 06, 08, 09; the portal columns and settings of §4.6; port optional | `server/platform/**`, its migration |
-| T0 | test | §11.2 | `server/tests/**` |
+| G0 | test | 32, 33, the staff half of 12 | tests |
+| P1, T0 | platform, test | PA6a-01 to 06, 08, 09; port optional; §11.2. **Merged together** | `server/platform/**`, `server/tests/**` |
 | I1 | module | Identity's exports | `identity/**` |
 | O1 | module | Operational reads, column and key; tenant contact read | `operational/**`, `tenant/**`, migration |
-| M1 | module | Schema, triggers, grants for §3.1, 3.2; accounts, links, sign-in, sessions; port provider | `portal/**`, migrations, registry, `drizzle.config.ts` |
+| M1a | module | Schema, triggers, grants for §3.1, 3.2; accounts, links, waiting links | `portal/**`, migrations, registry, `drizzle.config.ts` |
+| M1b | module | Sign-in, sessions, port provider | `portal/**` |
 | P3 | platform | Make the port required | `server/platform/**` |
 | M2 | module | Sites, jobs, crew, dashboard, names, summaries, field schemas | `portal/**` |
-| G1 | test | 01 to 15, 23 to 25, 29 to 32 so far | tests |
+| G1 | test | 01 to 15, 23 to 25, 29 to 31 so far | tests |
 | M3 | module | Requests | `portal/**` |
 | G2 | test | 19 to 22, 26 | tests |
 | R1 | module | Review Centre reads | `review_centre/**` |
 | P4 | platform | PA6a-10 | `server/platform/files/**` |
 | M4a / M4b | module | Share reports and photos / uploads | `portal/**` |
 | G3 | test | 16 to 18, 28, rest of 22 | tests |
-| M5, G4 | module, test | Conversations; G4: 27, and 01, 02, 23, 25, 30, 31 on the new routes | `portal/**`, tests |
+| M5, G4 | module, test | Conversations; G4: 27, and 01, 02, 23, 25, 30 on the new routes | `portal/**`, tests |
 
 The platform, module and test engineers are the roster's three. Each commit passes `npm run check`, `npm run build` and `npm test`; each job first searches merged `backend` for tests that pin old behaviour. Migrations start at 0071.
 
@@ -535,12 +536,11 @@ The platform, module and test engineers are the roster's three. Each commit pass
 | Test | Pins | By |
 |---|---|---|
 | `platform/auth/jwt.test.ts`, `tenant-context.test.ts`; G0 `g0-31-35-tokens`, `g0-27-30`, `g0-37-38`; G1 `g1-28-31`; `platform/http/app.test.ts`, `testing-surface.test.ts`, `tenant-status-check.test.ts`, `user-authority-check.db.test.ts`, `modules-http.test.ts`, `tenant-api.db.test.ts`, `script-runtime.db.test.ts`; G3 `g3-400`, `g3-900`; G5 `g5-26` | Some sign or probe portal tokens with no `sid` and no account | P1, P3, T0 |
-| `registry/build-registries.test.ts` | Capability lists, port requirements, origin rule | P1, P3 |
-| `platform/index.test.ts` | The export allowlist | P1, P2 |
-| `platform/process/worker-pool.test.ts` | The worker's pool size; the counter adds one | P2 |
-| `platform/email/email-capability.test.ts` | Message kinds and failures | P1, P2 |
-| `platform/db/migrate.db.test.ts` | Schemas and `intelligence` tables | P2, M1 |
-| Identity's e-mail, link and user tests; outbox retry tests | Message shape, delivery, user answers, 5 attempts | I0, P2 |
+| `registry/build-registries.test.ts`, `platform/index.test.ts` | Capability lists, port requirements, origin rule, the export allowlist | P1, P2, P3 |
+| `operational` and `identity` `infrastructure/schema.db.test.ts`; `g2-04-schema`; identity `grants.db.test.ts`; `g2-05-grants` | Columns, tables and grants, the worker's included | O1, I0, T0 |
+| `platform/process/worker-pool.test.ts`, `platform/email/email-capability.test.ts` | Pool sizes (the counter adds one); message kinds and failures | P1, P2 |
+| `platform/db/migrate.db.test.ts` | Schemas and `intelligence` tables | P2, M1a |
+| Identity's e-mail, link and user tests | Message shape, delivery, user answers | I0, P2 |
 
 ---
 
@@ -551,37 +551,33 @@ The platform, module and test engineers are the roster's three. Each commit pass
 "CEO" means the CEO of the company using The Ledger.
 
 **1. Is a password enough for clients to sign in?**
-We suggest yes. Clients only read, and ask. The frozen document leaves a second step for later, and each e-mailed code would take from the 100 e-mails a day that workers need. Someone who stole a client's password could read that client's sites, jobs, crew first names, shared documents and past requests and messages, **including any door code the client typed into a request**, and could send requests in their name.
-The other answer (a code by e-mail each time) is safer if a client's password is stolen, costs about one e-mail per sign-in, and changes a frozen document.
+We suggest yes: clients only read, and ask, the frozen document leaves a second step for later, and e-mailed codes would take from the 100 e-mails a day that workers need. But someone who stole a client's password could read that client's sites, jobs, crew first names, shared documents, past requests and messages (**including any door code typed into one**) and send requests in their name. A code by e-mail at each sign-in is safer, and changes the frozen document.
 
-**2. Should clients be able to send an "Emergency" request before The Ledger can alert anyone?**
-We suggest yes, but the screen says plainly that nobody is told at once and shows the company's phone number.
-Until notifications are built, staff see it only when they look. The other answers: build a single e-mail alert to the CEO now (one more small job and more e-mail), or hide the type until then (changes a frozen document).
+**2. Nothing is sent to anybody when a client asks for something, or when you answer or share, until notifications are built. Is that acceptable for now, "Emergency" requests included?**
+We suggest yes. Every screen says so, and the emergency one shows the company's phone number; without a number, "Emergency" is not offered. An e-mail alert now means more work and more of the 100 e-mails a day.
 
 **3. Should clients see who is attending?**
-We suggest yes: a first name and job title that the CEO or a manager types in for each worker, and until then the screen says only "Team member". The system holds only one full name per person and should not guess.
-The other answer shows no crew at all: less work, and the frozen document changes.
+We suggest yes: a first name and job title that the CEO or a manager types in for each worker, and until then "Team member". The system holds only one full name per person and should not guess. Showing no crew is less work, and changes the frozen document.
 
 **4. If a client is marked "inactive", should their portal close at once?**
-We suggest yes. Note that a manager can mark their own clients inactive, although only the CEO can remove portal access.
-The other answer leaves it open until the CEO removes it, which is easy to forget.
+We suggest yes. A manager can mark their own clients inactive, and switch them on again, which opens the portal again, although only the CEO can remove portal access. Leaving it open until the CEO removes it is easy to forget.
 
 **5. What documents should the portal carry at first?**
-We suggest approved work reports, then photos (with the location removed), then certificates and method statements that the CEO or a manager uploads. The frozen document lists all of these. Showing photos goes further than your earlier decision (D-38) that only the sender, the job's manager and the CEO see them: a client would see those that are shared one by one.
-Leaving out uploads saves about three jobs, and clients asking for a certificate get it another way.
+We suggest approved work reports, then photos (with the location removed), then certificates and method statements that the CEO or a manager uploads, as the frozen document lists. Photos go further than your earlier decision (D-38) that only the sender, the job's manager and the CEO see them: a client would see those shared one by one. Photos and uploads work only once the file store is chosen (the last phase). Leaving out uploads saves about three jobs.
 
 **6. Are message threads needed at the start?**
-We suggest building them last, and leaving them out if time matters: a general enquiry does the same work.
-Including them is about two more jobs.
+We suggest building them last, and leaving them out if time matters. Without them a client can still ask (a "General enquiry"), but gets one answer and it ends there; a thread goes back and forth. Threads are about two more jobs.
+
+**7. Is one sign-in for each client enough?**
+We suggest accepting it for now, as the frozen document says. Two people at a client would share it, and the record cannot tell them apart. A sign-in for each person changes the frozen document and adds work.
 
 ### Settled by the architect (own)
 
-Phase 2's sessions and links, in the portal's own tables; invitation link only; an address serves one client, and may also be a staff address; `inactive` is read, never copied to the account; raw job status is sent and the screen words it; job descriptions never, a separate client summary; milestone and deliverable descriptions not shown; shares are copies, revocation final; a report photo is stripped, a PDF is not; visibility worked out on every read; routing and escalation derived; requests and threads stay with the CEO and routed PM, not every PM; no internal notes on requests; the job link is a record in `portal`; `closed` after seven days is read; every detail read audited, growth bounded by a request limit; budget figures of §4.6; the CEO alone manages accounts; a PM sets client-facing names only for workers now on their jobs; 5 e-mails a day are kept for CEOs' own resets.
+Phase 2's sessions and links, in the portal's own tables; invitation link only; an address serves one client, and may also be a staff address; `inactive` is read, never copied to the account; job descriptions never, a separate client summary; shares are copies, revocation final; a report photo is stripped, a PDF is not; visibility worked out on every read; requests and threads go to the routed PM, not every PM; the job link is on the request; every detail read audited; waiting links and budget figures of §4.6; the CEO alone manages accounts; a PM names only workers now on their jobs.
 
 ### Inherited by later phases
 
 - **The job that builds commercial documents (D-07):** the money pages, their fields added to §4.4 and their audit types; amounts for this client only, never costs; `billing_query` can then name an invoice. Phase 6b (financial intelligence) waits for invoices (D-58) and adds nothing to the portal.
 - **7 (notifications and automation):** telling the CEO and PM of new, emergency and escalated requests (writing `client_request_escalated`), and clients of answers and shares, inside the e-mail budget or another channel; portal Notifications. Automation may notify and escalate; never answer, decline, resolve or share.
-- **8 (reporting):** nothing from the portal leaves through a report or export without the same field and scope rules.
-- **9:** erasure of §3.6; lock-out; rate limits per address of caller once a proxy is trusted; Row Level Security on `portal`; production file store; pruning `sign_in_attempts` and the e-mail counts.
+- **8, 9:** reports and exports keep the field and scope rules; erasure of §3.6; lock-out; rate limits per address of caller once a proxy is trusted; Row Level Security on `portal`; production file store; pruning `sign_in_attempts` and the e-mail counts.
 - **Track F:** §10.
