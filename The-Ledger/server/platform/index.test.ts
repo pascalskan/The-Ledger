@@ -91,6 +91,8 @@ const ALLOWED_TYPES = [
   "UserAuthorityPort",
   "UserStatus",
   "VerifiedUser",
+  "WorkerTask",
+  "WorkerTaskJob",
 ];
 
 /** Names that must never be reachable from the module surface. */

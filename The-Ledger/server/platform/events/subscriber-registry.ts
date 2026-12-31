@@ -53,7 +53,7 @@ export interface SubscriberRegistry {
   readTenantStatus(companyId: string): Promise<TenantStatus | null>;
 }
 
-const SUBSCRIBER_NAME = /^[a-z][a-z_]*\.[a-zA-Z][a-zA-Z0-9]*$/;
+export const SUBSCRIBER_NAME = /^[a-z][a-z_]*\.[a-zA-Z][a-zA-Z0-9]*$/;
 const EVENT_TYPE = /^[A-Z][A-Za-z0-9]{2,99}$/;
 
 /**

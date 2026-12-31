@@ -105,6 +105,15 @@ export {
   type OutboxWorker,
   type OutboxWorkerDeps,
 } from "../events/outbox-worker";
+export {
+  createTaskLoop,
+  TASK_LOCK_TIMEOUT_MS,
+  TASK_STOP_TIMEOUT_MS,
+  type TaskLoop,
+  type TaskLoopDeps,
+  type TaskPass,
+} from "../tasks/task-loop";
+export type { RegisteredWorkerTask, WorkerTask, WorkerTaskJob } from "../tasks/types";
 export { startApi, type RunningApi, type StartApiOptions } from "../process/start-api";
 export { startWorker, type RunningWorker, type StartWorkerOptions } from "../process/start-worker";
 export {
