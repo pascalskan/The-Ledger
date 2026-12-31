@@ -5,6 +5,7 @@ import {
   REQUEST_TYPES,
   VISIBLE_JOB_STATUSES,
 } from "../application/client-reads";
+import { SHARE_CATEGORIES } from "../application/document-portal";
 
 // Every answer a signed-in client gets, one strict schema for each route, its fields in the order of
 // the table of §4.4. A field that is not here never leaves: the router refuses to send it.
@@ -60,6 +61,23 @@ const requestShape = {
 const requestDetailShape = { ...requestShape, details: text };
 
 const count = z.number().int().nonnegative();
+
+const documentShape = {
+  shareId: id,
+  title: text,
+  category: z.enum(SHARE_CATEGORIES),
+  site: z.strictObject({ siteId: id, name: text }),
+  job: z.strictObject({ jobId: id, title: text }).nullable(),
+  sharedAt: time,
+  contentType: z.enum(["application/pdf", "image/jpeg", "image/png"]).nullable(),
+  sizeBytes: count.nullable(),
+};
+const document = z.strictObject(documentShape);
+const documentDetail = z.strictObject({
+  ...documentShape,
+  workSummary: text.nullable(),
+  observations: z.array(z.strictObject({ type: text, description: text })),
+});
 const pagination = z.strictObject({ nextCursor: text.nullable(), hasMore: z.boolean(), limit: count });
 const one = <T extends z.ZodTypeAny>(data: T) => z.strictObject({ data });
 const page = <T extends z.ZodTypeAny>(item: T) => z.strictObject({ data: z.array(item), pagination });
@@ -79,12 +97,16 @@ export const PORTAL_RESPONSE_SCHEMAS = Object.freeze({
       jobs: z.strictObject({ scheduled: count, active: count, pending_closure: count, closed: count }),
       openRequests: count,
       nextJobs: z.array(job),
+      latestDocuments: z.array(document),
     }),
   ),
   "GET /sites": page(site),
   "GET /sites/:siteId": one(site),
   "GET /jobs": page(job),
   "GET /jobs/:jobId": one(jobDetail),
+  "GET /documents": page(document),
+  "GET /documents/:shareId": one(documentDetail),
+  "POST /documents/:shareId/download": one(z.strictObject({ url: text, expiresAt: time })),
   "GET /requests": page(z.strictObject(requestShape)),
   "GET /requests/:requestId": one(z.strictObject(requestDetailShape)),
   // An emergency's answer also holds the company's number.

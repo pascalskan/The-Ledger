@@ -344,3 +344,93 @@ export const clientRequests = portalSchema.table(
     index("client_requests_site_id_request_id_idx").on(table.companyId, table.siteId, table.requestId),
   ],
 );
+
+const xid8 = customType<{ data: string }>({ dataType: () => "xid8" });
+
+// The documents of §3.3: what staff shared with a client. A share is a copy. Each kind of this job
+// has its columns; `file` and its upload join with their job (M4b). The keys out of the schema are in
+// a custom migration.
+export const documentShares = portalSchema.table(
+  "document_shares",
+  {
+    shareId: id("share_id"),
+    companyId: companyId(),
+    clientId: uuid("client_id").notNull(),
+    siteId: uuid("site_id").notNull(),
+    jobId: uuid("job_id"),
+    kind: text("kind").notNull(),
+    category: text("category").notNull(),
+    title: text("title").notNull(),
+    reportSubmissionId: uuid("report_submission_id"),
+    sourceFileId: uuid("source_file_id"),
+    correctionNo: integer("correction_no"),
+    workSummary: text("work_summary"),
+    storageKey: text("storage_key"),
+    contentType: text("content_type"),
+    sizeBytes: integer("size_bytes"),
+    status: text("status").notNull().default("active"),
+    sharedBy: uuid("shared_by").notNull(),
+    sharedAt: stamped("shared_at"),
+    revokedBy: uuid("revoked_by"),
+    revokedAt: at("revoked_at"),
+    // A share's observation lines are written by the transaction that makes it, and never later.
+    createdXact: xid8("created_xact").notNull().default(sql`pg_current_xact_id()`),
+  },
+  (table) => [
+    primaryKey({ name: "document_shares_pkey", columns: [table.companyId, table.shareId] }),
+    unique("document_shares_storage_key_key").on(table.companyId, table.storageKey),
+    check("document_shares_kind_check", sql`kind IN ('report_summary','report_photo')`),
+    check(
+      "document_shares_category_check",
+      sql`category IN ('work_report','qa_summary','site_photo','risk_assessment','method_statement','certificate','other')`,
+    ),
+    check("document_shares_title_check", textRule(sql`title`, sql`150`)),
+    check("document_shares_status_check", sql`status IN ('active','revoked')`),
+    check(
+      "document_shares_revoked_check",
+      sql`(status = 'revoked') = (revoked_by IS NOT NULL) AND (revoked_by IS NULL) = (revoked_at IS NULL)`,
+    ),
+    check(
+      "document_shares_report_summary_check",
+      sql`kind <> 'report_summary' OR (job_id IS NOT NULL AND report_submission_id IS NOT NULL AND correction_no IS NOT NULL AND correction_no >= 0 AND work_summary IS NOT NULL AND length(work_summary) BETWEEN 1 AND 2000 AND source_file_id IS NULL AND storage_key IS NULL AND content_type IS NULL AND size_bytes IS NULL)`,
+    ),
+    check(
+      "document_shares_report_photo_check",
+      sql`kind <> 'report_photo' OR (job_id IS NOT NULL AND report_submission_id IS NOT NULL AND source_file_id IS NOT NULL AND storage_key IS NOT NULL AND content_type IS NOT NULL AND content_type IN ('image/jpeg','image/png') AND size_bytes IS NOT NULL AND size_bytes > 0 AND correction_no IS NULL AND work_summary IS NULL)`,
+    ),
+    index("document_shares_company_id_shared_at_share_id_idx").on(table.companyId, table.sharedAt, table.shareId),
+    index("document_shares_client_id_shared_at_share_id_idx").on(
+      table.companyId,
+      table.clientId,
+      table.sharedAt,
+      table.shareId,
+    ),
+    index("document_shares_job_id_share_id_idx").on(table.companyId, table.jobId, table.shareId),
+    index("document_shares_site_id_share_id_idx").on(table.companyId, table.siteId, table.shareId),
+  ],
+);
+
+export const shareObservations = portalSchema.table(
+  "share_observations",
+  {
+    companyId: companyId(),
+    shareId: uuid("share_id").notNull(),
+    lineNo: integer("line_no").notNull(),
+    type: text("type").notNull(),
+    description: text("description").notNull(),
+  },
+  (table) => [
+    primaryKey({ name: "share_observations_pkey", columns: [table.companyId, table.shareId, table.lineNo] }),
+    foreignKey({
+      name: "share_observations_share_id_fkey",
+      columns: [table.companyId, table.shareId],
+      foreignColumns: [documentShares.companyId, documentShares.shareId],
+    }).onDelete("restrict"),
+    check(
+      "share_observations_type_check",
+      sql`type IN ('completed','incomplete','site_condition','client_asset','defect','safety')`,
+    ),
+    check("share_observations_line_no_check", sql`line_no >= 1`),
+    check("share_observations_description_check", sql`length(description) BETWEEN 1 AND 500`),
+  ],
+);

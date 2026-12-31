@@ -23,6 +23,8 @@ import { shownText } from "../domain/client-content";
 import { REQUEST_STATUSES, REQUEST_TYPES } from "../domain/request";
 import type { AccountRepository, CrewNameRepository, JobSummaryRepository } from "../domain/repositories";
 import { idOf } from "./context";
+import type { DocumentDependencies } from "./document-context";
+import { listLatestDocuments } from "./document-portal";
 import type { CompanyContacts, Operational, People } from "./operations";
 import { readPortalScope, type PortalScope } from "./portal-scope";
 import type { RequestDependencies } from "./request-context";
@@ -36,6 +38,7 @@ import { countOpenRequests } from "./request-portal";
 export { LISTED_SITE_STATUSES, REQUEST_STATUSES, REQUEST_TYPES, VISIBLE_JOB_STATUSES };
 
 const NEXT_JOBS = 5;
+const LATEST_DOCUMENTS = 5;
 
 export interface ClientReadDependencies {
   readonly run: RunInTransaction;
@@ -43,6 +46,7 @@ export interface ClientReadDependencies {
   readonly summaries: JobSummaryRepository<UnitOfWork>;
   readonly crewNames: CrewNameRepository<UnitOfWork>;
   readonly requests: RequestDependencies["requests"];
+  readonly shares: DocumentDependencies["shares"];
   readonly operational: Operational;
   readonly people: People;
   readonly company: CompanyContacts;
@@ -148,13 +152,14 @@ export function createClientReads(deps: ClientReadDependencies) {
           NEXT_JOBS,
         );
         const openRequests = await countOpenRequests(deps, uow, scope);
+        const latestDocuments = await listLatestDocuments(deps, uow, scope, LATEST_DOCUMENTS);
         await uow.audit.append({
           entryType: AUDIT_CATALOGUE.viewedDashboard.type,
           sourceObjectType: "PortalAccount",
           sourceObjectId: scope.accountId,
           clientId: scope.clientId,
         });
-        return { sites, jobs, openRequests, nextJobs: await views(uow, next) };
+        return { sites, jobs, openRequests, nextJobs: await views(uow, next), latestDocuments };
       });
     },
 

@@ -336,31 +336,62 @@ const submit = (who: { token: string }, jobId: string) =>
     .set("Authorization", `Bearer ${who.token}`)
     .send({ requestKey: randomUUID(), type: "general_enquiry", subject: "Gate", details: "Please call.", jobId });
 
-const ROUTES: Record<keyof typeof PORTAL_RESPONSE_SCHEMAS, (w: World & { requestId: string }) => string> = {
+/** A photo shared from the job, as the row stands; no file is behind it: a link is only signed. */
+async function shareOf(of: Company, its: Awaited<ReturnType<typeof client>>, status: "active" | "revoked" = "active") {
+  const shareId = randomUUID();
+  const title = status === "active" ? `Photo ${randomBytes(4).toString("hex")}` : secret("revoked-share");
+  await seeded(
+    `INSERT INTO portal.document_shares (company_id, share_id, client_id, site_id, job_id, kind, category, title,
+       report_submission_id, source_file_id, storage_key, content_type, size_bytes, status, shared_by, revoked_by, revoked_at)
+     VALUES ($1, $2, $3, $4, $5, 'report_photo', 'site_photo', $6, $7, $8, $9, 'image/jpeg', 10, $10, $11,
+       CASE WHEN $10 = 'revoked' THEN $11::uuid END, CASE WHEN $10 = 'revoked' THEN now() END)`,
+    [
+      of.companyId, shareId, its.clientId, its.sites.active, its.jobs.scheduled.jobId, title, randomUUID(), randomUUID(),
+      `${of.companyId}/files/${randomUUID()}`, status, of.ceo.userId,
+    ],
+  );
+  return { shareId, title };
+}
+
+type Asked = World & { requestId: string; shareId: string };
+const ROUTES: Record<keyof typeof PORTAL_RESPONSE_SCHEMAS, (w: Asked) => string> = {
   "GET /me": () => "/me",
   "GET /dashboard": () => "/dashboard",
   "GET /sites": () => "/sites",
   "GET /sites/:siteId": (w) => `/sites/${w.x.sites.active}`,
   "GET /jobs": () => "/jobs",
   "GET /jobs/:jobId": (w) => `/jobs/${w.x.jobs.active.jobId}`,
+  "GET /documents": () => "/documents",
+  "GET /documents/:shareId": (w) => `/documents/${w.shareId}`,
+  "POST /documents/:shareId/download": (w) => `/documents/${w.shareId}/download`,
   "GET /requests": () => "/requests",
   "GET /requests/:requestId": (w) => `/requests/${w.requestId}`,
   "POST /requests": () => "/requests",
 };
 
 describe("every portal route", () => {
-  let w: World & { requestId: string };
+  let w: Asked;
+  let others: string[];
   beforeAll(async () => {
     const made = await world();
     // So that the summary's and the crew name's writers are stored too.
     await staff(made.own.ceo, "put", `/job-summaries/${made.x.jobs.active.jobId}`, { summary: "Work planned." });
     await staff(made.own.ceo, "put", `/crew-names/${made.own.worker.userId}`, { firstName: "Sam", roleLabel: "Fitter" });
-    w = { ...made, requestId: (await submit(made.me, made.x.jobs.active.jobId)).body.data.requestId };
+    const requestId = (await submit(made.me, made.x.jobs.active.jobId)).body.data.requestId;
+    const { shareId } = await shareOf(made.own, made.x);
+    await shareOf(made.own, made.x, "revoked");
+    const theirs = [await shareOf(made.own, made.y), await shareOf(made.other, made.z)];
+    others = theirs.flatMap((share) => [share.shareId, share.title]);
+    w = { ...made, requestId, shareId };
   });
 
   it.each(Object.entries(ROUTES))("%s answers its schema and no hidden or foreign text", async (route, path) => {
-    const res = route.startsWith("POST") ? await submit(w.me, w.x.jobs.active.jobId) : await portal(w.me, path(w));
-    expect(res.status).toBe(route.startsWith("POST") ? 201 : 200);
+    const submits = route === "POST /requests";
+    const asked = route.startsWith("POST")
+      ? supertest(app).post(`/portal/v1${path(w)}`).set("Authorization", `Bearer ${w.me.token}`)
+      : portal(w.me, path(w));
+    const res = submits ? await submit(w.me, w.x.jobs.active.jobId) : await asked;
+    expect(res.status).toBe(submits ? 201 : 200);
     expect(PORTAL_RESPONSE_SCHEMAS[route as keyof typeof PORTAL_RESPONSE_SCHEMAS].safeParse(res.body).success).toBe(true);
     const whole = JSON.stringify(res.headers) + res.text;
     const foreign = [w.y, w.z].flatMap((c) => [
@@ -371,7 +402,7 @@ describe("every portal route", () => {
       ...Object.values(c.sites),
       ...Object.values(c.jobs).flatMap((j) => [j.jobId, j.title]),
     ]);
-    expect([...hidden, ...foreign].filter((text) => whole.includes(text))).toEqual([]);
+    expect([...hidden, ...foreign, ...others].filter((text) => whole.includes(text))).toEqual([]);
     expect(whole).not.toMatch(/internal|UserId|rate|switchOffs|latitude|accessNotes/i);
   });
 
@@ -500,6 +531,7 @@ describe("what a client sees", () => {
       jobs: { scheduled: 0, active: 0, pending_closure: 0, closed: 0 },
       openRequests: 0,
       nextJobs: [],
+      latestDocuments: [],
     });
     expect((await portal(empty, `/jobs/${w.y.jobs.active.jobId}`)).status).toBe(404);
   });

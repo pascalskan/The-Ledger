@@ -3,7 +3,7 @@ import { ForbiddenError, type ModuleDeps } from "../../../platform";
 import type { ClientContent } from "../application/client-content";
 import { may } from "../application/context";
 import { handle } from "./errors";
-import { noQuery } from "./router";
+import { noQuery } from "./guards";
 
 // `/api/v1/client-portal`, UC6a-06 and UC6a-07 (§6.2), beside the account routes.
 

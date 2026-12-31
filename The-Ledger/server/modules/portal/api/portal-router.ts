@@ -1,17 +1,13 @@
-import { Router, type Request, type RequestHandler } from "express";
-import { z } from "zod";
-import { ValidationError, type ModuleDeps } from "../../../platform";
+import { type Router } from "express";
+import { type ModuleDeps } from "../../../platform";
 import type { ClientReads, JobView } from "../application/client-reads";
+import { clientDocumentBody } from "./document-responses";
 import { handle } from "./errors";
+import { newRouter, noQuery } from "./guards";
 import { send } from "./portal-send";
 
 // `/portal/v1` for a signed-in client (§6.1). The platform has checked the account and session; each
 // answer is built by naming its fields and leaves only if its route's schema takes it.
-
-const noQuery: RequestHandler = (req: Request, _res, next) => {
-  const known = z.strictObject({}).safeParse(req.query).success;
-  next(known ? undefined : new ValidationError(undefined, { query: ["This request takes no query."] }));
-};
 
 const jobBody = (job: JobView) => ({
   jobId: job.jobId,
@@ -33,13 +29,6 @@ const siteBody = ({ siteId, name, address, siteType, status }: Site) => ({
   siteType,
   status,
 });
-
-function newRouter(): Router {
-  const router = Router();
-  // Express would answer these two by itself, and a HEAD would run an audited read.
-  router.use((req, _res, next) => next(req.method === "HEAD" || req.method === "OPTIONS" ? "router" : undefined));
-  return router;
-}
 
 /** One router for each namespace under `/portal/v1`. */
 export function createPortalRouters(deps: ModuleDeps, reads: ClientReads) {
@@ -65,7 +54,7 @@ export function createPortalRouters(deps: ModuleDeps, reads: ClientReads) {
     "/",
     noQuery,
     handle(async (req, res) => {
-      const { sites, jobs, openRequests, nextJobs } = await reads.dashboard(deps.contextOf(req));
+      const { sites, jobs, openRequests, nextJobs, latestDocuments } = await reads.dashboard(deps.contextOf(req));
       const counted = (status: string) => jobs.find((row) => row.status === status)?.count ?? 0;
       send(res, "GET /dashboard", {
         data: {
@@ -78,6 +67,7 @@ export function createPortalRouters(deps: ModuleDeps, reads: ClientReads) {
           },
           openRequests,
           nextJobs: nextJobs.map(jobBody),
+          latestDocuments: latestDocuments.map(clientDocumentBody),
         },
       });
     }),
