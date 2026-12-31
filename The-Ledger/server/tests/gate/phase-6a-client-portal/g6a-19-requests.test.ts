@@ -465,17 +465,20 @@ describe('G6a-26: linking a job', () => {
     expect(await state()).toEqual(before);
   });
 
-  // Plan and code differ (§5.3, UC6a-15): "not a cancelled job ... 409 STEP_NOT_ALLOWED".
-  it.fails('a cancelled job is not linked', async () => {
+  it('a cancelled job is not linked', async () => {
     const request = await ask();
-    expectCode(await link(request.requestId, await jobAt(c.siteId, c.clientId, f.users.pm1.userId, 'cancelled'), ceo), 409, 'STEP_NOT_ALLOWED');
+    const jobId = await jobAt(c.siteId, c.clientId, f.users.pm1.userId, 'cancelled');
+    const before = await state();
+    expectCode(await link(request.requestId, jobId, ceo), 409, 'STEP_NOT_ALLOWED');
+    expect(await state()).toEqual(before);
   });
 
-  // Plan and code differ (§5.3, UC6a-15): "nor the job the request itself names".
-  it.fails('the job the request itself names is not linked', async () => {
+  it('the job the request itself names is not linked', async () => {
     const jobId = await good();
     const request = await ask({ jobId });
+    const before = await state();
     expectCode(await link(request.requestId, jobId, ceo), 409, 'STEP_NOT_ALLOWED');
+    expect(await state()).toEqual(before);
   });
 });
 

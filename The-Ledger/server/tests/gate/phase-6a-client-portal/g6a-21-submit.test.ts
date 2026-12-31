@@ -170,3 +170,13 @@ describe('G6a-19: what a client is refused', () => {
     expect(await state()).toEqual(before);
   }, 60_000);
 });
+
+// Not yet in this branch: a list filter naming a job the account does not see answers as an unknown id does.
+it.fails('G6a-01: /requests?jobId= with another client\'s job, a hidden one or none at all is 404', async () => {
+  const { token } = await signedIn();
+  const answers = [];
+  for (const jobId of [f.y.jobs.scheduled.jobId, f.other.jobs.scheduled.jobId, f.x.jobs.draft.jobId, randomUUID()]) {
+    answers.push((await portal(gate, 'get', `/requests?jobId=${jobId}`, { token })).status);
+  }
+  expect(answers).toEqual([404, 404, 404, 404]);
+});
