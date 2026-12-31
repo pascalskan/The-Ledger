@@ -6,6 +6,8 @@ import type { AuthDependencies } from "./application/auth-context";
 import { createPortalAuthority } from "./application/authority";
 import type { Clients, Dependencies, WorkerDependencies } from "./application/context";
 import type { RequestDependencies } from "./application/request-context";
+import type { DocumentDependencies } from "./application/document-context";
+import { shareRepository } from "./infrastructure/document-repository";
 import { createLimitedLog } from "./application/limited-log";
 import {
   credentialRepository,
@@ -49,6 +51,19 @@ export function createRequestDependencies(deps: ModuleDeps): RequestDependencies
     authority: deps.ports.get(userAuthorityPort),
     accounts: accountRepository,
     requests: requestRepository,
+  };
+}
+
+/** Documents (M4a). Called while the routers are built. */
+export function createDocumentDependencies(deps: ModuleDeps): DocumentDependencies {
+  return {
+    run: deps.runInTransaction,
+    authority: deps.ports.get(userAuthorityPort),
+    accounts: accountRepository,
+    clients,
+    shares: shareRepository,
+    storage: deps.fileStorage,
+    logger: deps.logger,
   };
 }
 

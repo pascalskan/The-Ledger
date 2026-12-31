@@ -50,7 +50,7 @@ export function requestFields<S extends z.ZodTypeAny>(schema: S, input: unknown)
 
 // As the repository writes a position: a moment that exists, or PostgreSQL would be the one to refuse.
 const MOMENT = /^[1-9]\d{3}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/;
-const isMoment = (value: string): boolean => {
+export const isMoment = (value: string): boolean => {
   const time = Date.parse(`${value.slice(0, 23)}Z`);
   return MOMENT.test(value) && !Number.isNaN(time) && new Date(time).toISOString().startsWith(value.slice(0, 23));
 };

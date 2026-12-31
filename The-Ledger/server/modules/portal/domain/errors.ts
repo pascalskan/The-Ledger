@@ -13,6 +13,9 @@ export type RefusalCode =
   | "ALREADY_LINKED"
   | "EMERGENCY_UNAVAILABLE"
   | "RATE_LIMITED"
+  // Documents (M4a).
+  | "CONTENT_CHANGED"
+  | "NOT_SHAREABLE"
   /** The sign-in count's refusal: the code of `TOO_MANY_ATTEMPTS`, with its own sentence. */
   | "SIGN_IN_BLOCKED"
   | "INVALID_CREDENTIALS"

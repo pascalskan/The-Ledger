@@ -16,6 +16,9 @@ const REFUSALS: Readonly<Record<RefusalCode, readonly [status: number, message: 
   ALREADY_LINKED: [409, "A job is already linked."],
   EMERGENCY_UNAVAILABLE: [422, "Emergency requests are not available. Contact the company directly."],
   RATE_LIMITED: [429, "Too many requests have been made. Please try again later."],
+  // Documents (M4a).
+  CONTENT_CHANGED: [409, "This report has been corrected since you looked at it. Look again."],
+  NOT_SHAREABLE: [422, "This cannot be shared with the client."],
   SIGN_IN_BLOCKED: [429, "Too many attempts. Try again later.", "TOO_MANY_ATTEMPTS"],
   // Identity's sentences, so that both surfaces say the same.
   INVALID_CREDENTIALS: [401, "The e-mail address or password is not correct."],

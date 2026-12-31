@@ -23,6 +23,10 @@ export const AUDIT_CATALOGUE = {
   requestClosed: { type: "client_request_closed", jobRequired: false },
   requestJobLinked: { type: "job_created_from_client_request", jobRequired: false },
   requestViewed: { type: "client_viewed_request", jobRequired: false },
+  // Documents (M4a).
+  documentShared: { type: "document_shared_with_client", jobRequired: false },
+  documentRevoked: { type: "document_access_revoked", jobRequired: false },
+  documentViewed: { type: "client_viewed_document", jobRequired: false },
   passwordSet: { type: "client_portal_password_set", jobRequired: false },
   login: { type: "client_portal_login", jobRequired: false },
   logout: { type: "client_portal_logout", jobRequired: false },
@@ -39,5 +43,8 @@ export const EVENT_CATALOGUE = {
   requestResolved: { type: "ClientRequestResolved", jobRequired: false },
   requestDeclined: { type: "ClientRequestDeclined", jobRequired: false },
   requestJobCreated: { type: "ClientRequestJobCreated", jobRequired: false },
+  // Documents (M4a).
+  documentShared: { type: "DocumentSharedWithClient", jobRequired: false },
+  documentRevoked: { type: "DocumentAccessRevoked", jobRequired: false },
   login: { type: "ClientPortalLogin", jobRequired: false },
 } as const satisfies Record<string, Registration>;

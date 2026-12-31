@@ -78,6 +78,8 @@ beforeAll(async () => {
   const portal = {
     ...createPortalModule(),
     portalRouters: {
+      // The module's own namespaces stay: its public routes are inside one.
+      ...createPortalModule().portalRouters,
       "/requests": (deps: Parameters<typeof createRequestDependencies>[0]) =>
         createPortalRequestRouter(deps, createPortalRequests(createRequestDependencies(deps))),
     },

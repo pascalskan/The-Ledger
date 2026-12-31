@@ -4,6 +4,10 @@ import { portalPublicRoutes } from "./api/public-routes";
 import { createStaffRouter } from "./api/router";
 import { createStaffRequestRouter } from "./api/request-router";
 import { createStaffRequests } from "./application/request-staff";
+import { createPortalDocumentRouter } from "./api/document-portal-router";
+import { createStaffDocumentRouter } from "./api/document-router";
+import { createPortalDocuments } from "./application/document-portal";
+import { createStaffDocuments } from "./application/document-staff";
 import { createAccountCommands } from "./application/account-commands";
 import { createAccountReads } from "./application/account-reads";
 import { portalSubscribers } from "./application/subscribers";
@@ -11,6 +15,7 @@ import type { AuthDependencies } from "./application/auth-context";
 import {
   createAuthDependencies,
   createDependencies,
+  createDocumentDependencies,
   createRequestDependencies,
   createWorkerDependencies,
   portalAuthority,
@@ -36,11 +41,17 @@ export function createPortalModule(): ModuleRegistration {
     providesPorts: [bind(portalAuthorityPort, portalAuthority)],
     publicRoutes: portalPublicRoutes(authFor),
     // The public routes must be inside a namespace of the module's. It has no signed-in route yet.
-    portalRouters: { "/auth": () => Router() },
+    portalRouters: {
+      "/auth": () => Router(),
+      "/documents": (deps) => createPortalDocumentRouter(deps, createPortalDocuments(createDocumentDependencies(deps))),
+    },
     apiRouters: {
       "/client-portal": (deps) => {
         const given = createDependencies(deps);
-        return createStaffRouter(deps, createAccountReads(given), createAccountCommands(given));
+        const accounts = createStaffRouter(deps, createAccountReads(given), createAccountCommands(given));
+        // Documents (M4a): sharing is under the same path.
+        const documents = createStaffDocumentRouter(deps, createStaffDocuments(createDocumentDependencies(deps)));
+        return Router().use(accounts, documents);
       },
       // Requests (M3). `/portal/v1/requests` joins portalRouters with the port's provider (M1b):
       // api/request-portal-router.ts.
