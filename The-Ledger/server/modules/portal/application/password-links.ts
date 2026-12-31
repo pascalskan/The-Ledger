@@ -71,6 +71,7 @@ export async function setPasswordByLink(deps: AuthDependencies, req: ApiRequest,
   // Every refusal here is thrown, so that nothing of the unit stays.
   await deps.run(deps.auth.accountContext(req, { companyId, accountId, clientId }), async (uow) => {
     const account = await deps.accounts.lock(uow, accountId);
+    await deps.links.hold(uow, accountId);
     // Read again: what was found before the lock may be old.
     const link = await findLiveLink(deps, uow, tokenHash);
     if (account === null || link === null) throw badLink();

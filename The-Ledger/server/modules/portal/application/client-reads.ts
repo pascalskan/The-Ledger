@@ -58,7 +58,8 @@ const day = z
   .regex(/^\d{4}-\d{2}-\d{2}$/)
   .refine((value) => {
     const time = Date.parse(`${value}T00:00:00Z`);
-    return value >= "1970" && !Number.isNaN(time) && new Date(time).toISOString().startsWith(value);
+    // Every day Operational accepts: years 1 to 9999.
+    return !value.startsWith("0000") && !Number.isNaN(time) && new Date(time).toISOString().startsWith(value);
   });
 const siteCursor = z.strictObject({ siteId: z.string().uuid() });
 const jobCursor = z.strictObject({ scheduledDate: day, jobId: z.string().uuid() });

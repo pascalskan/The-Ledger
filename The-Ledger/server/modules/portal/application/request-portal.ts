@@ -210,18 +210,19 @@ export function createPortalRequests(deps: RequestDependencies) {
       const { limit, after, filters } = requestQuery(query, listFilters.client);
       return deps.run(context, async (uow) => {
         const scope = await readPortalScope(deps.accounts, uow);
-        const jobId = filters.jobId ?? null;
-        // A job the account does not see has no requests to ask for.
-        const visible =
-          jobId === null ||
+        const jobId = filters.jobId === undefined ? null : idOf(filters.jobId);
+        // A job the account does not see is not there.
+        if (
+          jobId !== null &&
           (await getClientJob(
             uow,
             { clientId: scope.clientId, siteIds: scope.siteIds, statuses: VISIBLE_JOB_STATUSES },
             jobId,
-          )) !== null;
-        const found = visible
-          ? await deps.requests.listForClient(uow, scope.clientId, scope.siteIds, jobId, after, limit + 1)
-          : [];
+          )) === null
+        ) {
+          throw new NotFoundError();
+        }
+        const found = await deps.requests.listForClient(uow, scope.clientId, scope.siteIds, jobId, after, limit + 1);
         const page = buildPage(found, limit, pageKey);
         const data = await shown(uow, scope, page.data, await deps.requests.readNow(uow));
         return { data, pagination: page.pagination };

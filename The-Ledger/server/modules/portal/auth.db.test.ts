@@ -147,7 +147,7 @@ async function waiting(count: number): Promise<void> {
   for (let tries = 0; tries < 200; tries += 1) {
     const [row] = await owner<{ n: number }>(
       `SELECT count(*)::int AS n FROM pg_stat_activity
-       WHERE datname = current_database() AND usename = 'ledger_app' AND wait_event_type = 'Lock'`,
+       WHERE datname = current_database() AND usename IN ('ledger_app', 'ledger_worker') AND wait_event_type = 'Lock'`,
     );
     if (row!.n >= count) return;
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -841,6 +841,71 @@ describe("the counter and the clocks of a session", () => {
   });
 });
 
+const liveLinks = async (of: Account) =>
+  (
+    await owner<{ n: number }>(
+      "SELECT count(*)::int AS n FROM portal.password_tokens WHERE account_id = $1 AND used_at IS NULL AND superseded_at IS NULL",
+      [of.accountId],
+    )
+  )[0]!.n;
+
+it("leaves no link alive when a reset arrives while the worker stores one", async () => {
+  const own = await account({ invited: true });
+  await link(own, "invitation");
+  const worker = buildRegistries({
+    modules: [createIdentityModule(), tenantModule, createPortalModule()],
+    process: "worker",
+    pool: pools.worker,
+    logger: createLogger({ service: "worker", level: "fatal" }),
+    nodeEnv: "test",
+    defaultLockTimeoutMs: 5000,
+    appOrigin: ORIGIN,
+    emailTransport: { send: async () => undefined },
+  });
+  const { subscriber } = worker.subscribers.subscribersFor("PortalPasswordLinkRequested").find(({ module }) => module === "portal")!;
+  // The worker stops at the old link's row: after its last read, before its own link is written.
+  const release = await hold("SELECT 1 FROM portal.password_tokens WHERE account_id = $1 FOR UPDATE", [own.accountId]);
+  const delivering = worker.runner.run("portal", createSystemContext(own.companyId, "outbox-worker"), (uow) =>
+    subscriber.handle(
+      {
+        eventId: randomUUID(),
+        eventType: "PortalPasswordLinkRequested",
+        eventVersion: "1",
+        occurredAt: new Date().toISOString(),
+        companyId: uow.context.companyId,
+        actorId: null,
+        sourceObjectId: own.accountId,
+        sourceObjectType: "PortalAccount",
+        jobId: null,
+        payload: { accountId: own.accountId, purpose: "invitation" },
+      },
+      uow,
+    ),
+  );
+  await waiting(1);
+  const resetting = own.command("/reset-password").then(() => undefined);
+  await waiting(2);
+  await release();
+  await Promise.all([delivering, resetting]);
+  expect(await liveLinks(own)).toBe(0);
+});
+
+it("changes nothing for an address change over the new address's limit, and says so", async () => {
+  const own = await account();
+  const [first, second] = [address(), address()];
+  await own.change({ email: first });
+  await own.change({ email: second });
+  const ceo = await staff(own.companyId);
+  const res = await supertest(app)
+    .patch(`/api/v1/client-portal/accounts/${own.accountId}`)
+    .set("Authorization", `Bearer ${ceo.token}`)
+    .send({ email: first });
+  expect(code(res)).toEqual([429, "TOO_MANY_ATTEMPTS"]);
+  expect(res.body.error.message).toContain("nothing was changed");
+  const [row] = await owner("SELECT email FROM portal.accounts WHERE account_id = $1", [own.accountId]);
+  expect(row).toEqual({ email: second });
+});
+
 describe("a reset over the link limit", () => {
   it("ends the access, asks for no link and says so", async () => {
     const own = await account({ invited: true });
@@ -849,6 +914,7 @@ describe("a reset over the link limit", () => {
     const { token } = await signedIn(own);
     const links = () => written(own.companyId).filter((type) => type === "PortalPasswordLinkRequested").length;
     const before = links();
+    const earlier = await link(own, "reset");
     // The invitation of a moment ago has used the address's link for five minutes.
     const ceo = await staff(own.companyId);
     const res = await supertest(app)
@@ -858,6 +924,8 @@ describe("a reset over the link limit", () => {
     expect(res.body.error.message).toContain("password was cleared");
     expect(Number(res.headers["retry-after"])).toBeGreaterThan(0);
     expect(links()).toBe(before);
+    expect(await liveLinks(own)).toBe(0);
+    expect(code(await setPassword(earlier))).toEqual([400, "INVALID_LINK"]);
     expect(await liveSessions(own)).toBe(0);
     expect(await probe(token)).toBe(401);
     expect((await login(own.email)).status).toBe(401);

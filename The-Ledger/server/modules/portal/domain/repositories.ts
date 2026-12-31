@@ -111,6 +111,8 @@ export interface AuthorityRecord {
 }
 
 export interface LinkRepository<Uow> {
+  /** Until the unit ends, nobody else holds this account's links. Takes no row. */
+  hold(uow: Uow, accountId: string): Promise<void>;
   /** Ends every live link of the account. */
   supersedeAll(uow: Uow, accountId: string, now: Date): Promise<void>;
   insert(

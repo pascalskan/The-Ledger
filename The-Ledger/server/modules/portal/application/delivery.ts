@@ -35,11 +35,15 @@ export async function sendPortalLink(deps: WorkerDependencies, event: EventEnvel
     token: token.reveal(),
   });
 
-  // New statements: what changed during the send makes the link just sent a dead one. Every command
-  // that ends access writes the account, a reset of an account already `invited` too.
+  // Held from here to the commit, and taken by every command that ends access: none of them falls
+  // between the read below and the link it allows. It is never held during a send.
+  await deps.links.hold(uow, accountId);
+  // New statements: what changed during the send makes the link just sent a dead one. No link is due
+  // any more for another address or kind. Else the account was written meanwhile, perhaps only its
+  // name: the event is retried, which mails a fresh link.
   const after = await recipient();
   if (after === null || after.kind !== before.kind || after.email !== before.email) return;
-  if (after.changed !== before.changed) return;
+  if (after.changed !== before.changed) throw new Error("The portal account was written while its link was being sent");
   await deps.links.supersedeAll(uow, accountId, await deps.accounts.readNow(uow));
   await deps.links.insert(uow, {
     accountId,

@@ -71,7 +71,8 @@ export function requestQuery<S extends z.ZodRawShape>(query: Readonly<Record<str
 }
 
 export const listFilters = {
-  client: { jobId: id.optional() },
+  // Any text: what is no visible job answers 404, as an unknown id does.
+  client: { jobId: z.string().max(64).optional() },
   staff: { status: z.enum(REQUEST_STATUSES).optional(), escalated: z.enum(["true", "false"]).optional() },
 };
 
