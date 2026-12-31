@@ -27,7 +27,7 @@ import { createWorkerTaskList } from "../tasks/task-registry";
 import type { RegisteredWorkerTask } from "../tasks/types";
 import { createTenantStatusLookup } from "../tenant-status/tenant-status-lookup";
 import { guardUserAuthority } from "./user-authority-guard";
-import { CAPABILITY_MODULES, type AuthCapability, type Capability, type EmailCapability } from "./capabilities";
+import { CAPABILITY_MODULES, EMAIL_KINDS, type AuthCapability, type Capability, type EmailCapability } from "./capabilities";
 import {
   PLATFORM_REQUIRER,
   tenantStatusPort,
@@ -511,7 +511,7 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
           `Module "${module.name}" declares the capability "email", which needs the application origin and an e-mail transport`,
         );
       }
-      email = createEmailCapability({ appOrigin, transport: emailTransport });
+      email = createEmailCapability({ appOrigin, transport: emailTransport, kinds: EMAIL_KINDS[module.name]! });
     }
 
     return Object.freeze({
