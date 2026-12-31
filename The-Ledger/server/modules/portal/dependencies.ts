@@ -1,6 +1,7 @@
 import { userAuthorityPort, type ModuleDeps } from "../../platform";
 import { getClientSummary, listClientSiteRefs } from "../operational";
 import type { Clients, Dependencies, WorkerDependencies } from "./application/context";
+import type { RequestDependencies } from "./application/request-context";
 import {
   credentialRepository,
   linkCounterRepository,
@@ -8,6 +9,7 @@ import {
   sessionRepository,
 } from "./infrastructure/access-repositories";
 import { accountRepository } from "./infrastructure/account-repository";
+import { requestRepository } from "./infrastructure/request-repository";
 
 // What the use cases are given: the platform's members, Operational's reads and the module's own
 // repositories.
@@ -31,6 +33,16 @@ export function createDependencies(deps: ModuleDeps): Dependencies {
     sessions: sessionRepository,
     links: linkRepository,
     counters: linkCounterRepository,
+  };
+}
+
+/** Requests (M3). Called while the routers are built. */
+export function createRequestDependencies(deps: ModuleDeps): RequestDependencies {
+  return {
+    run: deps.runInTransaction,
+    authority: deps.ports.get(userAuthorityPort),
+    accounts: accountRepository,
+    requests: requestRepository,
   };
 }
 

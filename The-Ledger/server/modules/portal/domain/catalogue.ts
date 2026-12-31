@@ -14,10 +14,26 @@ export const AUDIT_CATALOGUE = {
   accountChanged: { type: "client_portal_account_changed", jobRequired: false },
   linkRequested: { type: "client_portal_link_requested", jobRequired: false },
   sessionsEnded: { type: "client_portal_sessions_ended", jobRequired: false },
+  // Requests (M3).
+  requestSubmitted: { type: "client_request_submitted", jobRequired: false },
+  requestAcknowledged: { type: "client_request_acknowledged", jobRequired: false },
+  requestInProgress: { type: "client_request_in_progress", jobRequired: false },
+  requestResolved: { type: "client_request_resolved", jobRequired: false },
+  requestDeclined: { type: "client_request_declined", jobRequired: false },
+  requestClosed: { type: "client_request_closed", jobRequired: false },
+  requestJobLinked: { type: "job_created_from_client_request", jobRequired: false },
+  requestViewed: { type: "client_viewed_request", jobRequired: false },
 } as const satisfies Record<string, Registration>;
 
 export const EVENT_CATALOGUE = {
   passwordLinkRequested: { type: "PortalPasswordLinkRequested", jobRequired: false },
   provisioned: { type: "ClientPortalProvisioned", jobRequired: false },
   deactivated: { type: "ClientPortalDeactivated", jobRequired: false },
+  // Requests (M3).
+  requestSubmitted: { type: "ClientRequestSubmitted", jobRequired: false },
+  requestAcknowledged: { type: "ClientRequestAcknowledged", jobRequired: false },
+  requestInProgress: { type: "ClientRequestInProgress", jobRequired: false },
+  requestResolved: { type: "ClientRequestResolved", jobRequired: false },
+  requestDeclined: { type: "ClientRequestDeclined", jobRequired: false },
+  requestJobCreated: { type: "ClientRequestJobCreated", jobRequired: false },
 } as const satisfies Record<string, Registration>;

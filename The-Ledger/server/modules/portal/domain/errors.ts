@@ -7,7 +7,12 @@ export type RefusalCode =
   | "ACCOUNT_DEACTIVATED"
   | "STEP_NOT_ALLOWED"
   | "CLIENT_INACTIVE"
-  | "TOO_MANY_ATTEMPTS";
+  | "TOO_MANY_ATTEMPTS"
+  // Requests (M3).
+  | "ID_IN_USE"
+  | "ALREADY_LINKED"
+  | "EMERGENCY_UNAVAILABLE"
+  | "RATE_LIMITED";
 
 export class RefusedError extends Error {
   override readonly name = "RefusedError";
