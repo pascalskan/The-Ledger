@@ -26,6 +26,7 @@ const CODE_BY_NAME: Readonly<Record<string, string>> = {
   missing_api_key: "key_rejected",
   restricted_api_key: "key_rejected",
   suspended_api_key: "key_rejected",
+  invalid_api_key: "key_rejected",
   invalid_permission: "key_rejected",
 };
 

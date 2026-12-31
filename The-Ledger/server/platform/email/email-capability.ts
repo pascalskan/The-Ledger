@@ -1,3 +1,4 @@
+import { isPlainAddress } from "../config";
 import { EmailDeliveryError, type EmailCapability, type EmailMessage } from "../registry/capabilities";
 import { EmailRefused, noProviderEmailTransport, type EmailTransport, type OutgoingEmail } from "./transport";
 
@@ -52,8 +53,8 @@ const LINK_PATHS = { invitation: "set-password", reset: "set-password", two_fact
 /** Built from configuration and the message alone, never from a request. Throws if it cannot be. */
 function compose(appOrigin: string, message: EmailMessage): OutgoingEmail {
   const { kind, to } = message;
-  // a line break in an address could add a header or a recipient
-  if (typeof to !== "string" || /[\x00-\x1f\x7f-\x9f]/.test(to)) throw new Error("not an address");
+  // `x<other@co>`, a list or a line break could add a header or send to somebody else
+  if (typeof to !== "string" || !isPlainAddress(to)) throw new Error("not an address");
   if (kind === "sign_in_code") {
     const { code } = message;
     if (!/^\d{6}$/.test(code)) throw new Error("not a six-digit code");

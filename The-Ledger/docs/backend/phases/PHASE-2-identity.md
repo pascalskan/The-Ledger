@@ -51,7 +51,7 @@ Read these first, because they are departures or gaps that change what the owner
 | S2-08 | `requireRole`, and `UserContext` for all modules | §4.9, §4.10 |
 | S2-09 | Events `UserCreated`, `UserRoleChanged`, `UserDeactivated`, `UserReactivated`, `TwoFactorChanged`, `SessionStarted`, `SessionRevoked`; audit entries for role changes, archives, reactivations, two-factor changes and session revocations | §7, §8 |
 | S2-10 | User management by the CEO: create a user, read one, list, change role, deactivate (archive), reactivate | §5, §6. The gate items "expects 404" and "only the CEO can change a role" need these |
-| S2-11 | E-mail delivery, with no provider behind it | §4.7 |
+| S2-11 | E-mail delivery, with no provider behind it in this phase (Resend since, D-57) | §4.7 |
 | S2-12 | Removal of `passport`, `passport-local`, `express-session`, `memorystore`, `connect-pg-simple` and their `@types` packages | §1.5 (PA2-07) |
 | S2-13 | Recovering a company that has lost its CEO (owner, D-21) | Script commands (§5.8) |
 | S2-14 | The password and a two-factor code again for changes to a CEO (owner, D-20), for every reactivation and for every change of role | §4.12 |
@@ -69,7 +69,7 @@ Read these first, because they are departures or gaps that change what the owner
 | The archive period, its timer, the anonymous label at its end, and the erase command | Phase 9 | D-19. §4.14 says what Phase 9 must change |
 | Drawing a QR code for the authenticator set-up | Track F | The API answers the key and the `otpauth` address; a screen needs a library (the owner's approval) or its own code to draw them. The key can be typed by hand |
 | A signed-in user changing their own password or e-mail address | Later | Not on the roadmap. Password reset covers a password change. The script can correct the address of a user who has never signed in |
-| An e-mail provider | A later phase; the owner's choice | No new outside service |
+| An e-mail provider | A later phase (chosen since: Resend, D-57) | No new outside service |
 | Rate limits by client address | Phase 9 | Phase 0 §4.10: `trust proxy` stays `false` |
 | Any frontend change | Track F | D-13 |
 | Display tags and profile labels (Owner, Supervisor, Driver) | With worker profiles, Phase 3 | D-02: not authorisation |
@@ -1851,7 +1851,7 @@ Done.
 | OQ2-04 | How is a user found before there is a company? | A small table holding only address, company and user (§3.3), and the company id inside every secret token. One query crosses companies, and Row Level Security later exempts one small table | The address on `users` (the cross-company read and the RLS exemption would cover the whole table); a `SECURITY DEFINER` function (banned, Phase 0 §4.10) | PM |
 | OQ2-05 | How does a public route get a context and sign a token? | PA2-01: a narrow capability for the `identity` module only; scripts need none | Giving every module `createSystemContext` or the signing key | PM |
 | OQ2-06 | How is the initial CEO created? | By the provisioning script in the provisioning transaction (§4.8). Atomic, and no personal data in an event. **This departs from the roadmap and the event document**, which name a `TenantProvisioned` subscriber | A subscriber reading details the script saved in a holding table (two homes for personal data, and a company can exist with no CEO); personal data in the event (forbidden) | PM, as a roadmap departure |
-| OQ2-07 | Who creates and sends password links, and what happens with no provider? | A worker subscriber (§4.7). With no provider, nothing is created or sent, and **nobody can sign in outside the tests**. A provider must be chosen before the frontend switches to the backend. **Risk accepted:** the worker can insert tokens (§3.11) | Creating and sending in the API request (timing shows which addresses exist; no retry); printing a link from the script (forbidden); a file or console adapter (a live secret on disk) | PM; the provider's timing is answered (D-21) |
+| OQ2-07 | Who creates and sends password links, and what happens with no provider? | A worker subscriber (§4.7). With no provider, nothing is created or sent, and **nobody can sign in outside the tests**. The service, Resend (D-57), must be switched on before the frontend switches to the backend. **Risk accepted:** the worker can insert tokens (§3.11) | Creating and sending in the API request (timing shows which addresses exist; no retry); printing a link from the script (forbidden); a file or console adapter (a live secret on disk) | PM; the provider's timing is answered (D-21) |
 | OQ2-08 | How are refresh tokens kept? | `sessions` and `refresh_tokens`; revocation is a column, never a delete (D-05), and old rows let reuse be detected. The Auth document's "deleted on logout" is not followed | One table with deletes | PM |
 | OQ2-09 | A rotated-out token is used again. Two tabs? | Always refused; within 10 seconds it is not treated as theft. The gate item "rotated-out tokens are refused" holds. A client that lost the response to a refresh signs in again | A grace period that accepts the old token (breaks the gate); revoking at once (signs users out when two tabs refresh together) | PM |
 | OQ2-10 | How long can a session live? | 7 days without use, 30 days in all | No absolute limit (a stolen, regularly used session never ends) | PM |

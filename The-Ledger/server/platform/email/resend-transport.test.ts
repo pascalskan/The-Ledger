@@ -125,6 +125,8 @@ describe("the request", () => {
 });
 
 describe("refused or unknown", () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it.each([
     [400, true, "rejected"],
     [401, true, "key_rejected"],
@@ -147,6 +149,7 @@ describe("refused or unknown", () => {
     ["monthly_quota_exceeded", 429, "monthly_limit"],
     ["rate_limit_exceeded", 429, "rate_limit"],
     ["restricted_api_key", 403, "key_rejected"],
+    ["invalid_api_key", 403, "key_rejected"],
     ["constructor", 429, "limit"],
   ])("the service's name %s is logged as our own word", async (name, status, code) => {
     const { endpoint } = await serve(answer(status, JSON.stringify({ name, message: words })));
@@ -168,7 +171,7 @@ describe("refused or unknown", () => {
       res.writeHead(401);
       res.write("{");
     });
-    expect(await failureOf(endpoint, linkMessage, { codeMs: 200, linkMs: 200 })).toEqual({
+    expect(await failureOf(endpoint, linkMessage, { codeMs: 2000, linkMs: 2000 })).toEqual({
       refused: true,
       code: "key_rejected",
       status: 401,
@@ -176,8 +179,8 @@ describe("refused or unknown", () => {
   });
 
   it.each([
-    ["a code", codeMessage, { codeMs: 100, linkMs: 60_000 }],
-    ["a link", linkMessage, { codeMs: 60_000, linkMs: 100 }],
+    ["a code", codeMessage, { codeMs: 2000, linkMs: 60_000 }],
+    ["a link", linkMessage, { codeMs: 60_000, linkMs: 2000 }],
   ])("a server that hangs on %s: the request is aborted, unknown", async (_what, message, timeouts) => {
     let closed = false;
     const { endpoint } = await serve((res) => void res.on("close", () => (closed = true)));
@@ -197,15 +200,25 @@ describe("refused or unknown", () => {
     expect(other.seen).toEqual([]);
   });
 
+  it("connection refused: nothing was sent, so refused", async () => {
+    const { server, endpoint } = await serve(answer(200));
+    await new Promise((resolve) => server.close(resolve));
+    expect(await failureOf(endpoint)).toEqual({ refused: true, code: "unreachable", status: undefined });
+  });
+
+  const notFound = { code: "ENOTFOUND", syscall: "getaddrinfo" };
+  const refusedAt = { code: "ECONNREFUSED", syscall: "connect" };
   it.each([
-    ["connection refused", async () => {
-      const { server, endpoint } = await serve(answer(200));
-      await new Promise((resolve) => server.close(resolve));
-      return endpoint;
-    }],
-    ["name not found", async () => "http://no-such-host.invalid/emails"],
-  ])("%s: nothing was sent, so refused", async (_what, endpointOf) => {
-    expect(await failureOf(await endpointOf())).toEqual({ refused: true, code: "unreachable", status: undefined });
+    ["name not found", notFound, true],
+    ["a passing failure to look the name up", { code: "EAI_AGAIN", syscall: "getaddrinfo" }, true],
+    ["every address refused", new AggregateError([refusedAt, refusedAt]), true],
+    ["one address refused, one unreachable", new AggregateError([refusedAt, { code: "ENETUNREACH", syscall: "connect" }]), false],
+    ["one address refused, one reset", new AggregateError([refusedAt, { code: "ECONNRESET", syscall: "read" }]), false],
+    ["no attempt named", new AggregateError([]), false],
+  ])("%s (mocked, no network): refused %s", async (_what, cause, refused) => {
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(Object.assign(new TypeError("fetch failed"), { cause }));
+    const code = refused ? "unreachable" : "connection";
+    expect(await failureOf("http://127.0.0.1:9/emails")).toEqual({ refused, code, status: undefined });
   });
 
   it("a 2xx is a success whatever its body, and the body is let go", async () => {

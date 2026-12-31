@@ -449,6 +449,13 @@ function readAppOrigin(env: Env, issues: ConfigIssue[]): string {
 // Printable ASCII with no space: what can go in a header.
 const API_KEY = /^[\x21-\x7e]{1,200}$/;
 const ADDRESS = String.raw`[^\s<>@,;:"()\[\]\\\x00-\x1f\x7f-\x9f]+@[^\s<>@,;:"()\[\]\\\x00-\x1f\x7f-\x9f]+\.[^\s<>@,;:"()\[\]\\\x00-\x1f\x7f-\x9f]+`;
+const PLAIN_ADDRESS = new RegExp(`^${ADDRESS}$`);
+
+/** One address and nothing else: the rule for EMAIL_FROM's address and for every recipient. */
+export function isPlainAddress(text: string): boolean {
+  return text.length <= 320 && PLAIN_ADDRESS.test(text);
+}
+
 // `address` or `Name <address>`; the name can hold no comma, quote or second address.
 const EMAIL_FROM = new RegExp(String.raw`^(?:${ADDRESS}|[^<>@,;:"\\\x00-\x1f\x7f-\x9f]*<${ADDRESS}>)$`);
 
