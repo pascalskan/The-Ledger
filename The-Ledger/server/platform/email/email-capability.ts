@@ -1,3 +1,4 @@
+import { isPlainAddress } from "../config";
 import { EmailDeliveryError, type EmailCapability, type EmailMessage } from "../registry/capabilities";
 import { EmailRefused, noProviderEmailTransport, type EmailTransport, type OutgoingEmail } from "./transport";
 
@@ -15,13 +16,45 @@ const codeText = (code: string) =>
     "If you did not try to sign in, use Forgot password on the sign-in page.",
   ].join("\n\n");
 
+/**
+ * The words of the three link messages (Phase 0 §4.11.3), for a transport: the message it is
+ * handed holds the link alone. The lifetimes are Phase 2's (identity's `domain/password-link.ts`).
+ * No company, no person, nothing about the business.
+ */
+const LINK_EMAILS = {
+  invitation: {
+    subject: "Set your password for The Ledger",
+    what: "You have been invited to The Ledger. Open this link to set your password:",
+    lasts: "72 hours",
+    unexpected: "If you did not expect this, ignore this message.",
+  },
+  reset: {
+    subject: "Reset your password for The Ledger",
+    what: "Open this link to set a new password for The Ledger:",
+    lasts: "1 hour",
+    unexpected: "If you did not ask for this, ignore this message. Your password has not changed.",
+  },
+  two_factor: {
+    subject: "Set up two-step sign-in for The Ledger",
+    what: "Open this link to set up two-step sign-in for The Ledger:",
+    lasts: "1 hour",
+    unexpected: "If you did not expect this, do not open the link. Use Forgot password on the sign-in page.",
+  },
+} as const;
+
+export function linkEmail(kind: keyof typeof LINK_EMAILS, link: string): { subject: string; text: string } {
+  const { subject, what, lasts, unexpected } = LINK_EMAILS[kind];
+  const rules = `The link lasts ${lasts} and works once. Nobody will ever ask you to send it to them.`;
+  return { subject, text: [what, link, rules, unexpected].join("\n\n") };
+}
+
 const LINK_PATHS = { invitation: "set-password", reset: "set-password", two_factor: "two-factor" } as const;
 
 /** Built from configuration and the message alone, never from a request. Throws if it cannot be. */
 function compose(appOrigin: string, message: EmailMessage): OutgoingEmail {
   const { kind, to } = message;
-  // a line break in an address could add a header or a recipient
-  if (typeof to !== "string" || /[\x00-\x1f\x7f-\x9f]/.test(to)) throw new Error("not an address");
+  // `x<other@co>`, a list or a line break could add a header or send to somebody else
+  if (typeof to !== "string" || !isPlainAddress(to)) throw new Error("not an address");
   if (kind === "sign_in_code") {
     const { code } = message;
     if (!/^\d{6}$/.test(code)) throw new Error("not a six-digit code");

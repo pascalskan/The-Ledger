@@ -1,9 +1,10 @@
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { SignJWT, UnsecuredJWT } from "jose";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadApiConfig, type FullApiConfig } from "../config";
 import { importAuthKeys, type AuthKeys } from "./keys";
 import {
+  IAT_TOLERANCE_SECONDS,
   signPlatformToken,
   signPortalToken,
   TokenExpiredError,
@@ -226,7 +227,7 @@ describe("platform token verification (G0-32)", () => {
     await expect(signPlatformToken({ ...signed, sid: "abc" }, auth.platform)).rejects.toThrow();
   });
 
-  it("(m6) a 30-minute token issued 20 minutes ago is invalid, not expired: it is older than the 15-minute maximum age", async () => {
+  it("(m6) a 30-minute token issued 20 minutes ago is invalid, not expired: its lifetime is over 15 minutes", async () => {
     const token = await craft({ iat: now() - 20 * 60, exp: now() - 20 * 60 + 30 * 60 });
     const error = await rejection(verifyPlatformToken(token, auth.platform));
     expect(error).toBeInstanceOf(TokenInvalidError);
@@ -257,6 +258,53 @@ describe("platform token verification (G0-32)", () => {
       rejection(verifyPlatformToken(await craft({ omit: ["company_id"] }), auth.platform)),
     ]);
     expect(new Set(errors.map((e) => e.message)).size).toBe(1);
+  });
+});
+
+describe.each([
+  ["platform", (iat: number, exp: number) => craft({ iat, exp }), (t: string) => verifyPlatformToken(t, auth.platform)],
+  [
+    "portal",
+    async (iat: number, exp: number) => {
+      await authPromise;
+      return new SignJWT({ company_id: company, client_id: client, role: "client", iat, exp })
+        .setProtectedHeader({ alg: "HS256" })
+        .setIssuer("the-ledger")
+        .setAudience("ledger-portal")
+        .setSubject(portalClaims.sub)
+        .sign(auth.portal);
+    },
+    (t: string) => verifyPortalToken(t, auth.portal),
+  ],
+] as const)("the clock tolerance for %s tokens (D-55), on a fixed clock", (_type, mint, verify) => {
+  const at = 1_900_000_000;
+  const setClock = (seconds: number) => vi.useFakeTimers({ now: seconds * 1000, toFake: ["Date"] });
+  afterEach(() => void vi.useRealTimers());
+
+  it("accepts an iat 5 seconds ahead and refuses 6, as invalid", async () => {
+    expect(IAT_TOLERANCE_SECONDS).toBe(5);
+    setClock(at);
+    await expect(verify(await mint(at + 5, at + 605))).resolves.toBeDefined();
+    const error = await rejection(verify(await mint(at + 6, at + 606)));
+    expect(error).toBeInstanceOf(TokenInvalidError);
+  });
+
+  it("has no tolerance on exp", async () => {
+    setClock(at);
+    for (const exp of [at, at - 1]) {
+      expect(await rejection(verify(await mint(at - 600, exp)))).toBeInstanceOf(TokenExpiredError);
+    }
+    await expect(verify(await mint(at - 600, at + 1))).resolves.toBeDefined();
+  });
+
+  it("a token signed 5 seconds ahead expires at its own exp", async () => {
+    setClock(at);
+    const token = await mint(at + 5, at + 905);
+    await expect(verify(token)).resolves.toBeDefined();
+    setClock(at + 904);
+    await expect(verify(token)).resolves.toBeDefined();
+    setClock(at + 905);
+    expect(await rejection(verify(token))).toBeInstanceOf(TokenExpiredError);
   });
 });
 

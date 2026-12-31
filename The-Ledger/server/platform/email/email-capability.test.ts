@@ -39,6 +39,25 @@ function expectFixed(error: EmailDeliveryError, refused: boolean) {
 
 afterEach(() => vi.useRealTimers());
 
+describe("the recipient is one plain address", () => {
+  it.each([
+    "x<victim@co.example>",
+    "<person@example.invalid>",
+    "a@example.invalid,b@example.invalid",
+    "a@example.invalid;b@example.invalid",
+    "a@example.invalid b@example.invalid",
+    "person@example.invalid\r\nBcc: x@y.invalid",
+    "person@localhost",
+    "",
+    `${"x".repeat(320)}@example.invalid`,
+  ])("refuses %j, and hands nothing over", async (bad) => {
+    const { email, sent } = capability();
+    expectFixed(await failure(email.send({ kind: "reset", to: bad, token: "t" })), true);
+    expectFixed(await failure(email.send({ kind: "sign_in_code", to: bad, code: "123456" })), true);
+    expect(sent).toEqual([]);
+  });
+});
+
 describe("deps.email (PA2-05)", () => {
   it.each([
     ["invitation", "set-password"],
