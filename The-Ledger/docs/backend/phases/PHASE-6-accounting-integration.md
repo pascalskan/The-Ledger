@@ -238,7 +238,7 @@ Tasks here: `accounting.sweep` (60 s), `accounting.send` (15 s).
 
 ### 4.2 Providers
 
-An adapter states `availability` (`not_available`, `available`) and whether it can `update` and `void`. `send(operation, reference, sendKey, payload, externalId|null)` (the known external id) has a 30 s timeout and answers `accepted` (with the provider's id, if any), `refused` (a code), `not_reached` (known that nothing arrived) or `unknown`; a thrown error or timeout is `unknown`. The reference names the record for ever; the send key names one send, so a `create` after a `void` is not taken for a repeat.
+An adapter states `availability` (`not_available`, `available`) and whether it can `update` and `void`. `send(operation, reference, sendKey, payload, externalId|null)` (the known external id) has a 30 s timeout and answers `accepted` (with the provider's id, if any), `refused` (a code of letters, digits, `_`, `.` and `-`, at most 64; anything else is kept as `refused`), `not_reached` (known that nothing arrived) or `unknown`; a thrown error or timeout is `unknown`, and nothing of the error is logged or kept. The reference names the record for ever; the send key names one send, so a `create` after a `void` is not taken for a repeat.
 
 The four real adapters have no network code and cannot be switched on. **The simulated provider** exists only when the module factory was given `simulatedProvider` (the real registry never does) **and** the database name ends in `_test` (checked by the use case, by the send task and by the triggers). Without both it is never listed. Whatever it touches says `simulated: true`. No fact about a real provider is in this design.
 
@@ -393,7 +393,7 @@ Exported from its `index.ts`, called with the caller's unit (not ports, not `hum
 
 ### 4.8 Locks
 
-After the acting user, and after Phase 5's 9a and 9b, though nothing here locks a `financial` row (the worker cannot): **10a** advisory lock `accounting.provider:<company>` (shared to sweep a record, to claim, for step 2, to record an answer, to ask to send, to retry and to answer; exclusive to change settings, switch a provider or withdraw a request) → **10b** `sync_records` `NKU`, ascending `sync_id`.
+After the acting user, and after Phase 5's 9a and 9b, though nothing here locks a `financial` row (the worker cannot): **10a** advisory lock `accounting.provider:<company>` (shared to sweep a record, to claim, for step 2, to record an answer, to ask to send, to retry and to answer; exclusive to change settings, switch a provider or withdraw a request) → **10b** `sync_records` `NKU`, ascending `sync_id` → the `send_requests` row.
 
 A request's `cutoff` and a row's `queued_at` are both `clock_timestamp()`. A sweep that wrote its row before the CEO asked and committed after is included, although the CEO did not see it; the gap is one short unit.
 
@@ -471,7 +471,7 @@ Consumed: none. Produced in the unit of the change; key `eventId`; strict payloa
 | Event | `jobRequired` | Payload | When |
 |---|---|---|---|
 | `AccountingSyncRequested` | no | `requestId, provider, scope, recordCount, requestedBy` | UC6-05, 07 |
-| `AccountingSyncSucceeded` | yes | `recordId, jobId, provider, operation, sequence, simulated` | An accepted outcome, a late one included. A person's answer has its audit entry and no event |
+| `AccountingSyncSucceeded` | yes | `recordId, jobId, provider, operation, sequence, simulated` | An accepted outcome, or a late `accepted` that becomes the answer (one that only flags the row has its audit entry alone). A person's answer has its audit entry and no event |
 | `AccountingSyncFailed` | yes | the same plus `failureCode, willRetry` | A call made that was `refused`, `not_reached` or `unknown` (a passed lease included). Never for a call not made |
 | `AccountingSyncRetryQueued` | yes | `recordId, jobId, provider, nextAttemptAt` | A retry is set |
 
@@ -491,7 +491,7 @@ Registered to `accounting`. Actor: the CEO, or `system` with the task's name (wi
 | `accounting_sync_recorded_by_hand` | yes | UC6-08 | answer; note; held previous → new; `closesCorrection` |
 | `accounting_sync_retry_queued` | yes | An automatic retry is set (a person's retry is `_requested`) | |
 | `accounting_sync_excluded` / `_included` | yes | UC6-09, and UC6-08 with `doNotSend` | the reason |
-| `accounting_sync_correction_required` | yes | Each new correction that changes sent values while the books hold something (§4.3) | held → current |
+| `accounting_sync_correction_required` | yes | As §4.3 says: a new correction that changes sent values while the books hold something, or a difference left by what they now hold | held → current |
 | `accounting_sync_correction_succeeded` / `_failed` | yes | As well as `_succeeded` or `_failed`, for **any** `create`, `update` or `void` started while the correction was open | |
 
 A correction is closed, and `correction_required_for` cleared, when nothing differs: by an accepted send (`_correction_succeeded`), a person's answer (`closesCorrection`) or a later correction (`_queue_changed`). A closing entry covers every `_required` up to the correction it names. `_succeeded` or `_failed` follows each send started while one was open; an accepted send that still leaves a difference is `_succeeded` for what it sent, and the newer one stays open. On the three `_correction_*` types the **source is the original record and the destination the correction record**: the latest `correctionId` read for `_required`; the attempt's frozen `correction_id` for the others.
