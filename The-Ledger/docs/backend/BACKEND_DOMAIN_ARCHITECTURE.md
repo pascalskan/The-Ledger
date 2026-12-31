@@ -338,7 +338,7 @@ Financial Normalization transforms operational events into financial records —
 - Manage accounting provider connections (QuickBooks, Xero, FreshBooks, Zoho)
 - Execute sync of approved financial records to downstream providers
 - Enforce sync lifecycle: Pending → Syncing → Synced | Failed → Retry
-- Run reconciliation against downstream provider data
+- Run reconciliation against downstream provider data (this and the next two: built with the first real accounting system, D-52)
 - Surface exceptions with traceable source events
 - Manage financial controls (accept a difference, or leave an item out of the comparison; never a change to an approved record, D-53)
 - Enforce: sync never creates or modifies financial records in The Ledger
@@ -348,9 +348,9 @@ Financial Normalization transforms operational events into financial records —
 
 **Produces Events:**
 - `AccountingSyncRequested`, `AccountingSyncSucceeded`, `AccountingSyncFailed`, `AccountingSyncRetryQueued`
-- `ReconciliationRunCompleted`, `ReconciliationExceptionDetected`
+- Later, built with the first real accounting system, D-52: `ReconciliationRunCompleted`, `ReconciliationExceptionDetected`
 - `ExceptionResolved`, `ExceptionRejected`
-- `FinancialControlApproved`, `FinancialControlRejected`
+- `FinancialControlApproved`, `FinancialControlRejected` (the last three lines together)
 
 **Consumes Events:** none. It fills its queue by checking the approved records at short intervals (D-53).
 
@@ -500,7 +500,8 @@ Submission & Review Context
 Financial Normalization Context
   ├── all financial records live here (post-approval)
   ├── receives from → Review Centre (approval-effects port, same transaction — D-17)
-  └── publishes to → Accounting Integration, Financial Intelligence, Intelligence, Reporting
+  ├── read by → Accounting Integration (its repeated check, D-53)
+  └── publishes to → Financial Intelligence, Intelligence, Reporting
 
 Financial Intelligence Context
   ├── advisory analysis layer over Financial Normalization

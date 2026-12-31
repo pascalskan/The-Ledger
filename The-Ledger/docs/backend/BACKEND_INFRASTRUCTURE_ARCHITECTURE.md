@@ -61,14 +61,14 @@ Both processes run from the same codebase and share the same database. They are 
 
 ### Application Configuration
 
-All configuration is injected via environment variables. No configuration is hardcoded. Sensitive values (database credentials, JWT signing key, accounting provider API keys) are stored in environment variables, never in code.
+All configuration is injected via environment variables. No configuration is hardcoded. Sensitive values (database credentials, JWT signing key) are stored in environment variables, never in code.
 
 **Required environment variables:**
 - `DATABASE_URL` — PostgreSQL connection string
 - `JWT_PRIVATE_KEY` — Private key for JWT signing
 - `JWT_PUBLIC_KEY` — Public key for JWT verification
 - `PORTAL_JWT_SECRET` — Secret for portal JWT signing
-- `ACCOUNTING_*_API_KEY` — Per-provider API keys
+- No accounting key exists yet: the job that connects the first real accounting system decides where its keys live (D-52)
 - `EMAIL_*` — Email service credentials
 - A two-factor key — encrypts authenticator secrets (D-20). Named and specified in PHASE-2-identity.md
 - `FILE_STORAGE_*` — File storage configuration
@@ -112,7 +112,7 @@ Background workers process jobs from the queue. The worker process runs continuo
 - Delivers exports via configured method (email, portal, download link)
 - Updates distribution record status (pending → delivered | failed)
 
-**6. Reconciliation Worker**
+**6. Reconciliation Worker** (not built; built with the first real accounting system, D-52)
 - Runs on a configured schedule (daily, or on-demand CEO trigger)
 - Fetches data from accounting provider APIs
 - Compares with Ledger financial records
@@ -122,7 +122,7 @@ Background workers process jobs from the queue. The worker process runs continuo
 
 - Workers use at-least-once processing; all handlers must be idempotent
 - Each job is claimed with a processing lock (record status = `processing`, locked_at timestamp)
-- Jobs stuck in `processing` for > 5 minutes are automatically reset to `pending` (stale lock recovery)
+- Jobs stuck in `processing` for > 5 minutes are automatically reset to `pending` (stale lock recovery). Not a send to an accounting system: once it was called its outcome is unknown, and it waits for the CEO (D-53)
 - Dead-lettered jobs are retained for manual inspection and requeue
 
 ---
@@ -208,7 +208,7 @@ Each provider adapter implements a common interface:
 ```
 interface AccountingProviderAdapter {
   // what it can do: availability, update, void
-  send(operation: 'create' | 'update' | 'void', reference, sendKey, payload): Promise<SendResult>
+  send(operation: 'create' | 'update' | 'void', reference, sendKey, payload, externalId): Promise<SendResult>
   list(cursor): Promise<ProviderItems>   // with comparison (D-52)
 }
 ```
