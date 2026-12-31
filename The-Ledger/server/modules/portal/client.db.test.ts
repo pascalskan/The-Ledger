@@ -412,9 +412,24 @@ describe("every portal route", () => {
     expect(hidden.filter((text) => res.text.includes(text))).toEqual([]);
   });
 
-  it("refuses a staff token and takes no query but its own", async () => {
-    const res = await staff(w.own.ceo, "get", "/job-summaries/x");
-    expect(res.status).toBe(404);
+  it.each(Object.entries(ROUTES))("%s refuses a staff token", async (route, path) => {
+    const sid = randomUUID();
+    await owner(
+      `INSERT INTO identity.sessions (session_id, company_id, user_id, tenant_lifecycle_version, absolute_expires_at)
+       SELECT $1, $2, $3, lifecycle_version, now() + interval '1 hour' FROM tenant.companies WHERE company_id = $2`,
+      [sid, w.own.companyId, w.own.ceo.userId],
+    );
+    const { companyId, userId, role } = w.own.ceo;
+    const token = await signPlatformToken(
+      { sub: userId, company_id: companyId, role, email: "x@example.invalid", sid },
+      auth.platform,
+    );
+    const url = `/portal/v1${path(w)}`;
+    const request = route.startsWith("POST") ? supertest(app).post(url).send({}) : supertest(app).get(url);
+    expect((await request.set("Authorization", `Bearer ${token}`)).status).toBe(401);
+  });
+
+  it("takes no query but its own", async () => {
     for (const path of ["/me?x=1", "/dashboard?siteId=1", "/sites?status=active", "/jobs?clientId=x", `/jobs/${w.x.jobs.active.jobId}?a=1`, "/jobs?status=draft", "/jobs?siteId=a&siteId=b"]) {
       expect([path, (await portal(w.me, path)).status]).toEqual([path, 400]);
     }
@@ -555,7 +570,7 @@ describe("what a client sees", () => {
     const got = (await seen(theirs, `/jobs?cursor=${first}`)).data.map((j: { jobId: string }) => j.jobId);
     expect(got.filter((id: string) => !Object.values(w.y.jobs).some((j) => j.jobId === id))).toEqual([]);
     const bad = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
-    for (const value of ["x", bad({ scheduledDate: "2030-02-30", jobId: randomUUID() }), bad({ scheduledDate: "0000-01-01", jobId: randomUUID() }), bad({ siteId: randomUUID() })]) {
+    for (const value of ["x", bad({ scheduledDate: "2030-02-30", jobId: randomUUID() }), bad({ scheduledDate: "0000-01-01", jobId: randomUUID() }), bad({ scheduledDate: "10000-01-01", jobId: randomUUID() }), bad({ siteId: randomUUID() })]) {
       expect((await portal(w.me, `/jobs?cursor=${value}`)).status).toBe(400);
     }
     expect((await portal(w.me, "/sites?cursor=x")).status).toBe(400);
@@ -589,6 +604,112 @@ async function lockWaiter(): Promise<void> {
   }
   throw new Error("No statement waited for a lock");
 }
+
+async function shiftEnded(of: Company, jobId: string, workerId: string) {
+  await seeded(
+    `INSERT INTO operational.shifts (company_id, shift_id, assignment_id, job_id, worker_id, status, started_at, ended_at,
+       break_minutes, offline_queued, recorded_by, start_received_at, end_received_at)
+     SELECT company_id, gen_random_uuid(), assignment_id, job_id, worker_id, 'ended', now() - interval '3 hours',
+       now() - interval '2 hours', 0, false, worker_id, now(), now()
+       FROM operational.job_assignments WHERE company_id = $1 AND job_id = $2 AND worker_id = $3`,
+    [of.companyId, jobId, workerId],
+  );
+}
+
+describe("what else a client is shown", () => {
+  const ids = (jobs: readonly { jobId: string }[]) => jobs.map((job) => job.jobId);
+
+  it("gives every value of a job's detail", async () => {
+    const w = await world();
+    const { jobId, title } = w.x.jobs.active;
+    await seeded("UPDATE operational.jobs SET scheduled_end_date = '2030-01-20' WHERE job_id = $1", [jobId]);
+    await seeded(
+      "UPDATE operational.job_milestones SET status = 'completed', target_date = '2030-02-01', completed_date = '2030-02-03' WHERE job_id = $1 AND title = $2",
+      [jobId, w.x.milestone],
+    );
+    await seeded(
+      "UPDATE operational.job_deliverables SET status = 'submitted', issued_date = '2030-02-04' WHERE job_id = $1 AND title = $2",
+      [jobId, w.x.deliverable],
+    );
+    expect((await seen(w.me, `/jobs/${jobId}`)).data).toEqual({
+      jobId,
+      title,
+      site: { siteId: w.x.sites.inactive, name: "Yard" },
+      scheduledDate: "2030-01-03",
+      scheduledEndDate: "2030-01-20",
+      status: "active",
+      summary: null,
+      managerName: expect.stringMatching(/^Pat /),
+      crew: [{ name: null, role: null, onSite: true }],
+      milestones: [{ title: w.x.milestone, status: "completed", targetDate: "2030-02-01", completedDate: "2030-02-03" }],
+      deliverables: [{ title: w.x.deliverable, status: "submitted", issuedDate: "2030-02-04" }],
+    });
+    expect((await seen(w.me, `/sites/${w.x.sites.active}`)).data).toEqual({
+      siteId: w.x.sites.active,
+      name: "Yard",
+      address: { street: "1 Road", city: "Leeds", postcode: "LS1 1AA", country: "GB" },
+      siteType: "office",
+      status: "active",
+    });
+  });
+
+  it("shows no crew on a job awaiting closure, and nobody on site for an ended shift", async () => {
+    const w = await world();
+    const other = await user(w.own.companyId, "worker");
+    await assign(w.own, w.x.jobs.pending_closure.jobId, other.userId);
+    await assign(w.own, w.x.jobs.scheduled.jobId, other.userId);
+    await shiftEnded(w.own, w.x.jobs.scheduled.jobId, other.userId);
+    expect((await seen(w.me, `/jobs/${w.x.jobs.pending_closure.jobId}`)).data.crew).toEqual([]);
+    const { crew } = (await seen(w.me, `/jobs/${w.x.jobs.scheduled.jobId}`)).data;
+    expect(crew.map((member: { onSite: boolean }) => member.onSite)).toEqual([false, false]);
+  });
+
+  it("gives at most five next jobs, none of the past", async () => {
+    const w = await world();
+    const past = await job(w.own, w.x.clientId, w.x.sites.active, "scheduled", "2000-01-01");
+    const more = [];
+    for (const day of ["11", "12", "13", "14"]) {
+      more.push(await job(w.own, w.x.clientId, w.x.sites.active, "scheduled", `2030-01-${day}`));
+    }
+    const next = ids((await seen(w.me, "/dashboard")).data.nextJobs);
+    expect(next).toEqual([w.x.jobs.scheduled, w.x.jobs.active, ...more.slice(0, 3)].map((j) => j.jobId));
+    expect(next).not.toContain(past.jobId);
+  });
+
+  it("counts the open requests of the sites an account reaches", async () => {
+    const w = await world();
+    await submit(w.me, w.x.jobs.scheduled.jobId);
+    await submit(w.me, w.x.jobs.active.jobId);
+    const narrowed = await account(w.own, w.y.clientId, []);
+    expect((await seen(narrowed, "/dashboard")).data.openRequests).toBe(0);
+    await owner("UPDATE portal.accounts SET all_sites = false WHERE account_id = $1", [w.me.accountId]);
+    await seeded("INSERT INTO portal.account_sites (company_id, account_id, site_id, added_by) VALUES ($1, $2, $3, $4)", [
+      w.own.companyId, w.me.accountId, w.x.sites.active, w.own.ceo.userId,
+    ]);
+    expect((await seen(w.me, "/dashboard")).data.openRequests).toBe(1);
+  });
+
+  it("pages sites, and jobs of one date, across every break", async () => {
+    const w = await world();
+    for (const day of ["02", "02", "03"]) await job(w.own, w.x.clientId, w.x.sites.active, "scheduled", `2030-01-${day}`);
+    // A year Operational accepts, long before this one.
+    await job(w.own, w.x.clientId, w.x.sites.active, "scheduled", "0206-05-01");
+    for (const [path, key] of [["/jobs", "jobId"], ["/sites", "siteId"]] as const) {
+      const whole = (await seen(w.me, path)).data.map((row: Record<string, string>) => row[key]);
+      const paged: string[] = [];
+      let cursor: string | null = "";
+      while (cursor !== null) {
+        const body: { data: Record<string, string>[]; pagination: { nextCursor: string | null } } = await seen(
+          w.me,
+          `${path}?limit=1&cursor=${cursor}`,
+        );
+        paged.push(...body.data.map((row) => row[key]!));
+        cursor = body.pagination.nextCursor;
+      }
+      expect(paged).toEqual(whole);
+    }
+  });
+});
 
 describe("UC6a-06 job summaries", () => {
   it("are the CEO's and the job's manager's, on any status, recorded without their text", async () => {
@@ -666,6 +787,48 @@ describe("UC6a-07 client names", () => {
     release();
     await change;
     expect((await writing).status).toBe(403);
+  });
+
+  it("refuses a PM whose worker is taken off the job while their request waits", async () => {
+    const w = await world();
+    const starter = await user(w.own.companyId, "worker");
+    const jobId = w.x.jobs.scheduled.jobId;
+    await assign(w.own, jobId, starter.userId);
+    let release!: () => void;
+    const freed = new Promise<void>((resolve) => (release = resolve));
+    let taken!: () => void;
+    const locked = new Promise<void>((resolve) => (taken = resolve));
+    const change = pools.owner.inTransaction(async (client) => {
+      await client.query("SET LOCAL session_replication_role = replica");
+      await client.query("SELECT 1 FROM operational.jobs WHERE job_id = $1 FOR UPDATE", [jobId]);
+      await client.query(
+        `UPDATE operational.job_assignments SET removed_at = now() + interval '1 second', removed_by = $3,
+           items_until = now() + interval '1 second' WHERE job_id = $1 AND worker_id = $2`,
+        [jobId, starter.userId, w.own.ceo.userId],
+      );
+      taken();
+      await freed;
+    });
+    await locked;
+    const writing = staff(w.own.pm, "put", `/crew-names/${starter.userId}`, { firstName: "Al", roleLabel: "Fitter" }).then(
+      (res) => res,
+    );
+    await lockWaiter();
+    release();
+    await change;
+    expect((await writing).status).toBe(403);
+  });
+
+  it("gives a PM the crew of draft jobs and of jobs awaiting closure", async () => {
+    const w = await world();
+    const [drafted, finishing] = [await user(w.own.companyId, "worker"), await user(w.own.companyId, "worker")];
+    await assign(w.own, w.x.jobs.draft.jobId, drafted.userId);
+    await assign(w.own, w.x.jobs.pending_closure.jobId, finishing.userId);
+    for (const who of [drafted, finishing]) {
+      await staff(w.own.ceo, "put", `/crew-names/${who.userId}`, { firstName: "Al", roleLabel: "Fitter" });
+    }
+    const { body } = await staff(w.own.pm, "get", "/crew-names");
+    expect(body.data.map((row: { userId: string }) => row.userId)).toEqual([drafted.userId, finishing.userId].sort());
   });
 
   it("takes no query but the page's", async () => {

@@ -142,6 +142,8 @@ export function operationalHarness() {
     };
   }
 
+  const appPool = () => pools.app;
+
   async function owner<T = Record<string, unknown>>(sql: string, values: unknown[] = []): Promise<T[]> {
     return pools.owner.withClient(async (client) => (await client.query(sql, values)).rows as T[]);
   }
@@ -244,6 +246,7 @@ export function operationalHarness() {
     staff,
     deps: () => deps,
     state,
+    appPool,
     owner,
     user,
     company,

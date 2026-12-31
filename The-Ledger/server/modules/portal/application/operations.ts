@@ -10,9 +10,7 @@ export type Operational = Pick<
   | "countClientSites"
   | "getClientJob"
   | "getClientSummary"
-  | "getJobContexts"
   | "getJobOwner"
-  | "getSiteOwner"
   | "isJobManager"
   | "listClientJobCrew"
   | "listClientJobDeliverables"
@@ -20,7 +18,7 @@ export type Operational = Pick<
   | "listClientJobs"
   | "listClientSiteRefs"
   | "listClientSites"
-  | "listManagedJobIds"
+  | "listManagedJobCrew"
   | "listUpcomingClientJobs"
   | "lockJobForSubmission"
 >;

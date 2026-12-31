@@ -10,6 +10,7 @@ export type RefusalCode =
   | "TOO_MANY_ATTEMPTS"
   /** A reset over the link limit: the access ended all the same. */
   | "PASSWORD_CLEARED_NO_LINK"
+  | "ADDRESS_CHANGE_OVER_LIMIT"
   // Requests (M3).
   | "ID_IN_USE"
   | "ALREADY_LINKED"
