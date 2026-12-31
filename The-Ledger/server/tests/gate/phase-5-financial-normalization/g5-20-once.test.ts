@@ -137,8 +137,11 @@ describe('G5-21, 22 who may, and who provides', () => {
     await expect(h.createTestWorker({ modules: without })).rejects.toThrow(/review_centre\.approvalEffects/);
   });
 
-  it('G5-22: the module exports its factory only, and only it imports `priceUsage`', () => {
-    expect(Object.keys(financial)).toEqual(['createFinancialNormalizationModule']);
+  it('G5-22: the module exports its factory and at most the three accounting reads, and only it imports `priceUsage`', () => {
+    // Phase 6 4.7 adds three reads; until then there are none. No command and nothing else may appear.
+    const reads = ['listExpensesApprovedAfter', 'listExpenseChangesAfter', 'readAccountingFacts'];
+    expect(Object.keys(financial)).toContain('createFinancialNormalizationModule');
+    expect(Object.keys(financial).filter((name) => name !== 'createFinancialNormalizationModule' && !reads.includes(name))).toEqual([]);
     const root = fileURLToPath(new URL('../../../modules/', import.meta.url));
     const importers = (readdirSync(root, { recursive: true }) as string[])
       .map((file) => file.replaceAll('\\', '/'))

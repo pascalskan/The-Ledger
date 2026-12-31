@@ -23,14 +23,80 @@ afterAll(async () => {
 const rows = async (table: string) => (await h.ownerQuery<{ row: string }>(`SELECT t::text AS row FROM financial.${table} t ORDER BY 1`)).rows.map((r) => r.row);
 const everything = async () => Object.fromEntries(await Promise.all(NAMES.map(async (t) => [t, await rows(t)] as const)));
 
+/**
+ * The two views Phase 6 adds (PHASE-6 3.4). Until job M2 lands there are none and the worker has no USAGE; after it
+ * there are exactly these two, with these columns. Nothing between, and nothing besides.
+ */
+const VIEWS: Record<string, string> = {
+  accounting_expenses: 'company_id record_id job_id currency amount voided sequence correction_id entry_date category approved_at',
+  accounting_expense_changes: 'company_id record_id correction_id approved_at',
+};
+
+type Query = <R extends Record<string, unknown>>(text: string) => Promise<{ rows: R[] }>;
+
+/** Every way the views and the rights on `financial` differ from the two allowed states. */
+async function beyondPhase5(query: Query): Promise<string[]> {
+  const problems: string[] = [];
+  const relations = (await query<{ name: string; kind: string; columns: string | null }>(
+    `SELECT c.relname AS name, c.relkind::text AS kind,
+            (SELECT string_agg(a.attname, ' ' ORDER BY a.attname) FROM pg_attribute a
+              WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped) AS columns
+       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'financial' AND c.relkind NOT IN ('i', 'I', 'c', 't')`,
+  )).rows;
+  const views = relations.filter((r) => r.kind !== 'r');
+  for (const view of views) {
+    const wanted = VIEWS[view.name];
+    if (wanted === undefined || view.kind !== 'v') problems.push(`unexpected relation ${view.name} (${view.kind})`);
+    else if (view.columns?.split(' ').sort().join(' ') !== wanted.split(' ').sort().join(' ')) problems.push(`${view.name} has the columns ${view.columns}`);
+  }
+  const present = views.length > 0;
+  if (present && views.length !== Object.keys(VIEWS).length) problems.push(`not both views: ${views.map((v) => v.name).join(', ')}`);
+
+  const schema = (await query<{ usage: boolean; create: boolean }>(
+    `SELECT has_schema_privilege('ledger_worker', 'financial', 'USAGE') AS usage,
+            has_schema_privilege('ledger_worker', 'financial', 'CREATE') AS "create"`,
+  )).rows[0]!;
+  if (schema.usage !== present) problems.push(`ledger_worker USAGE is ${schema.usage} with ${views.length} views`);
+  if (schema.create) problems.push('ledger_worker may CREATE in financial');
+
+  const held = (await query<{ role: string; name: string; privilege: string }>(
+    `SELECT r.role, c.relname AS name, p.privilege
+       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace,
+            unnest(ARRAY['ledger_app', 'ledger_worker', 'ledger_runtime']) AS r(role),
+            unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) AS p(privilege)
+      WHERE n.nspname = 'financial' AND c.relkind NOT IN ('i', 'I', 'c', 't', 'S')
+        AND (has_table_privilege(r.role, c.oid, p.privilege)
+             OR CASE WHEN p.privilege IN ('SELECT', 'INSERT', 'UPDATE', 'REFERENCES')
+                     THEN has_any_column_privilege(r.role, c.oid, p.privilege) ELSE false END)`,
+  )).rows;
+  const kindOf = new Map(relations.map((r) => [r.name, r.kind]));
+  for (const h of held) {
+    // The app's rights on the tables are G5-02's own rows; on a view it may only read.
+    if (h.role === 'ledger_app' && kindOf.get(h.name) === 'r') continue;
+    if (kindOf.get(h.name) === 'v' && VIEWS[h.name] !== undefined && h.role !== 'ledger_runtime' && h.privilege === 'SELECT') continue;
+    problems.push(`${h.role} holds ${h.privilege} on ${h.name}`);
+  }
+  for (const name of views.map((v) => v.name).filter((n) => VIEWS[n] !== undefined)) {
+    for (const role of ['ledger_app', 'ledger_worker']) {
+      if (!held.some((h) => h.role === role && h.name === name && h.privilege === 'SELECT')) problems.push(`${role} cannot read ${name}`);
+    }
+  }
+  return problems;
+}
+
 describe('G5-01 the columns of `financial`', () => {
   it('G5-01: the tables are those of section 3, and every column has its name, type and emptiness', async () => {
-    const found = await h.ownerQuery<{ table: string; column: string; type: string; nullable: boolean }>(
-      `SELECT c.relname AS "table", a.attname AS "column", format_type(a.atttypid, a.atttypmod) AS type, NOT a.attnotnull AS nullable
+    const found = await h.ownerQuery<{ table: string; column: string; type: string; nullable: boolean; kind: string }>(
+      `SELECT c.relname AS "table", a.attname AS "column", format_type(a.atttypid, a.atttypmod) AS type, NOT a.attnotnull AS nullable,
+              c.relkind::text AS kind
          FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'financial' AND c.relkind IN ('r','p','v','m') AND a.attnum > 0 AND NOT a.attisdropped`,
     );
-    expect([...new Set(found.rows.map((r) => r.table))].sort()).toEqual([...NAMES].sort());
+    // The two Phase 6 views are not tables of section 3; their columns are asked by `beyondPhase5`. Any other view stays.
+    const tables = found.rows.filter((r) => !(r.kind === 'v' && VIEWS[r.table] !== undefined));
+    expect([...new Set(tables.map((r) => r.table))].sort()).toEqual([...NAMES].sort());
+    expect(await beyondPhase5((text) => h.ownerQuery(text))).toEqual([]);
     for (const table of NAMES) {
       const have = new Map(found.rows.filter((r) => r.table === table).map((r) => [r.column, r]));
       expect.soft([...have.keys()].sort(), table).toEqual([...columnsOf(table)].sort());
@@ -89,12 +155,46 @@ describe('G5-02 the grants of 3.8', () => {
     }
   });
 
-  it('G5-02: only the app has USAGE on the schema', async () => {
-    const found = await h.ownerQuery<{ app: boolean; worker: boolean; runtime: boolean }>(
-      `SELECT has_schema_privilege('ledger_app', 'financial', 'USAGE') AS app, has_schema_privilege('ledger_worker', 'financial', 'USAGE') AS worker,
-              has_schema_privilege('ledger_runtime', 'financial', 'USAGE') AS runtime`,
+  it('G5-02: the app has USAGE on the schema, the runtime role none, and the worker only for the two views of Phase 6', async () => {
+    const found = await h.ownerQuery<{ app: boolean; runtime: boolean }>(
+      `SELECT has_schema_privilege('ledger_app', 'financial', 'USAGE') AS app, has_schema_privilege('ledger_runtime', 'financial', 'USAGE') AS runtime`,
     );
-    expect(found.rows[0]).toEqual({ app: true, worker: false, runtime: false });
+    expect(found.rows[0]).toEqual({ app: true, runtime: false });
+    expect(await beyondPhase5((text) => h.ownerQuery(text))).toEqual([]);
+  });
+
+  it('G5-02 (control): the state after Phase 6 M2 passes, and anything beyond it is found', async () => {
+    const outcome = await trial(h, async (client) => {
+      const query: Query = (text) => client.query(text);
+      const after = async (statement: string) => {
+        await client.query('SAVEPOINT s');
+        await client.query(statement);
+        const problems = await beyondPhase5(query);
+        await client.query('ROLLBACK TO SAVEPOINT s');
+        return problems;
+      };
+      // Stand-ins with the plan's columns, whether or not M2 has landed. All of it is rolled back.
+      for (const [name, columns] of Object.entries(VIEWS)) {
+        await client.query(`DROP VIEW IF EXISTS financial.${name}`);
+        await client.query(`CREATE VIEW financial.${name} AS SELECT ${columns.split(' ').map((c) => `NULL::text AS "${c}"`).join(', ')}`);
+        await client.query(`GRANT SELECT ON financial.${name} TO ledger_app, ledger_worker`);
+      }
+      await client.query('GRANT USAGE ON SCHEMA financial TO ledger_worker');
+      expect(await beyondPhase5(query)).toEqual([]);
+      for (const statement of [
+        'GRANT SELECT ON financial.records TO ledger_worker',
+        'GRANT SELECT (amount) ON financial.records TO ledger_worker',
+        'GRANT UPDATE ON financial.accounting_expenses TO ledger_worker',
+        'GRANT INSERT ON financial.accounting_expense_changes TO ledger_app',
+        'GRANT SELECT ON financial.accounting_expenses TO ledger_runtime',
+        'CREATE VIEW financial.accounting_third AS SELECT 1 AS one',
+        'DROP VIEW financial.accounting_expense_changes',
+        'REVOKE USAGE ON SCHEMA financial FROM ledger_worker',
+      ]) {
+        expect([statement, (await after(statement)).length > 0]).toEqual([statement, true]);
+      }
+    });
+    expect(outcome).toEqual({ ok: true });
   });
 
   it('G5-02: a withheld column is refused to the app, and every read and insert to the worker and the runtime role', async () => {
