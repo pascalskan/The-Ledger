@@ -10,8 +10,9 @@ import type { ClientReadDependencies } from "./application/client-reads";
 import { createPortalAuthority } from "./application/authority";
 import type { Clients, Dependencies, WorkerDependencies } from "./application/context";
 import type { RequestDependencies } from "./application/request-context";
-import type { DocumentDependencies } from "./application/document-context";
+import type { UploadDependencies } from "./application/document-uploads";
 import { shareRepository } from "./infrastructure/document-repository";
+import { uploadRepository } from "./infrastructure/upload-repository";
 import { createLimitedLog } from "./application/limited-log";
 import {
   credentialRepository,
@@ -60,13 +61,14 @@ export function createRequestDependencies(deps: ModuleDeps): RequestDependencies
 }
 
 /** Documents (M4a). Called while the routers are built. */
-export function createDocumentDependencies(deps: ModuleDeps): DocumentDependencies {
+export function createDocumentDependencies(deps: ModuleDeps): UploadDependencies {
   return {
     run: deps.runInTransaction,
     authority: deps.ports.get(userAuthorityPort),
     accounts: accountRepository,
     clients,
     shares: shareRepository,
+    uploads: uploadRepository,
     storage: deps.fileStorage,
     logger: deps.logger,
   };

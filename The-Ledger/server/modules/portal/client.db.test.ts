@@ -872,3 +872,39 @@ describe("UC6a-07 client names", () => {
     expect(await listed(w.other.ceo)).toEqual([]);
   });
 });
+
+describe("a staff list", () => {
+  let w: World;
+  beforeAll(async () => {
+    w = await world();
+  });
+  const list = async (who: Person, path: string) => {
+    const sid = randomUUID();
+    await owner(
+      `INSERT INTO identity.sessions (session_id, company_id, user_id, tenant_lifecycle_version, absolute_expires_at)
+       SELECT $1, $2, $3, lifecycle_version, now() + interval '1 hour' FROM tenant.companies WHERE company_id = $2`,
+      [sid, who.companyId, who.userId],
+    );
+    const token = await signPlatformToken(
+      { sub: who.userId, company_id: who.companyId, role: who.role, email: "x@example.invalid", sid },
+      auth.platform,
+    );
+    const res = await supertest(app).get(`/api/v1${path}`).set("Authorization", `Bearer ${token}`);
+    return [res.status, res.body?.error?.code];
+  };
+
+  it.each([
+    "/client-portal/accounts",
+    "/client-portal/crew-names",
+    "/client-portal/shares",
+    "/client-portal/shareable",
+    "/client-requests",
+  ])("%s refuses a query field it does not know, after the role", async (path) => {
+    expect(await list(w.own.ceo, `${path}?companyId=x`)).toEqual([400, "VALIDATION_ERROR"]);
+    expect(await list(w.own.worker, `${path}?companyId=x`)).toEqual([403, "FORBIDDEN"]);
+  });
+
+  it("still pages the accounts", async () => {
+    expect((await list(w.own.ceo, "/client-portal/accounts?limit=1&cursor="))[0]).toBe(200);
+  });
+});

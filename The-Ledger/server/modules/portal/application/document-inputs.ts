@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { decodeCursor, parsePageQuery, ValidationError } from "../../../platform";
+import { decodeCursor, MAX_FILE_BYTES, parsePageQuery, ValidationError } from "../../../platform";
 import { SHARE_CATEGORIES } from "../domain/document";
+import { UPLOAD_TYPES } from "../domain/upload";
 import { isMoment } from "./request-inputs";
 
 // The bodies and queries of the document routes (§6). Every schema refuses unknown fields, so a
@@ -21,7 +22,16 @@ export const shareFields = z.discriminatedUnion("kind", [
     ...common,
   }),
   z.strictObject({ kind: z.literal("report_photo"), fileId: id, ...common }),
+  z.strictObject({ kind: z.literal("file"), uploadId: id, ...common }),
 ]);
+
+/** A site, and a job on it or none for the site's own document. */
+export const uploadFields = z.strictObject({
+  siteId: id,
+  jobId: id.optional(),
+  contentType: z.enum(UPLOAD_TYPES),
+  sizeBytes: z.number().int().min(1).max(MAX_FILE_BYTES),
+});
 
 const SEND_JSON = "Send the document details as JSON.";
 const SENTENCES: Readonly<Record<string, string>> = {
@@ -32,6 +42,11 @@ const SENTENCES: Readonly<Record<string, string>> = {
   observationLines: "Choose observations of this report, each once.",
   title: "Enter a title.",
   category: "Choose a category.",
+  uploadId: "Choose an uploaded file.",
+  siteId: "Choose a site.",
+  jobId: "Choose a job.",
+  contentType: "Choose a PDF, JPEG or PNG file.",
+  sizeBytes: "A file can be at most 10 MB.",
 };
 
 export function documentFields<S extends z.ZodTypeAny>(schema: S, input: unknown): z.output<S> {
@@ -57,7 +72,7 @@ export function documentFields<S extends z.ZodTypeAny>(schema: S, input: unknown
 export function documentQuery<S extends z.ZodRawShape>(
   query: Readonly<Record<string, unknown>>,
   filters: S,
-  idKey: "shareId" | "submissionId",
+  idKey: "shareId" | "submissionId" | "uploadId",
 ) {
   const { limit: _limit, cursor: _cursor, ...rest } = query;
   const parsed = z.strictObject(filters).safeParse(rest);
@@ -75,7 +90,8 @@ export function documentQuery<S extends z.ZodRawShape>(
 export const documentFilters = {
   client: { siteId: id.optional(), jobId: id.optional(), category: z.enum(SHARE_CATEGORIES).optional() },
   staff: { jobId: id.optional(), siteId: id.optional() },
-  shareable: { jobId: id },
+  // One of the two: a job's reports and documents, or a site's own documents.
+  shareable: { jobId: id.optional(), siteId: id.optional() },
 };
 
 export const shareKey = (row: { readonly position: string; readonly shareId: string }) => ({
