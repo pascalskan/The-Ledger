@@ -763,6 +763,9 @@ describe("staff and a request", () => {
     for (const jobId of [w.theirJob, yardJob, randomUUID()]) {
       expect(await refusal(w.ceo, path, { jobId })).toBe("404 NOT_FOUND");
     }
+    // With no site named, the client is all that keeps another client's job out.
+    const anywhere = await submit(w.client, { type: "additional_service" });
+    expect(await refusal(w.ceo, `/client-requests/${anywhere}/job`, { jobId: w.theirJob })).toBe("404 NOT_FOUND");
     expect(await refusal(w.pm, path, { jobId: notMine })).toBe("404 NOT_FOUND");
     expect(await refusal(w.otherPm, path, { jobId: notMine })).toBe("404 NOT_FOUND");
     const linked = await ok2(w.pm, path, { jobId: w.live });
