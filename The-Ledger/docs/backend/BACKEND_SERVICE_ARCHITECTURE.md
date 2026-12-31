@@ -272,7 +272,7 @@ Each module corresponds to a bounded context from BACKEND_DOMAIN_ARCHITECTURE.md
 **Enforcement:**
 - `assertAccessNotesHidden()` — access notes never in portal data projection
 - `assertDocumentExplicitShare()` — no auto-exposure
-- Portal audit catalogue: the 15 portal audit event types in the canonical context plus the 7 client request audit types (D-08)
+- Portal audit catalogue: the list in the Phase 6a plan, §8 (D-08, D-59)
 
 **Dependencies:** Identity Module, Operational Module (job/site/client data)
 

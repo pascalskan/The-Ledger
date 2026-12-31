@@ -30,7 +30,7 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 
 ## Waiting for the owner
 
-1. Agree the text of `docs/backend/OPERATOR_IDENTITY_CHECK.md`. Open the Resend account, confirm a web domain in it, and put the key and the sender's address in Replit's Secrets as `RESEND_API_KEY` and `EMAIL_FROM` (D-57; the sending is built and switched off): nobody can sign in before that.
+1. Agree the text of `docs/backend/OPERATOR_IDENTITY_CHECK.md`. **Later, when e-mail is wanted (D-60):** first Appendix A of the Phase 6a plan is built; then the owner opens the Resend account, confirms a web domain in it, and puts the key and the sender's address in Replit's Secrets as `RESEND_API_KEY` and `EMAIL_FROM` (D-57; the sending is built and switched off): nobody can sign in before that.
 2. When to do the zod 4 upgrade. Best before sign-in is exposed.
 3. How to close the audit-trigger gap (Phase 0 OQ-20). Needed before the first production data.
 4. The roles and permissions redesign. Until it is done, do not enforce the prototype's permission keys (decision D-02).
