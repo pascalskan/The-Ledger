@@ -249,3 +249,20 @@ export async function trail(h: Harness, companyId: string): Promise<{ audit: Arr
   const events = (await h.ownerQuery(`SELECT event_type, actor_id, source_object_type, source_object_id, payload, status FROM intelligence.event_outbox WHERE company_id = $1 ORDER BY created_at, event_type`, [companyId])).rows;
   return { audit, events };
 }
+
+/** Everything a refused command or a repeat could write, of one company. */
+export async function portalState(h: Harness, companyId: string): Promise<Record<string, unknown[]>> {
+  const rows = async (sql: string): Promise<unknown[]> => (await h.ownerQuery<{ row: string }>(sql, [companyId])).rows.map((r) => r.row);
+  const table = (name: string) => rows(`SELECT t::text AS row FROM ${name} t WHERE company_id = $1 ORDER BY 1`);
+  return {
+    accounts: await table('portal.accounts'),
+    sites: await table('portal.account_sites'),
+    credentials: await table('portal.credentials'),
+    tokens: await table('portal.password_tokens'),
+    sessions: await table('portal.sessions'),
+    refreshTokens: await table('portal.refresh_tokens'),
+    requests: await table('portal.client_requests'),
+    audit: await table('audit.audit_entries'),
+    events: await rows(`SELECT event_id::text AS row FROM intelligence.event_outbox WHERE company_id = $1 ORDER BY 1`),
+  };
+}
