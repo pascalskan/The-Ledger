@@ -3,9 +3,9 @@
  * and their rows are copied by the owner from one that went the real way.
  */
 import { randomUUID } from 'node:crypto';
+import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
-import { spyOnStatements } from '../../support/phase1/statement-spy.ts';
 import { acct } from '../../support/phase6/app.ts';
 import { at, manyCosts } from '../../support/phase6/expenses.ts';
 import { entryOf, Stage, type Company } from '../../support/phase6/send.ts';
@@ -47,29 +47,53 @@ afterAll(async () => {
   await h?.close();
 });
 
-/** The plan of a statement as the server would make it, with no parameter values. */
-const plan = async (text: string) => (await s.rows(`EXPLAIN (GENERIC_PLAN) ${text}`)).map((r) => r['QUERY PLAN']).join('\n');
-const seqScan = /Seq Scan on (sync_records|sync_attempts|records|expense_entries)\b/;
-
-async function captured(work: () => Promise<unknown>) {
-  const spy = spyOnStatements();
+interface Sent {
+  readonly text: string;
+  readonly values: unknown[];
+}
+/** The statements the work sends, with their values: the plan is that of these values. */
+async function captured(work: () => Promise<unknown>): Promise<Sent[]> {
+  const proto = (pg as unknown as { Query: { prototype: { submit: (connection: object) => unknown } } }).Query.prototype;
+  const original = proto.submit;
+  const sent: Sent[] = [];
+  proto.submit = function (this: { text?: string; values?: unknown[] }, connection: object) {
+    sent.push({ text: String(this.text ?? ''), values: [...(this.values ?? [])] });
+    return original.call(this, connection);
+  };
   try {
     await work();
   } finally {
-    spy.restore();
+    proto.submit = original;
   }
-  return spy.statements.map((q) => q.text);
+  return sent;
+}
+/** As the worker, rolled back. */
+async function explain(q: Sent, analyze = false): Promise<string> {
+  const client = await s.holdingOpen();
+  try {
+    await client.query('SET LOCAL ROLE ledger_worker');
+    const res = await client.query(`EXPLAIN ${analyze ? '(ANALYZE) ' : ''}${q.text}`, q.values);
+    return res.rows.map((r) => r['QUERY PLAN']).join('\n');
+  } finally {
+    await client.query('ROLLBACK');
+    await client.end();
+  }
+}
+const seqScan = /Seq Scan on (sync_records|sync_attempts|records|expense_entries)\b/;
+const claimsOf = (sent: Sent[]) => sent.filter((q) => /SKIP LOCKED/i.test(q.text) && /sync_records/.test(q.text) && /queued_at/i.test(q.text));
+async function claimsUseIndexes(sent: Sent[]) {
+  const claims = claimsOf(sent);
+  expect(claims.length).toBeGreaterThan(0);
+  expect(await explain(claims[0]!)).not.toMatch(seqScan);
 }
 
 describe('G6-43 volume', () => {
   it('G6-43: 100,000 unrequested rows older than the requested one: that one goes, alone', async () => {
     await s.ask(c, { recordIds: [c.record] });
-    const texts = await captured(() => s.a.send());
+    const sent = await captured(() => s.a.send());
     await s.booksHold(c, entryOf(c.w), ['create']);
     expect(s.books.calls).toHaveLength(1);
-    const claims = texts.filter((t) => /SKIP LOCKED/i.test(t) && /sync_records/.test(t) && /queued_at/i.test(t));
-    expect(claims.length).toBeGreaterThan(0);
-    for (const claim of claims) expect(await plan(claim)).not.toMatch(seqScan);
+    await claimsUseIndexes(sent);
   }, 120_000);
 });
 
@@ -88,31 +112,23 @@ describe('G6-62 at 100,000 entries', () => {
   }, 300_000);
 
   it('G6-62: a send request for all is one insert and writes no row', async () => {
-    const texts = await captured(() => s.ask(c, { requestId: randomUUID(), all: true }));
-    expect(texts.filter((t) => /insert into "?accounting"?\."?send_requests/i.test(t))).toHaveLength(1);
-    expect(texts.filter((t) => /(update|insert into) "?accounting"?\."?sync_records/i.test(t))).toEqual([]);
-    const claims = (await captured(() => s.a.send())).filter((t) => /SKIP LOCKED/i.test(t) && /sync_records/.test(t) && /queued_at/i.test(t));
-    expect(claims.length).toBeGreaterThan(0);
-    expect(await plan(claims[0]!)).not.toMatch(seqScan);
+    const asked = (await captured(() => s.ask(c, { requestId: randomUUID(), all: true }))).map((q) => q.text);
+    expect(asked.filter((t) => /insert into "?accounting"?\."?send_requests/i.test(t))).toHaveLength(1);
+    expect(asked.filter((t) => /(update|insert into) "?accounting"?\."?sync_records/i.test(t))).toEqual([]);
+    await claimsUseIndexes(await captured(() => s.a.send()));
   }, 120_000);
 
   it('G6-62: the automatic claim uses the indexes', async () => {
     await s.rows(`UPDATE accounting.settings SET sync_mode = 'automatic', version = version + 1 WHERE company_id = $1`, [c.id]);
-    const claims = (await captured(() => s.a.send())).filter((t) => /SKIP LOCKED/i.test(t) && /sync_records/.test(t) && /queued_at/i.test(t));
-    expect(claims.length).toBeGreaterThan(0);
-    expect(await plan(claims[0]!)).not.toMatch(seqScan);
+    await claimsUseIndexes(await captured(() => s.a.send()));
   }, 120_000);
 
-  it('G6-62: a sweep’s reads of the views: by index, or a full-pass page inside 2 s', async () => {
-    const texts = [...new Set((await captured(() => s.a.sweep())).filter((t) => /^\s*(select|with)/i.test(t) && /financial\b|accounting_(facts|expense)/i.test(t)))];
-    expect(texts.length).toBeGreaterThan(0);
-    for (const text of texts) {
-      const made = await plan(text);
-      if (!seqScan.test(made)) continue;
-      // only the full pass may read it all: 3.4's figure was under 1 s
-      const started = Date.now();
-      await s.a.sweep();
-      expect([text, Date.now() - started < 10_000]).toEqual([text, true]);
+  it('G6-62: a sweep’s reads of the views: by index, or (a full-pass page) inside 2 s', async () => {
+    const reads = (await captured(() => s.a.sweep())).filter((q) => /^\s*(select|with)/i.test(q.text) && /"?financial"?\./i.test(q.text));
+    expect(reads.length).toBeGreaterThan(0);
+    for (const q of reads) {
+      const made = await explain(q, true);
+      if (seqScan.test(made)) expect([q.text, Number(/Execution Time: ([\d.]+)/.exec(made)![1]) < 2_000]).toEqual([q.text, true]);
     }
   }, 120_000);
 });

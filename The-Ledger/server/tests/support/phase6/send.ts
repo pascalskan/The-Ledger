@@ -208,8 +208,11 @@ export class Stage {
     const row = await this.row(c, record);
     if (row.status !== 'synced') return;
     if (expected === null) expect([row.held_state, row.held_amount]).toEqual(['removed', '0.00']);
-    else expect([row.held_state, row.held_amount, row.held_category, row.external_id])
-      .toEqual(['present', expected.amount, expected.category, this.books.entries(reference)[0]!.externalId]);
+    else {
+      expect([row.held_state, row.held_amount, row.held_category]).toEqual(['present', expected.amount, expected.category]);
+      // what a person confirmed may carry no id
+      if (row.confirmed_how !== 'by_hand') expect(row.external_id).toBe(this.books.entries(reference)[0]!.externalId);
+    }
   }
 
   // --- the owner: time, the asker, the company -----------------------------------------------------------------------
@@ -306,25 +309,21 @@ export class Stage {
   }
 
   /**
-   * Runs the send task and stops it after the claim has committed and before step 2 can read the row: the claim is
-   * paused, the owner queues for the row, and gets it first. `between` runs there.
+   * Runs the send task with the claim paused, does `between` while it is (the owner's write does not wait for it), then
+   * lets the claim commit: step 2 starts after the change.
    */
   async betweenClaimAndCall(c: Company, between: () => Promise<void>): Promise<void> {
     const release = await this.pause('sync_attempts', `INSERT WHEN (NEW.company_id = '${c.id}')`);
     const run = this.a.send();
     run.catch(() => undefined);
     await this.waiting(1);
-    const taking = this.holding('SELECT 1 FROM accounting.sync_records WHERE company_id = $1 AND record_id = $2 FOR UPDATE', [c.id, c.record]);
-    taking.catch(() => undefined);
-    await this.waiting(2);
+    const done = between();
+    done.catch(() => undefined);
+    const queued = this.waiting(2);
+    queued.catch(() => undefined);
+    await Promise.race([done, queued]);
     await release();
-    const let_go = await taking;
-    await this.waiting(1);
-    try {
-      await between();
-    } finally {
-      await let_go();
-    }
+    await done;
     await run;
   }
 

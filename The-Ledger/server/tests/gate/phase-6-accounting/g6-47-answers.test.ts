@@ -383,6 +383,58 @@ describe('G6-47 each dead end of 4.6', () => {
   });
 });
 
+describe('G6-47 undo "do not send"', () => {
+  const exclusion = (c: Company) => ({ recordIds: [c.record], reason: 'Gate exclusion reason' });
+  it.each(['P', 'Y', 'F', 'M', 'K', 'X'] as const)('G6-47: on %s: the flag off, `queued_at` now, nothing else moved', async (state) => {
+    const { c } = await STATES[state]();
+    expect((await s.post('/do-not-send', c.t.c1, exclusion(c))).status).toBe(200);
+    const before = await s.row(c);
+    const calls = s.books.calls.length;
+    expect((await s.post('/send-again', c.t.c1, exclusion(c))).status).toBe(200);
+    const after = await s.row(c);
+    expect([after.excluded_at, after.status, after.send_request_id, after.attempt_count, after.failure_code])
+      .toEqual([null, before.status, null, before.attempt_count, before.failure_code]);
+    expect(after.queued_at.getTime()).toBeGreaterThan(before.queued_at.getTime());
+    expect(s.books.calls).toHaveLength(calls);
+  });
+
+  it('G6-47: on C, excluded before the late answer came: the flag off, still to be answered', async () => {
+    const c = await s.company();
+    await s.ask(c);
+    const answer = await s.unknownWithAnswerPending(c, ACCEPT);
+    await s.answered(c, { answer: 'nothing', doNotSend: 'Gate exclusion reason' });
+    await answer();
+    expect((await s.post('/send-again', c.t.c1, exclusion(c))).status).toBe(200);
+    expect(await s.row(c)).toMatchObject({ excluded_at: null, needs_check: true, status: 'needs_attention' });
+    await s.sendAll(c);
+    await s.booksHold(c, entryOf(c.w), ['create']);
+  });
+});
+
+describe('G6-47 the provider replaced with a correction of a held row waiting', () => {
+  async function replaced() {
+    const c = await corrected();
+    expect((await s.post('/providers/simulated/disable', c.t.c1)).status).toBe(200);
+    await s.rows(`INSERT INTO accounting.providers (company_id, provider, enabled, changed_by, changed_at) VALUES ($1, 'xero', true, $2, now())`, [c.id, c.w.ceo.userId]);
+    expect((await s.post('/providers/xero/default', c.t.c1)).status).toBe(200);
+    expect((await s.row(c)).provider).toBe('simulated');
+    return c;
+  }
+  it('entered there by hand: `current`, on the old one', async () => {
+    const c = await replaced();
+    await s.answered(c, { answer: 'current', sequence: (await s.row(c)).current_sequence });
+    expect(await s.row(c)).toMatchObject({ provider: 'simulated', status: 'synced', held_amount: '20.00' });
+  });
+  it('deleted there: `nothing`, and it goes to the new one', async () => {
+    const c = await replaced();
+    s.books.delete(c.reference);
+    await s.answered(c, { answer: 'nothing' });
+    expect(await s.row(c)).toMatchObject({ provider: 'xero', status: 'pending', held_state: 'nothing' });
+    await s.a.send();
+    await s.booksHold(c, null, ['create']);
+  });
+});
+
 describe('G6-49 an unknown `update` or `void` that did not arrive', () => {
   it.each(['update', 'void'])('G6-49: `%s` answered `unchanged`: held stays, sent again as the same operation, no second entry', async (operation) => {
     const c = await sent();

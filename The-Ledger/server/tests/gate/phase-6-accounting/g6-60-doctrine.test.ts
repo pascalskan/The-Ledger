@@ -191,11 +191,53 @@ describe('G6-60 Gate 1, application: nothing Accounting does writes a financial 
       WHERE a.company_id = $1`, [c.id])) {
       await s.answer(c, { answer: 'attempt', attemptId: attempt.attempt_id }, attempt.record_id);
     }
-    for (const body of [{ all: true }, { recordIds: records.slice(0, 2) }]) {
-      await s.post('/send-requests', c.t.c1, { requestId: randomUUID(), ...body });
-      await s.a.crashing();
-      await s.a.crashing('accounting.sweep');
-    }
+
+    // a real failure of each task: its audit write fails
+    const fresh = (await s.expense(c)).record;
+    const restore = await s.failAudit(c);
+    await s.a.crashing('accounting.sweep');
+    expect(await s.rows('SELECT 1 FROM accounting.sync_records WHERE company_id = $1 AND record_id = $2', [c.id, fresh])).toEqual([]);
+    await restore();
+    await s.a.sweep();
+    await s.ask(c, { recordIds: [fresh] });
+    const failing = await s.failAudit(c);
+    await s.a.crashing();
+    await failing();
+    expect((await s.row(c, fresh)).status).toBe('pending');
+    await s.a.crashing();
+
+    // every route answered with success at least once
+    const done = new Set<string>();
+    const ok = async (name: string, path: string, body?: unknown) => {
+      const [method] = name.split(' ') as ['get' | 'post' | 'put'];
+      const res = await acct(s.g, method, path, c.t.c1, body as never);
+      expect([name, res.status < 300, res.body.error?.code]).toEqual([name, true, undefined]);
+      done.add(name);
+      return res.body.data;
+    };
+    const settings = await ok('get /settings', '/settings');
+    await ok('put /settings', '/settings', { version: settings.version, syncMode: 'manual', retryEnabled: false, retryMinutes: 60, sendFrom: settings.sendFrom });
+    await ok('get /providers', '/providers');
+    await ok('post /providers/:provider/enable', '/providers/simulated/enable', {});
+    await ok('post /providers/:provider/default', '/providers/simulated/default', {});
+    await ok('get /records', '/records');
+    await ok('get /records/:recordId', `/records/${c.record}`);
+    await ok('get /summary', '/summary');
+    const last = (await s.expense(c)).record;
+    await s.a.sweep();
+    const open = randomUUID();
+    await ok('post /send-requests', '/send-requests', { requestId: open, recordIds: [last] });
+    await ok('get /send-requests', '/send-requests');
+    await ok('post /send-requests/:requestId/withdraw', `/send-requests/${open}/withdraw`, {});
+    s.books.plan(`ledger:${last}`, REFUSE);
+    await ok('post /send-requests', '/send-requests', { requestId: randomUUID(), recordIds: [last] });
+    await s.a.crashing();
+    await ok('post /records/:recordId/retry', `/records/${last}/retry`, {});
+    await ok('post /records/:recordId/held', `/records/${last}/held`, { answer: 'nothing', note: 'Gate answer note' });
+    await ok('post /do-not-send', '/do-not-send', { recordIds: [last], reason: 'Gate exclusion reason' });
+    await ok('post /send-again', '/send-again', { recordIds: [last], reason: 'Gate exclusion reason' });
+    await ok('post /providers/:provider/disable', '/providers/simulated/disable', {});
+    expect([...done].sort()).toEqual([...KNOWN].sort());
     expect(s.books.calls.length).toBeGreaterThan(0);
     expect(await frozen([c.id])).toEqual(before);
   }, 90_000);

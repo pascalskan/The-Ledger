@@ -93,7 +93,9 @@ describe('G6-39 (f) one row, two takers', () => {
     expect((await asked).status).toBe(200);
     await s.b.send();
     expect(await outcomes(c)).toEqual([]);
-    await s.booksHold(c, null, []);
+    // what the person said is there, is there
+    s.books.type(c.reference, entryOf(c.w));
+    await s.booksHold(c, entryOf(c.w), []);
   });
 
   it('G6-39: `retry` holding the row against a claim: then one send', async () => {
