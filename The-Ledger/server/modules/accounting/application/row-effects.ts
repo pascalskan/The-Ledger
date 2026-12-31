@@ -39,23 +39,19 @@ function factsOf(row: LockedRow, attempts: readonly AttemptFacts[], sendFrom: st
 }
 
 /** The one place a `Decision` of these two triggers becomes columns. */
-function write(
-  row: LockedRow,
-  decision: Decision,
-  defaultProvider: Provider | null,
-): { readonly patch: RowPatch; readonly provider: Provider | null } {
-  if (decision.kind !== "change") return { patch: {}, provider: null };
+function write(row: LockedRow, decision: Decision, defaultProvider: Provider | null): RowPatch {
+  if (decision.kind !== "change") return {};
   const { change } = decision;
-  const patch: RowPatch = {
+  const moves = change.provider === "default" && defaultProvider !== null && defaultProvider !== row.provider;
+  return {
     ...(change.status === row.status ? {} : { status: change.status }),
     ...(change.attemptCount === row.attemptCount ? {} : { attemptCount: change.attemptCount }),
     ...(change.failureCode === row.failureCode ? {} : { failureCode: change.failureCode }),
     ...(change.request === "cleared" && row.sendRequestId !== null ? { clearRequest: true as const } : {}),
     ...(change.queuedAt === "now" ? { queuedNow: true as const } : {}),
     ...(change.nextAttempt === "cleared" && row.nextAttempt ? { clearNextAttempt: true as const } : {}),
+    ...(moves ? { provider: defaultProvider } : {}),
   };
-  const moves = change.provider === "default" && defaultProvider !== null && defaultProvider !== row.provider;
-  return { patch, provider: moves ? defaultProvider : null };
 }
 
 export async function applyToRows(
@@ -81,11 +77,10 @@ export async function applyToRows(
     }
 
     const patches = new Map<string, { patch: RowPatch; syncIds: string[] }>();
-    const moving: string[] = [];
     for (const row of page) {
       const facts = factsOf(row, attempts.get(row.syncId) ?? [], settings.sendFrom);
-      const { patch, provider } = write(row, decide(facts, trigger), settings.defaultProvider);
-      if (provider !== null) moving.push(row.syncId);
+      const patch = write(row, decide(facts, trigger), settings.defaultProvider);
+      if (patch.provider !== undefined) moved += 1;
       if (patch.status === "not_needed") notNeeded += 1;
       if (Object.keys(patch).length === 0) continue;
       const key = JSON.stringify(patch);
@@ -94,8 +89,6 @@ export async function applyToRows(
       else group.syncIds.push(row.syncId);
     }
     for (const { patch, syncIds } of patches.values()) await rows.patch(uow, syncIds, patch);
-    if (moving.length > 0) await rows.moveTo(uow, moving, settings.defaultProvider!);
-    moved += moving.length;
     if (page.length < PAGE) break;
   }
   return { moved, notNeeded };

@@ -1,6 +1,6 @@
 # THE LEDGER — PHASE 6 SPECIFICATION: ACCOUNTING INTEGRATION MODULE
 
-Version: 1.0.4 — December 31, 2026
+Version: 1.0.5 — December 31, 2026
 Status: APPROVED by the owner on December 31, 2026 with every recommendation of §12 (D-52, D-53). Parts 6.1 to 6.3 are built now; part 6.4 later
 Author: backend architect
 Branch: `agent/backend-architect/phase-6-spec`, cut from `backend` at `6d4180f1`
@@ -10,6 +10,7 @@ Depends on: Phases 0 to 5, built and tested. Next free migration: 0066.
 |---|---|
 | 0.1 | First draft |
 | 0.2 | PM rulings on three reviews. An unknown send goes to a person; one command records what the other books hold; only expenses are sent; the worker reads two views and no table; comparison, exceptions and controls are a part that can come later (appendix) |
+| 1.0.5 | PM, after the review of M3a: a request to send ends as `done`; setting a default where there was none resets the sweep; small clarifications |
 | 1.0.4 | PM, while building settings: the sweep and the recording of an answer take the provider lock; how recording survives a long switch; what a switch over 100,000 rows costs |
 | 1.0.3 | PM, after the database review of M1 and M2: evidence only from the send in hand, tighter rules on attempts and provider changes, the first view in cursor order |
 | 1.0.2 | PM, after the review of M1: a new entry never keeps a removed one's id; a row waiting on `send_from` is judged at every sweep; `not_made` with nothing to send is `done`; which answers take an `externalId`; a decision names the provider |
@@ -164,9 +165,9 @@ As Phase 5 §3.1. Every table has `company_id uuid not null` with a key to `tena
 
 A row is **unsettled** (`needs_attention`, `outcome_unknown`) while `attempt_id` points at an attempt with outcome `unknown`, no `settled_as` and no `late_outcome`.
 
-**T6-5 `accounting.send_requests`**: `request_id` (caller's), `provider`, `requested_by`, `scope` (`all`, `records`), `cutoff`, `record_count`, `created_at`, `ended_at`, `ended_how` (`lapsed`, `withdrawn`, `provider_off`).
+**T6-5 `accounting.send_requests`**: `request_id` (caller's), `provider`, `requested_by`, `scope` (`all`, `records`), `cutoff`, `record_count`, `created_at`, `ended_at`, `ended_how` (`done`, `lapsed`, `withdrawn`, `provider_off`).
 
-**T6-6 `accounting.sweep_state`** (one row per company): `recent_watermark`, `recent_cursor` (null when a recent pass is finished), `full_cursor`, for records and for corrections.
+**T6-6 `accounting.sweep_state`** (one row per company): `recent_watermark`, `recent_cursor` (null when a recent pass is finished), each for records and for corrections; `full_cursor`, for records only (the entries show their corrections).
 
 ### 3.3 Triggers and checks
 
@@ -339,7 +340,7 @@ Each change writes `accounting_sync_queued` or `accounting_sync_queue_changed`. 
 
 **One run, per company**
 
-0. **Lapse.** For each person with an open request who may no longer send: end their requests, `lapsed`.
+0. **Lapse.** For each person with an open request who may no longer send: end their requests, `lapsed`. **Done.** An open request made over a minute ago under which nothing is left ends as `done`: no row that is not excluded and not flagged is `pending`, `syncing`, `failed` or `needs_attention` and carries it (`records`), or is of its provider and was queued at or before its `cutoff` (`all`). So the CEO sees whether a sending is finished, and old requests do not pile up.
 1. **Claim (one unit).** Shared provider lock. One eligible row, oldest `queued_at`, `FOR NO KEY UPDATE SKIP LOCKED`. Company active. Read the view in a new statement; store it. Nothing differs → `done`; next row. Operation: held not `present` → `create`; present and voided → `void`; else `update`. The payload is the current values the view gives, a `void`'s too. If the adapter cannot, or it is an `update` or `void` of an entry a person typed (`by_hand`, no `held_attempt_id`, no `external_id`): K, no attempt. Else insert the attempt (with the request's asker), `syncing`, lease 2 minutes.
 2. **Just before the call (one unit).** Lock the row and check: `attempt_id` is still this attempt, it has no outcome, the row is not `needs_check`, the lease is ahead, the company is active, the provider is still enabled, and, unless the mode is `automatic`, the request it was made under is still open (the attempt stores its `request_id`) **and its asker may still send** (else the request lapses). If so set `called_at`, write `accounting_sync_started` and commit, then call. If not, and the attempt has no outcome: `not_made` (§4.3), no entry of a send.
 3. **Record (one unit).** Lock the row. If the attempt already has an outcome: it is a late answer (§4.3). Else write the outcome, then apply the outcomes table of §4.3, reading the view again where it compares. If the unit cannot get a lock (a provider switch over very many rows), it is tried again until the lease ends: an answer in hand is not lost to a wait.
@@ -414,10 +415,10 @@ HTTP commands: one unit; authority, locks, read, check, write, audit, event. HTT
 
 | UC | Command: input | Checks and writes | Repeat |
 |---|---|---|---|
-| UC6-01 | Change settings: `version` (0 before the first save), mode, retries, `sendFrom` | Stale `version` `409 RECORD_CHANGED`; `sendFrom` not after today. An earlier date resets the sweep; a later one makes never-attempted rows before it `not_needed`, in one statement, the count audited | Same values: `200` |
-| UC6-02 | Enable: provider, `sendFrom` (if none yet; default today) | `available`, else `422 PROVIDER_NOT_AVAILABLE`. Becomes default if there is none | `200` |
-| UC6-03 | Disable | Ends its open requests. Disabling the default leaves none | `200` |
-| UC6-04 | Set the default | Enabled, else `409 PROVIDER_NOT_ENABLED`. Rows holding `nothing`, not `syncing`, unsettled or `needs_check`, move to it, their request cleared | `200` |
+| UC6-01 | Change settings: `version` (0 before the first save), mode, retries, `sendFrom` | Stale `version` `409 RECORD_CHANGED`; `sendFrom` not after today. An earlier date resets the sweep; a later one makes never-attempted rows before it `not_needed`, the count audited (§4.8). A date once set can be changed, not taken away (`400`) | Same values: `200` |
+| UC6-02 | Enable: provider, `sendFrom` (if none yet; default today) | `available`, else `422 PROVIDER_NOT_AVAILABLE`. Another `sendFrom` than the one set is `400`. Becomes default if there is none, and the sweep then starts again from `sendFrom` | `200` |
+| UC6-03 | Disable | Ends its open requests. Disabling the default leaves none. A provider that is not listed and not on is `422 PROVIDER_NOT_AVAILABLE` | `200` |
+| UC6-04 | Set the default | Enabled, else `409 PROVIDER_NOT_ENABLED`. Rows holding `nothing`, not `syncing`, unsettled or `needs_check`, move to it, their request cleared; rows already on it stay as they are | `200` |
 | UC6-05 | Ask to send: `requestId`, `provider?` (default), `all` or `recordIds` (1 to 200) | Enabled, else `409 PROVIDER_NOT_ENABLED`. `all`: `cutoff` now; no row is written. Records: each a `pending` row of that provider, not excluded (`409 NOT_WAITING`), stamped | Same content: `200`; else `409 ID_IN_USE` |
 | UC6-06 | Withdraw a request | Open | Ended: `200` |
 | UC6-07 | Retry: record | §4.3 (`409 NOT_RETRYABLE`, `SETTLE_FIRST`, `EXCLUDED`); its provider enabled (`409 PROVIDER_NOT_ENABLED`) | `pending`: `200` |
@@ -480,7 +481,7 @@ Registered to `accounting`. Actor: the CEO, or `system` with the task's name (wi
 |---|---|---|---|
 | `accounting_provider_enabled` / `_disabled` / `_default_changed` | no | UC6-02 to 04 | previous → new; rows moved |
 | `accounting_settings_updated` | no | UC6-01 | fields changed; rows made `not_needed` |
-| `accounting_sync_requested` / `_request_ended` | no | UC6-05 to 07; lapse, withdrawal, switch | request, provider, scope, count, ids if listed; how it ended |
+| `accounting_sync_requested` / `_request_ended` | no | UC6-05 to 07; done, lapse, withdrawal, switch | request, provider, scope, count, ids if listed (`_requested`); how it ended |
 | `accounting_sync_queued` / `_queue_changed` | yes | A row is made; the sweep, the claim or `not_made` changes its status or provider | previous → new, why |
 | `accounting_sync_started` | yes | Step 2, only before a call | attempt, operation, amount, sequence, `simulated` |
 | `accounting_sync_succeeded` / `_failed` / `_outcome_unknown` / `_late_answer` | yes | Outcomes | attempt, external id or code |
@@ -530,7 +531,7 @@ As Phase 5 §9.1; rows in `server/tests/gate/phase-6-accounting/`. Tasks are ste
 | G6-39 | (f) Two tasks, one row, lock held; retry while `syncing`; retry, `held` and a provider switch each against a claim | One attempt; `409`; one outcome each, no deadlock | R |
 | G6-40 | (g) Disable or replace the provider, withdraw the request, or demote the asker, between claim and step 2 and with a call out and rows waiting | Before the call: `not_made`. After: recorded; open requests ended; held rows stay | R |
 | G6-41 | (h) Void before the sweep; `pending`; after a refused send; `syncing`; unsettled | No row; `not_needed`; `not_needed`; as (a); answered first | A, R |
-| G6-42 | (i) Demote or suspend after asking; suspend or demote after the claim and before step 2; demote after step 2; automatic mode, setter demoted | Nothing sent, request lapsed; `not_made`, no `_started`, no event; that one goes; still sends | A, R |
+| G6-42 | (i) Demote or suspend after asking; suspend or demote after the claim and before step 2; demote after step 2; automatic mode, setter demoted | Nothing sent, request lapsed (one with nothing left ends `done`, one with a row needing attention stays open); `not_made`, no `_started`, no event; that one goes; still sends | A, R |
 | G6-43 | Manual, nobody asks; a correction after an accepted send from `all`, from a list and from a retry; withdraw; 100,000 unrequested rows older than one requested | Nothing sent without a new request; the requested one goes | A |
 | G6-44 | Retry interval, limit 5, off; an old `next_attempt_at` then Retry; `cannot_correct`; two timeouts in a row; the time budget; `stop()` during a provider call | As §4.5; sends at once; no `AccountingSyncFailed` for a blocked one; the run ends | A, G |
 | G6-45 | Every simulated result: rows, events, audit, responses; a send not made | All say `simulated`; none says sent | A |

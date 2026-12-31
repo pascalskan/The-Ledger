@@ -52,7 +52,6 @@ export interface LockedRow {
   readonly needsCheck: boolean;
   readonly excluded: boolean;
   readonly attemptCount: number;
-  readonly attemptId: string | null;
   readonly sendRequestId: string | null;
   readonly nextAttempt: boolean;
   readonly heldState: HeldState;
@@ -82,6 +81,8 @@ export interface RowPatch {
   readonly clearRequest?: true;
   readonly queuedNow?: true;
   readonly clearNextAttempt?: true;
+  /** In the same statement: these rows hold nothing before and after (§3.3). */
+  readonly provider?: Provider;
 }
 
 /**
@@ -98,6 +99,4 @@ export interface RowRepository<Unit> {
   /** Asked in its own statement, after the rows are locked. */
   attemptsOf(uow: Unit, syncIds: readonly string[]): Promise<readonly AttemptFacts[]>;
   patch(uow: Unit, syncIds: readonly string[], patch: RowPatch): Promise<void>;
-  /** A statement of its own, after any other change to the rows. */
-  moveTo(uow: Unit, syncIds: readonly string[], provider: Provider): Promise<void>;
 }

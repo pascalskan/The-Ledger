@@ -23,7 +23,6 @@ export const rowRepository: RowRepository<UnitOfWork> = {
         needsCheck: syncRecords.needsCheck,
         excludedAt: syncRecords.excludedAt,
         attemptCount: syncRecords.attemptCount,
-        attemptId: syncRecords.attemptId,
         sendRequestId: syncRecords.sendRequestId,
         nextAttemptAt: syncRecords.nextAttemptAt,
         heldState: syncRecords.heldState,
@@ -93,15 +92,10 @@ export const rowRepository: RowRepository<UnitOfWork> = {
         ...(patch.clearRequest ? { sendRequestId: null } : {}),
         ...(patch.queuedNow ? { queuedAt: sql`clock_timestamp()` } : {}),
         ...(patch.clearNextAttempt ? { nextAttemptAt: null } : {}),
+        ...(patch.provider === undefined ? {} : { provider: patch.provider }),
         updatedAt: sql`clock_timestamp()`,
       })
       .where(tenantWhere(syncRecords, uow.context, among(sql`${syncRecords.syncId}`, syncIds)));
   },
 
-  async moveTo(uow, syncIds, provider) {
-    await uow.tx
-      .update(syncRecords)
-      .set({ provider, updatedAt: sql`clock_timestamp()` })
-      .where(tenantWhere(syncRecords, uow.context, among(sql`${syncRecords.syncId}`, syncIds)));
-  },
 };
