@@ -189,7 +189,7 @@ describe("reading workers", () => {
     const list = await h.staff().listWorkers(h.as(c.pm), {});
     expect(Object.keys(one).sort()).toEqual(["archived", "classification", "displayName", "profileLabel", "userId"]);
     expect(list.data).toEqual([one]);
-    expect(JSON.stringify([one, list])).not.toMatch(/rate|7391/i);
+    expect(JSON.stringify([one, list])).not.toMatch(/rate|(?<![0-9A-Za-z.])(?<![0-9A-Fa-f]-)7391(?:17)?(?![0-9A-Za-z])(?!-[0-9A-Fa-f])/i);
     expect((await h.staff().listWorkers(h.as(c.ceo), {})).data[0]).toMatchObject({ baseRate: "7391.17" });
     expect(await refusal(h.staff().listWorkers(h.as(c.worker), {}))).toBe("FORBIDDEN");
     expect(await refusal(h.staff().getWorker(h.as(c.ceo), c.pm.userId))).toBe("NOT_FOUND");

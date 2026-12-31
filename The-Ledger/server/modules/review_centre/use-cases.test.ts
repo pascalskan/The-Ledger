@@ -7,6 +7,9 @@ import { createShiftEnded, type ShiftTimesheetDependencies } from "./application
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 import { RefusedError } from "./domain/errors";
 
+/** The rate in any form it is written (7391.17, 7391.1700, 7391, 739117 in minor units), never a part of an id or of a time. */
+const RATE_MARK = /(?<![0-9A-Za-z.])(?<![0-9A-Fa-f]-)7391(?:17)?(?![0-9A-Za-z])(?!-[0-9A-Fa-f])/;
+
 // UC4-01 and the three answers to Operational, with no database: ports.db.test.ts has the real chain.
 
 const shift: ShiftEndedInput = {
@@ -68,7 +71,7 @@ describe("a shift end", () => {
     });
     // Neither a note nor a reason reaches an entry or the event.
     expect(JSON.stringify(calls.slice(2))).not.toMatch(/Gate code|Left early/);
-    expect(JSON.stringify(calls[4])).not.toContain("7391");
+    expect(JSON.stringify(calls[4])).not.toMatch(RATE_MARK);
   });
 
   const late = { heldShiftId: "s", acceptedBy: "c", acceptedAt: new Date(), confirmedOverlaps: [] };

@@ -25,6 +25,9 @@ import { createPendingSubmissionsProvider } from "./dependencies";
 import { noCatalogue } from "./catalogue-fixture.test";
 import { createReviewCentreModule } from "./index";
 
+/** The rate in any form it is written (7391.17, 7391.1700, 7391, 739117 in minor units), never a part of an id or of a time. */
+const RATE_MARK = /(?<![0-9A-Za-z.])(?<![0-9A-Fa-f]-)7391(?:17)?(?![0-9A-Za-z])(?!-[0-9A-Fa-f])/;
+
 // Part 4.1 against the real database and through real HTTP: what every way of ending a shift writes
 // (UC4-01), that a failure leaves the shift open, and the three answers Operational asks for (§4.8).
 
@@ -374,12 +377,12 @@ describe("a shift end whose timesheet cannot be written", () => {
       ] as const) {
         const res = await call(who, "post", path, body);
         expect([path, res.status, res.body.error.code]).toEqual([path, 500, "INTERNAL_ERROR"]);
-        expect(JSON.stringify(res.body)).not.toContain("7391");
+        expect(JSON.stringify(res.body)).not.toMatch(RATE_MARK);
       }
       expect(await written(w.companyId)).toEqual(before);
     });
     expect(logged.length).toBeGreaterThan(0);
-    expect(logged.join("")).not.toContain("7391");
+    expect(logged.join("")).not.toMatch(RATE_MARK);
 
     await ok(w.worker, `/workers/me/shifts/${shiftId}/end`, end, 200);
     await ok(w.worker, `/workers/me/shifts/${shiftId}/end`, end, 200);

@@ -34,9 +34,10 @@ import { createFinancialNormalizationModule } from "./index";
 
 /** Figures nothing else holds: none may reach a manager's labour record. */
 const RATE = "7391.17";
-const MARK = "7391";
+/** The rate in any form it is written (7391.17, 7391.1700, 7391, 739117 in minor units), never a part of an id or of a time. */
+const MARK = /(?<![0-9A-Za-z.])(?<![0-9A-Fa-f]-)7391(?:17)?(?![0-9A-Za-z])(?!-[0-9A-Fa-f])/;
 const NEW_RATE = "8642.31";
-const NEW_MARK = "8642";
+const NEW_MARK = /(?<![0-9A-Za-z.])(?<![0-9A-Fa-f]-)8642(?:3[12])?(?![0-9A-Za-z])(?!-[0-9A-Fa-f])/;
 const WHY_LESS = "Lunch was taken";
 
 let pools: TestPools;
@@ -906,7 +907,7 @@ describe("a finished job and a manager's view", () => {
       const [shown] = [body.data].flat();
       expect([shown.valuesHidden, shown.values]).toEqual([true, {}]);
       const text = JSON.stringify(body);
-      expect([text.includes(MARK), text.includes(NEW_MARK), /[Aa]mount"/.test(text)]).toEqual([false, false, false]);
+      expect([MARK.test(text), NEW_MARK.test(text), /[Aa]mount"/.test(text)]).toEqual([false, false, false]);
     }
   });
 });

@@ -204,7 +204,7 @@ describe("the special rate", () => {
     expect(h.audit(c.companyId).at(-1)).toMatchObject({ previousValue: { rate: "8.50", currency: "GBP" } });
     await set(c.ceo, "9.00")();
     const pm = await w.assignments().listAssignments(h.as(c.pm), jobId, {});
-    expect(JSON.stringify(pm)).not.toMatch(/rate|9\.00|7391/i);
+    expect(JSON.stringify(pm)).not.toMatch(/rate|(?<![0-9])9\.00(?![0-9])|(?<![0-9A-Za-z.])(?<![0-9A-Fa-f]-)7391(?:17)?(?![0-9A-Za-z])(?!-[0-9A-Fa-f])/i);
     expect((await w.assignments().listAssignments(h.as(c.ceo), jobId, {})).data[0]).toMatchObject({ overrideRate: "9.00" });
     // Their own pay, then the job's state, then the assignment.
     await h.owner("UPDATE identity.user_roles SET role = 'ceo' WHERE user_id = $1", [c.worker.userId]);

@@ -25,6 +25,9 @@ import { listOpenShifts } from "./index";
 import { jobWorld, on } from "./jobs-fixture.test";
 import { operationalHarness, portFakes, refusal, uuid, type Person } from "./use-case-harness.test";
 
+/** The rate in any form it is written (7391.17, 7391.1700, 7391, 739117 in minor units), never a part of an id or of a time. */
+const RATE_MARK = /(?<![0-9A-Za-z.])(?<![0-9A-Fa-f]-)7391(?:17)?(?![0-9A-Za-z])(?!-[0-9A-Fa-f])/;
+
 // UC3-29 to 33, 44 and 45 with their races, against the real database.
 
 const h = operationalHarness();
@@ -103,7 +106,7 @@ async function unchanged(c: Company, expected: string, work: () => Promise<unkno
 }
 const entryTypes = (c: Company, id: string) =>
   h.audit(c.companyId).filter((entry) => entry.sourceObjectId === id).map((entry) => entry.entryType);
-const noMoney = (answer: unknown) => expect(JSON.stringify(answer)).not.toMatch(/7391|"rate/i);
+const noMoney = (answer: unknown) => expect(JSON.stringify(answer)).not.toMatch(/(?<![0-9A-Za-z.])(?<![0-9A-Fa-f]-)7391(?:17)?(?![0-9A-Za-z])(?!-[0-9A-Fa-f])|"rate/i);
 
 describe("a worker's shift", () => {
   it("starts a scheduled job, is replayed, ends once and takes the port with its rate", async () => {
@@ -156,7 +159,7 @@ describe("a worker's shift", () => {
     const entry = h.audit(c.companyId).find((e) => e.sourceObjectId === shiftId && e.entryType === "shift_ended_timesheet_created");
     expect(entry).toMatchObject({ destinationObjectType: "Timesheet", destinationObjectId: port.answered });
     expect(entry).not.toHaveProperty("metadata");
-    expect(JSON.stringify([h.audit(c.companyId).filter((e) => e.sourceObjectId === shiftId), h.events(c.companyId)])).not.toContain("7391");
+    expect(JSON.stringify([h.audit(c.companyId).filter((e) => e.sourceObjectId === shiftId), h.events(c.companyId)])).not.toMatch(RATE_MARK);
     const after = await state(c);
     await end(c.worker, shiftId, ended);
     expect(await state(c)).toEqual(after);
@@ -376,7 +379,7 @@ describe("held hours", () => {
     ]);
     const list = await held().listHeldHours(h.as(c.pm), { status: "declined", jobId });
     expect(list.data.map((record) => record.shiftId)).toEqual([shiftId]);
-    expect(JSON.stringify(list)).not.toMatch(/Not on site|7391/);
+    expect(JSON.stringify(list)).not.toMatch(/Not on site|(?<![0-9A-Za-z.])(?<![0-9A-Fa-f]-)7391(?:17)?(?![0-9A-Za-z])(?!-[0-9A-Fa-f])/);
   });
 });
 

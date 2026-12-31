@@ -135,7 +135,7 @@ describe('users', () => {
     const answers = await Promise.all([send(actor), send(other)]);
     expect(answers.map((r) => r.status).sort()).toEqual([201, 409]);
     expect(recorded.statements.some((s) => /insert into .*sign_in_addresses[\s\S]*on conflict[\s\S]*do nothing/i.test(s))).toBe(true);
-    expect(h.logs.lines().some((line) => JSON.stringify(line).includes('23505'))).toBe(false);
+    expect(h.logs.lines().some((line) => /(?<![0-9A-Za-z-])23505(?![0-9A-Za-z-])/.test(JSON.stringify(line)))).toBe(false);
   });
 
   it.each([

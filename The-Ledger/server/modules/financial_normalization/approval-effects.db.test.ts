@@ -37,7 +37,8 @@ import { createFinancialNormalizationModule } from "./index";
 
 /** A rate nothing else holds: an hour of it must appear in no event, audit entry, log or error. */
 const RATE = "7391.17";
-const MARK = "7391";
+/** The rate in any form it is written (7391.17, 7391.1700, 7391, 739117 in minor units), never a part of an id or of a time. */
+const MARK = /(?<![0-9A-Za-z.])(?<![0-9A-Fa-f]-)7391(?:17)?(?![0-9A-Za-z])(?!-[0-9A-Fa-f])/;
 
 /** What a test does around one submission's handler. */
 type Plan = (run: (input?: object) => Promise<unknown>, uow: UnitOfWork, input: object) => Promise<unknown>;
@@ -374,7 +375,7 @@ describe("approving hours", () => {
       { type: "TimesheetEntryCreated", ...source, payload: ids },
       { type: "PayrollRecordContributed", ...source, payload: { ...ids, workDate } },
     ]);
-    expect(JSON.stringify(published) + logged.join("")).not.toContain(MARK);
+    expect(JSON.stringify(published) + logged.join("")).not.toMatch(MARK);
     // Seven statements and no audit entry: Phase 4's approval entries trace a timesheet entry (§4.10).
     expect(writes(id)).toHaveLength(7);
   });
@@ -451,7 +452,7 @@ describe("approving hours", () => {
       const res = await review(w.pm, `/timesheets/${id}/approve`, { reviewToken }, broken);
       [status, body] = [res.status, res.body];
     });
-    expect([status, JSON.stringify(body).includes(MARK)]).toEqual([500, false]);
+    expect([status, MARK.test(JSON.stringify(body))]).toEqual([500, false]);
     // The first event was written, on a connection that then gave everything up.
     const written = request.find(({ values }) => values[1] === "TimesheetEntryCreated")!;
     const after = request.slice(request.indexOf(written)).filter(({ connection }) => connection === written.connection);
@@ -493,9 +494,9 @@ describe("approving hours", () => {
     });
     logged.length = 0;
     const refused = await approve(w.pm, "timesheets", id);
-    expect([refused.status, JSON.stringify(refused.body).includes(MARK)]).toEqual([500, false]);
+    expect([refused.status, MARK.test(JSON.stringify(refused.body))]).toEqual([500, false]);
     expect(logged.join("")).toContain("timesheet_entries_classification_check");
-    expect(logged.join("")).not.toContain(MARK);
+    expect(logged.join("")).not.toMatch(MARK);
     await untouched(id);
 
     plans.clear();
