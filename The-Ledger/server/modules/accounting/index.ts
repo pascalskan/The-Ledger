@@ -1,0 +1,38 @@
+import { userAuthorityPort, type ModuleRegistration } from "../../platform";
+import { createRouter } from "./api/router";
+import { createProviderUseCases } from "./application/providers";
+import { createSettingsUseCases } from "./application/settings";
+import { createDependencies } from "./dependencies";
+import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
+import type { AccountingAdapter } from "./domain/providers";
+
+// The Accounting module's public surface (Phase 6 spec §4.2, §6): its registration.
+
+export type { AccountingAdapter, SendPayload, SendResult } from "./domain/providers";
+
+export interface AccountingModuleOptions {
+  /**
+   * The simulated provider, for tests. The real registry never gives one, and it works only on a database
+   * whose name ends in `_test`.
+   */
+  readonly simulatedProvider?: AccountingAdapter;
+}
+
+export function createAccountingModule(options: AccountingModuleOptions = {}): ModuleRegistration {
+  const { simulatedProvider } = options;
+  if (simulatedProvider !== undefined && simulatedProvider.provider !== "simulated") {
+    throw new Error("The simulated provider is the only one a caller may give");
+  }
+  return {
+    name: "accounting",
+    auditEntryTypes: Object.values(AUDIT_CATALOGUE),
+    producesEvents: Object.values(EVENT_CATALOGUE),
+    requiresPorts: [userAuthorityPort],
+    apiRouters: {
+      "/accounting": (deps) => {
+        const given = createDependencies(deps, simulatedProvider);
+        return createRouter(deps, createSettingsUseCases(given), createProviderUseCases(given));
+      },
+    },
+  };
+}
