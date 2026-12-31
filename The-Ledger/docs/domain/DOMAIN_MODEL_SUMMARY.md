@@ -501,7 +501,7 @@ Worker Actions:
 Client Actions:
   └── Client Request submitted (via portal)
         → PM/CEO reviews → Accept or Decline
-        → [If accepted] → PM/CEO creates new Job (source_request_id)
+        → [If accepted] → PM/CEO creates new Job; the request then carries its id (D-59)
 
 Job Mini-Ledger Aggregation:
   ├── Total Labour Cost (sum of TimesheetEntry.gross_value = hours worked × rate, D-47)

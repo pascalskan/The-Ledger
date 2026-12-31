@@ -299,7 +299,7 @@ Financial Normalization transforms operational events into financial records —
 - Client Portal Session
 - Document Share Record
 - Client Request
-- Conversation Thread and Conversation Message (D-08)
+- Conversation Thread and Conversation Message (D-08; not built for now, D-59)
 
 **Responsibilities:**
 - Provision and manage client portal accounts (CEO-only)

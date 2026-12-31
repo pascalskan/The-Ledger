@@ -295,7 +295,7 @@ See Client Request Domain for the full request lifecycle.
 
 The client portal provides the following navigation sections:
 
-1. **Dashboard** — Summary view: active jobs at my sites, recent activity, outstanding invoices
+1. **Dashboard** — Summary view: active jobs at my sites, recent activity (not built for now, D-59), outstanding invoices
 2. **Sites** — List of accessible sites with status and recent job activity
 3. **Jobs** — All jobs at accessible sites, filterable by site and status
 4. **Documents** — Documents shared with this client

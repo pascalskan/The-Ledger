@@ -251,7 +251,7 @@ Each module corresponds to a bounded context from BACKEND_DOMAIN_ARCHITECTURE.md
 
 **Maps to:** Client Portal Context
 
-**Owns:** ClientPortalAccount, ClientPortalSession, DocumentShareRecord, ClientRequest, ConversationThread, ConversationMessage (D-08)
+**Owns:** ClientPortalAccount, ClientPortalSession, DocumentShareRecord, ClientRequest, ConversationThread, ConversationMessage (D-08; the last two not built for now, D-59)
 
 **Public API Surface:**
 - `provisionPortalAccount(clientId, ceoId)` → ClientPortalAccount
@@ -261,7 +261,7 @@ Each module corresponds to a bounded context from BACKEND_DOMAIN_ARCHITECTURE.md
 - `submitClientRequest(clientId, requestData)` → ClientRequest
 - `shareDocument(documentId, clientId, ceoOrPmId)` → DocumentShareRecord
 - `acknowledgeClientRequest()`, `declineClientRequest()`, `resolveClientRequest()`
-- `createThread()`, `addMessage()` (portal user); `addStaffReply()` (PM/CEO, via `/api/v1/client-requests/`) (D-08)
+- `createThread()`, `addMessage()` (portal user); `addStaffReply()` (PM/CEO, via `/api/v1/client-requests/`) (D-08; not built for now, D-59)
 - `revokeDocumentShare(shareId, ceoOrPmId)` → share status `revoked`, audited, never deleted (D-08)
 
 **Internal Services:**
