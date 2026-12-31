@@ -41,8 +41,9 @@ export const ESCALATE_AFTER_MS: Readonly<Record<RequestType, number>> = {
   general_enquiry: 48 * HOUR,
 };
 
-const LINE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
-const LINES = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/;
+// A lone surrogate would be stored as another character, and the same text sent again would differ.
+const LINE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]|\p{Surrogate}/u;
+const LINES = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]|\p{Surrogate}/u;
 
 /** Trimmed text of 1 to `max` characters; `lines` allows line feeds. The value is never repeated. */
 export function requestText(field: string, raw: string, max: number, { lines = false } = {}): string {

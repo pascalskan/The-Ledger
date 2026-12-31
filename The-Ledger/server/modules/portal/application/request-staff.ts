@@ -1,12 +1,13 @@
 import { buildPage, NotFoundError, type ExecutionContext, type Page, type UnitOfWork } from "../../../platform";
 import { getDisplayNames, getUserContexts } from "../../identity";
 import {
-  getClientSummary,
+  getClientNames,
   getJobContexts,
   getJobOwner,
   getSiteContexts,
+  getSiteNames,
+  getSiteOwner,
   isJobManager,
-  listClientSites,
   listManagedJobIds,
   listManagedSiteIds,
   lockJobForSubmission,
@@ -52,7 +53,6 @@ export interface Taken {
 
 export interface StaffRequestDetail extends StaffRequest {
   readonly details: string;
-  readonly contactName: string;
   readonly acknowledged: Taken | null;
   readonly started: Taken | null;
   readonly resolved: (Taken & { readonly note: string }) | null;
@@ -61,7 +61,6 @@ export interface StaffRequestDetail extends StaffRequest {
   readonly linked: (Taken & { readonly job: { readonly jobId: string; readonly title: string } }) | null;
 }
 
-const ALL_SITES = ["active", "inactive", "archived"] as const;
 const distinct = (ids: readonly (string | null)[]) => [...new Set(ids.filter((id): id is string => id !== null))];
 
 const EVENTS: Readonly<Record<RequestStep, string | null>> = {
@@ -81,7 +80,7 @@ const ENTRIES: Readonly<Record<RequestStep, string>> = {
 
 export function createStaffRequests(deps: RequestDependencies) {
   /** The page's requests with names and routing, each name read once. */
-  async function shown(uow: UnitOfWork, requests: readonly RequestRecord[]): Promise<StaffRequest[]> {
+  async function shown(uow: UnitOfWork, requests: readonly RequestRecord[], now: Date): Promise<StaffRequest[]> {
     const jobs = await getJobContexts(uow, distinct(requests.map((r) => r.jobId)));
     const sites = await getSiteContexts(uow, distinct(requests.map((r) => r.siteId)));
     const managerOf = (r: RequestRecord) =>
@@ -94,16 +93,9 @@ export function createStaffRequests(deps: RequestDependencies) {
       .map((user) => user.userId as string);
     const names = await getDisplayNames(uow, able);
 
-    const clients = new Map<string, string>();
-    const siteNames = new Map<string, string>();
-    for (const clientId of distinct(requests.map((r) => r.clientId))) {
-      clients.set(clientId, (await getClientSummary(uow, clientId))!.name);
-      const siteIds = distinct(requests.filter((r) => r.clientId === clientId).map((r) => r.siteId));
-      const found = await listClientSites(uow, { clientId, siteIds, statuses: ALL_SITES }, { after: null, limit: 201 });
-      for (const site of found) siteNames.set(site.siteId, site.name);
-    }
+    const clients = await getClientNames(uow, distinct(requests.map((r) => r.clientId)));
+    const siteNames = await getSiteNames(uow, distinct(requests.map((r) => r.siteId)));
 
-    const now = new Date();
     return requests.map((r) => {
       const manager = managerOf(r);
       const routed = names.find((user) => user.userId === manager);
@@ -116,8 +108,8 @@ export function createStaffRequests(deps: RequestDependencies) {
         status,
         escalated: escalatedAt({ status, type: r.type, submittedAt: r.submittedAt }, now),
         submittedAt: r.submittedAt,
-        client: { clientId: r.clientId, name: clients.get(r.clientId)! },
-        site: r.siteId === null ? null : { siteId: r.siteId, name: siteNames.get(r.siteId)! },
+        client: { clientId: r.clientId, name: clients.find((found) => found.clientId === r.clientId)!.name },
+        site: siteNames.find((found) => found.siteId === r.siteId) ?? null,
         job: job === undefined ? null : { jobId: job.jobId, title: job.title },
         routedTo: routed === undefined ? null : { userId: routed.userId, name: routed.displayName },
       };
@@ -125,8 +117,7 @@ export function createStaffRequests(deps: RequestDependencies) {
   }
 
   async function detailOf(uow: UnitOfWork, r: RequestRecord): Promise<StaffRequestDetail> {
-    const [summary] = await shown(uow, [r]);
-    const account = await deps.accounts.find(uow, r.accountId);
+    const [summary] = await shown(uow, [r], await deps.requests.readNow(uow));
     const actors = await getDisplayNames(
       uow,
       distinct([r.acknowledgedBy, r.startedBy, r.resolvedBy, r.declinedBy, r.closedBy, r.linkedBy]),
@@ -142,7 +133,6 @@ export function createStaffRequests(deps: RequestDependencies) {
     return {
       ...summary!,
       details: r.details,
-      contactName: account!.contactName,
       acknowledged: taken(r.acknowledgedBy, r.acknowledgedAt),
       started: taken(r.startedBy, r.startedAt),
       resolved: resolved === null ? null : { ...resolved, note: r.resolutionNote! },
@@ -153,23 +143,26 @@ export function createStaffRequests(deps: RequestDependencies) {
   }
 
   /**
-   * The request, if it is the actor's to see now. For a PM the job, or with none the site, that
-   * routes it is locked first (§5.4), so that the manager cannot be changed until this unit ends.
+   * The request, if it is the actor's to see now. With `lock`, for a command, the job or with none
+   * the site that routes it to a PM is locked first (§5.4), so that the manager cannot be changed
+   * until this unit ends. A read locks nothing.
    */
   async function routed(
     uow: UnitOfWork,
     requestId: string,
     actor: { readonly userId: string; readonly role: string },
+    lock: boolean,
   ): Promise<RequestRecord> {
     const request = await deps.requests.find(uow, requestId);
     if (request === null) throw new NotFoundError();
     if (actor.role === "ceo") return request;
     if (request.jobId !== null) {
-      await lockJobForSubmission(uow, request.jobId);
+      if (lock) await lockJobForSubmission(uow, request.jobId);
       if (await isJobManager(uow, request.jobId, actor.userId)) return request;
     } else if (request.siteId !== null) {
-      const site = await lockSiteForUse(uow, request.siteId);
-      if (site?.assignedPmId === actor.userId) return request;
+      if (lock) await lockSiteForUse(uow, request.siteId);
+      const site = await getSiteOwner(uow, request.siteId);
+      if (site?.internalManagerUserId === actor.userId) return request;
     }
     throw new NotFoundError();
   }
@@ -181,7 +174,7 @@ export function createStaffRequests(deps: RequestDependencies) {
 
   /** The request's row locked, after whatever routes it. */
   async function lockedRouted(uow: UnitOfWork, requestId: string, actor: { userId: string; role: string }) {
-    await routed(uow, requestId, actor);
+    await routed(uow, requestId, actor, true);
     const request = await deps.requests.lock(uow, requestId);
     if (request === null) throw new NotFoundError();
     return request;
@@ -240,27 +233,28 @@ export function createStaffRequests(deps: RequestDependencies) {
           actor.role === "ceo"
             ? null
             : { jobIds: await listManagedJobIds(uow, actor.userId), siteIds: await listManagedSiteIds(uow, actor.userId) };
+        // One moment for the filter and for what each row says of itself.
+        const now = await deps.requests.readNow(uow);
         const found = await deps.requests.listForStaff(
           uow,
           {
             managed,
             status: filters.status ?? null,
             escalated: filters.escalated === undefined ? null : filters.escalated === "true",
-            now: await deps.requests.readNow(uow),
+            now,
           },
           after,
           limit + 1,
         );
         const page = buildPage(found, limit, pageKey);
-        return { data: await shown(uow, page.data), pagination: page.pagination };
+        return { data: await shown(uow, page.data, now), pagination: page.pagination };
       });
     },
 
     async get(context: ExecutionContext, requestId: unknown): Promise<StaffRequestDetail> {
       const actor = actorOf(context);
       const id = idOf(requestId);
-      // Reading locks nothing of the request; the routing row is shared-locked for a PM.
-      return deps.run(context, async (uow) => detailOf(uow, await routed(uow, id, actor)));
+      return deps.run(context, async (uow) => detailOf(uow, await routed(uow, id, actor, false)));
     },
 
     acknowledge: (context: ExecutionContext, id: unknown) => step(context, id, "acknowledge"),
@@ -285,7 +279,7 @@ export function createStaffRequests(deps: RequestDependencies) {
       const requestId = idOf(id);
       const { jobId } = requestFields(linkFields, body);
       return runAs(deps, context, "handleRequests", async (uow) => {
-        await routed(uow, requestId, actor);
+        await routed(uow, requestId, actor, true);
         await lockJobForSubmission(uow, jobId);
         const request = await deps.requests.lock(uow, requestId);
         if (request === null) throw new NotFoundError();

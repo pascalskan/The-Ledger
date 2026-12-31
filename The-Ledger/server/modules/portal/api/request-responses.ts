@@ -52,7 +52,6 @@ const taken = (value: Taken | null) =>
 export const staffRequestDetailBody = (request: StaffRequestDetail) => ({
   ...staffRequestBody(request),
   details: request.details,
-  contactName: request.contactName,
   acknowledged: taken(request.acknowledged),
   started: taken(request.started),
   resolved: request.resolved === null ? null : { ...taken(request.resolved)!, note: request.resolved.note },

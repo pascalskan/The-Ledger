@@ -6,8 +6,10 @@ import {
   bind,
   buildRegistries,
   createApiApp,
+  createExecutionContext,
   createLogger,
   createTestPools,
+  createUnitOfWorkRunner,
   importAuthKeys,
   loadApiConfig,
   noProviderEmailTransport,
@@ -16,18 +18,22 @@ import {
   seedCompanies,
   signPlatformToken,
   signPortalToken,
+  toCompanyId,
   type AuthKeys,
   type TestPools,
 } from "../../platform/testing/index";
+import { statementsDuring } from "../../scripts/tenant-statement-spy";
 import { createIdentityModule } from "../identity";
 import { operationalModule } from "../operational";
 import { createReviewCentreModule } from "../review_centre";
 import { noCatalogue } from "../review_centre/catalogue-fixture.test";
 import { tenantModule } from "../tenant";
 import { createPortalRequestRouter } from "./api/request-portal-router";
+import { readPortalScope } from "./application/portal-scope";
 import { createPortalRequests } from "./application/request-portal";
 import { createRequestDependencies } from "./dependencies";
 import { createPortalModule } from "./index";
+import { accountRepository } from "./infrastructure/account-repository";
 
 // UC6a-10, 12, 13 and 15 (Phase 6a spec §4.4, §5.2, §5.3) through the real routes and database. The
 // sign-in that makes sessions and the port that admits them are not here: accounts and sessions are
@@ -386,11 +392,14 @@ describe("submitting a request", () => {
     for (const change of [
       { subject: "" }, { subject: "a".repeat(151) }, { subject: "two\nlines" }, { details: " " },
       { details: "a".repeat(2001) }, { type: "complaint" }, { requestKey: "x" }, { extra: 1 },
+      { subject: "half \ud800 pair" }, { details: "\udc00" },
     ]) {
       expect((await portalCall(w.client, "post", "/requests", ask(change))).status).toBe(400);
     }
     expect(await count(w.companyId)).toBe(0);
-    await submit(w.client, { subject: "a".repeat(150), details: "d".repeat(2000) });
+    const id = await submit(w.client, { subject: "a".repeat(150), details: "d".repeat(2000) });
+    expect((await portalCall(w.client, "get", `/requests/${id}?x=1`)).status).toBe(400);
+    expect((await portalCall(w.client, "post", "/requests?x=1", ask())).status).toBe(400);
   });
 
   it("takes an emergency only where there is a number to ring, and answers with it", async () => {
@@ -632,7 +641,7 @@ describe("staff and a request", () => {
     expect(await refusal(w.worker, `/client-requests/${byJob}/acknowledge`)).toBe("403 FORBIDDEN");
     const detail = (await call(w.pm, "get", `/client-requests/${byJob}`)).body.data;
     expect(detail).toMatchObject({
-      contactName: "Cleo Client", details: "Line one\nLine two",
+      details: "Line one\nLine two",
       client: { clientId: w.acme, name: "Acme" }, job: { jobId: w.live, title: "Rewire" },
     });
     // The job given to another manager, the request goes with it.
@@ -694,15 +703,52 @@ describe("staff and a request", () => {
     expect((await history(id)).filter((type) => type !== "client_request_submitted")).toHaveLength(2);
   });
 
-  it("is refused to a manager whose job is being given away as they answer", async () => {
+  it.each([
+    ["job", "UPDATE operational.jobs SET assigned_pm_id = $2, updated_at = now() WHERE job_id = $1"],
+    ["site", "UPDATE operational.sites SET assigned_pm_id = $2, updated_at = now() WHERE site_id = $1"],
+  ] as const)("is refused to a manager whose %s is being given away as they answer", async (of, give) => {
     const w = await world();
-    const id = await submit(w.client, { jobId: w.live });
-    const res = await whileHolding(
-      [["UPDATE operational.jobs SET assigned_pm_id = $2, updated_at = now() WHERE job_id = $1", [w.live, w.otherPm.userId]]],
-      () => call(w.pm, "post", `/client-requests/${id}/acknowledge`),
+    const about = of === "job" ? { jobId: w.live } : { siteId: w.depot };
+    const id = await submit(w.client, about);
+    const res = await whileHolding([[give, [of === "job" ? w.live : w.depot, w.otherPm.userId]]], () =>
+      call(w.pm, "post", `/client-requests/${id}/acknowledge`),
     );
     expect(res.status).toBe(404);
     expect(await history(id)).toEqual(["client_request_submitted"]);
+  });
+
+  it("is read without waiting for a change of its job, and keeps the names of people since gone", async () => {
+    const w = await world();
+    const id = await submit(w.client, { jobId: w.live });
+    await ok2(w.pm, `/client-requests/${id}/acknowledge`);
+    const held = await whileHolding(
+      [["SELECT 1 FROM operational.jobs WHERE job_id = $1 FOR UPDATE", [w.live]]],
+      () => {
+        const read = call(w.pm, "get", `/client-requests/${id}`).then((res) => res.status);
+        return Promise.race([read, new Promise<string>((resolve) => setTimeout(() => resolve("waited"), 300))]);
+      },
+    );
+    expect(held).toBe(200);
+    await owner("UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1", [w.pm.userId]);
+    const detail = (await call(w.ceo, "get", `/client-requests/${id}`)).body.data;
+    expect([detail.acknowledged.by, detail.routedTo]).toEqual([{ userId: w.pm.userId, name: "Pat" }, null]);
+  });
+
+  it("lists a page with the same number of statements however many it holds", async () => {
+    const w = await world();
+    const statements = async () => {
+      const found = await statementsDuring(pools.app, async () => {
+        expect((await call(w.ceo, "get", "/client-requests")).status).toBe(200);
+      });
+      return found.length;
+    };
+    await submit(w.client, { jobId: w.live });
+    const one = await statements();
+    await submit(w.otherClient, { jobId: w.theirJob });
+    await submit(w.client, { siteId: w.yard });
+    await submit(w.client);
+    // One more read for the routing of a site with no job.
+    expect((await statements()) - one).toBeLessThanOrEqual(1);
   });
 
   it("links one job of the same client and site, by hand, and changes nothing outside the portal", async () => {
@@ -746,6 +792,30 @@ describe("staff and a request", () => {
     const answers = await Promise.all(ids.map((id) => call(w.ceo, "post", `/client-requests/${id}/job`, { jobId: w.live })));
     expect(answers.map((res) => res.status).sort()).toEqual([200, 409]);
     expect(answers.find((res) => res.status === 409)!.body.error.code).toBe("ALREADY_LINKED");
+  });
+});
+
+describe("the portal account's scope", () => {
+  const read = (who: Portal, actor: Parameters<typeof createExecutionContext>[0]["actor"]) =>
+    createUnitOfWorkRunner({ pool: pools.app }).run(
+      "portal",
+      createExecutionContext({ companyId: toCompanyId(who.companyId), actor }),
+      (uow) => readPortalScope(accountRepository, uow),
+    );
+  const actor = (who: Portal, clientId = who.clientId) => ({
+    kind: "portal_user" as const, portalAccountId: who.accountId, clientId, role: "client" as const,
+  });
+
+  it("is the active account of the actor's own client, and otherwise not authenticated", async () => {
+    const w = await world();
+    expect(await read(w.client, actor(w.client))).toEqual({
+      accountId: w.client.accountId, clientId: w.acme, contactName: "Cleo Client", siteIds: "all",
+    });
+    const refused = { status: 401 };
+    await expect(read(w.client, actor(w.client, w.other))).rejects.toMatchObject(refused);
+    await expect(read(w.client, { kind: "user", userId: w.ceo.userId, role: "ceo" })).rejects.toMatchObject(refused);
+    await owner("UPDATE portal.accounts SET status = 'invited' WHERE account_id = $1", [w.client.accountId]);
+    await expect(read(w.client, actor(w.client))).rejects.toMatchObject(refused);
   });
 });
 

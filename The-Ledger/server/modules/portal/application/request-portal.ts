@@ -61,6 +61,7 @@ async function shown(
   uow: UnitOfWork,
   scope: PortalScope,
   requests: readonly RequestRecord[],
+  now: Date,
 ): Promise<ClientRequest[]> {
   const siteIds = [...new Set(requests.map((r) => r.siteId).filter((id): id is string => id !== null))];
   const jobIds = [...new Set(requests.map((r) => r.jobId).filter((id): id is string => id !== null))];
@@ -74,7 +75,6 @@ async function shown(
     { clientId: scope.clientId, siteIds: scope.siteIds, statuses: VISIBLE_JOB_STATUSES, jobIds },
     { after: null, limit: 201 },
   );
-  const now = new Date();
   return requests.map((r) => {
     const site = sites.find((found) => found.siteId === r.siteId);
     const job = jobs.find((found) => found.jobId === r.jobId);
@@ -94,8 +94,13 @@ async function shown(
   });
 }
 
-async function detailOf(uow: UnitOfWork, scope: PortalScope, request: RequestRecord): Promise<ClientRequestDetail> {
-  const [view] = await shown(uow, scope, [request]);
+async function detailOf(
+  uow: UnitOfWork,
+  scope: PortalScope,
+  request: RequestRecord,
+  now: Date,
+): Promise<ClientRequestDetail> {
+  const [view] = await shown(uow, scope, [request], now);
   return { ...view!, details: request.details };
 }
 
@@ -158,7 +163,7 @@ export function createPortalRequests(deps: RequestDependencies) {
         if (client?.status !== "active" || session !== client.switchOffs) throw notAuthenticated();
 
         const answer = async (created: boolean, request: RequestRecord): Promise<Submitted> => {
-          const view = { created, request: await detailOf(uow, scope, request) };
+          const view = { created, request: await detailOf(uow, scope, request, await deps.requests.readNow(uow)) };
           if (request.type !== "emergency") return view;
           return { ...view, companyPhone: (await getCompanyContact(uow)).contactPhone };
         };
@@ -218,7 +223,8 @@ export function createPortalRequests(deps: RequestDependencies) {
           ? await deps.requests.listForClient(uow, scope.clientId, scope.siteIds, jobId, after, limit + 1)
           : [];
         const page = buildPage(found, limit, pageKey);
-        return { data: await shown(uow, scope, page.data), pagination: page.pagination };
+        const data = await shown(uow, scope, page.data, await deps.requests.readNow(uow));
+        return { data, pagination: page.pagination };
       });
     },
 
@@ -231,7 +237,7 @@ export function createPortalRequests(deps: RequestDependencies) {
           throw new NotFoundError();
         }
         await auditRequest(uow, request, { entryType: AUDIT_CATALOGUE.requestViewed.type });
-        return detailOf(uow, scope, request);
+        return detailOf(uow, scope, request, await deps.requests.readNow(uow));
       });
     },
   };
