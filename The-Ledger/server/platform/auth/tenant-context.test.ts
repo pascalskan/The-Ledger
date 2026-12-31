@@ -293,6 +293,18 @@ describe("createApiApp in full mode (G0-35)", () => {
     return { app, out };
   }
 
+  it("(PA6a-03) with no provider of the portal's check, a validly signed portal token is refused: it fails closed", async () => {
+    const logger = createLogger({ service: "api", level: "fatal", destination: { write: () => undefined } });
+    const db = { role: "ledger_app" as const, withClient: async () => { throw new Error("no database in this test"); }, end: async () => undefined };
+    const built = withoutStatusLookup(
+      buildRegistries({ modules: [stubTenantModule()], process: "api", pool: db, logger, nodeEnv: "test" }),
+    );
+    const registries = { ...built, platformPorts: { ...built.platformPorts, portalAuthority: () => undefined } };
+    const app = createApiApp({ config, logger, auth, db, registries });
+    const res = await request(app).get("/portal/v1/nothing").set("Authorization", bearer(await portalToken()));
+    expect([res.status, res.body.error.code]).toEqual([500, "INTERNAL_ERROR"]);
+  });
+
   it("unmatched paths: 404 with a valid token, 401 without one, 404 for /api/foo, 404 on the portal with a portal token", async () => {
     const { app } = fullApp();
     const withToken = await request(app).get("/api/v1/nothing").set("Authorization", bearer(await platformToken()));
