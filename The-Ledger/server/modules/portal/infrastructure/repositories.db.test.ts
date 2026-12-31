@@ -111,8 +111,8 @@ describe("accounts", () => {
     const seen: string[] = [];
     let after: { position: string; accountId: string } | null = null;
     for (let page = 0; page < 3; page += 1) {
-      const cursor = after;
-      const [row] = await inUnit(own.companyId, (uow) => accounts.list(uow, cursor, 1));
+      const cursor: { position: string; accountId: string } | null = after;
+      const [row]: { accountId: string; position: string }[] = await inUnit(own.companyId, (uow) => accounts.list(uow, cursor, 1));
       seen.push(row.accountId);
       after = { position: row.position, accountId: row.accountId };
     }
