@@ -76,6 +76,21 @@ export async function getClientSummary(deps: Reads, uow: UnitOfWork, clientId: s
   return isUuid(clientId) ? deps.portal.readClient(uow, clientId) : null;
 }
 
+function atMost200(ids: readonly string[]): string[] {
+  if (ids.length > JOBS_MAX) throw new Error("Ask for at most 200 names at a time");
+  return known(ids);
+}
+
+export async function getClientNames(deps: Reads, uow: UnitOfWork, clientIds: readonly string[]) {
+  const ids = atMost200(clientIds);
+  return ids.length === 0 ? [] : deps.portal.readClientNames(uow, ids);
+}
+
+export async function getSiteNames(deps: Reads, uow: UnitOfWork, siteIds: readonly string[]) {
+  const ids = atMost200(siteIds);
+  return ids.length === 0 ? [] : deps.portal.readSiteNames(uow, ids);
+}
+
 export async function getJobOwner(deps: Reads, uow: UnitOfWork, jobId: string): Promise<JobOwner | null> {
   return isUuid(jobId) ? deps.portal.readJobOwner(uow, jobId) : null;
 }

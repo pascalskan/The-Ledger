@@ -106,6 +106,8 @@ export interface JobPosition {
 /** Every filter arrives checked: ids are ids, and no list is empty. */
 export interface PortalReadRepository<Unit> {
   readClient(unit: Unit, clientId: string): Promise<ClientSummary | null>;
+  readClientNames(unit: Unit, clientIds: readonly string[]): Promise<{ clientId: string; name: string }[]>;
+  readSiteNames(unit: Unit, siteIds: readonly string[]): Promise<{ siteId: string; name: string }[]>;
   readJobOwner(unit: Unit, jobId: string): Promise<JobOwner | null>;
   readSiteOwner(unit: Unit, siteId: string): Promise<SiteOwner | null>;
   listSites(unit: Unit, filter: ClientSiteFilter, after: string | null, limit: number): Promise<ClientSite[]>;

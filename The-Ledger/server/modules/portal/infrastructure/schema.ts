@@ -257,3 +257,90 @@ export const staffClientNames = portalSchema.table(
     check("staff_client_names_role_label_check", textRule(sql`role_label`, sql`50`)),
   ],
 );
+
+/**
+ * What a client has asked (§3.4). The content never changes; the status and its stamps are written
+ * once each. The keys to the client, site, job and staff are in the custom migration.
+ */
+export const clientRequests = portalSchema.table(
+  "client_requests",
+  {
+    requestId: id("request_id"),
+    companyId: companyId(),
+    requestKey: uuid("request_key").notNull(),
+    clientId: uuid("client_id").notNull(),
+    accountId: accountId(),
+    type: text("type").notNull(),
+    subject: text("subject").notNull(),
+    details: text("details").notNull(),
+    siteId: uuid("site_id"),
+    jobId: uuid("job_id"),
+    status: text("status").notNull().default("open"),
+    submittedAt: stamped("submitted_at"),
+    acknowledgedBy: uuid("acknowledged_by"),
+    acknowledgedAt: at("acknowledged_at"),
+    startedBy: uuid("started_by"),
+    startedAt: at("started_at"),
+    resolvedBy: uuid("resolved_by"),
+    resolvedAt: at("resolved_at"),
+    resolutionNote: text("resolution_note"),
+    declinedBy: uuid("declined_by"),
+    declinedAt: at("declined_at"),
+    declineReason: text("decline_reason"),
+    closedBy: uuid("closed_by"),
+    closedAt: at("closed_at"),
+    resultingJobId: uuid("resulting_job_id"),
+    linkedBy: uuid("linked_by"),
+    linkedAt: at("linked_at"),
+  },
+  (table) => [
+    primaryKey({ name: "client_requests_pkey", columns: [table.companyId, table.requestId] }),
+    accountKey("client_requests_account_id_fkey", table),
+    // Per client, so that another client's key answers as a free one.
+    unique("client_requests_request_key_key").on(table.companyId, table.clientId, table.requestKey),
+    unique("client_requests_resulting_job_id_key").on(table.companyId, table.resultingJobId),
+    check(
+      "client_requests_type_check",
+      sql`type IN ('additional_service','quality_complaint','site_access','document_request','billing_query','scheduling_change','emergency','general_enquiry')`,
+    ),
+    check("client_requests_status_check", sql`status IN ('open','acknowledged','in_progress','resolved','closed','declined')`),
+    check("client_requests_subject_check", textRule(sql`subject`, sql`150`)),
+    check("client_requests_details_check", textRule(sql`details`, sql`2000`, forbiddenInLines)),
+    check("client_requests_resolution_note_check", textRule(sql`resolution_note`, sql`2000`, forbiddenInLines)),
+    check("client_requests_decline_reason_check", textRule(sql`decline_reason`, sql`2000`, forbiddenInLines)),
+    check("client_requests_job_site_check", sql`job_id IS NULL OR site_id IS NOT NULL`),
+    check("client_requests_acknowledged_check", sql`(acknowledged_by IS NULL) = (acknowledged_at IS NULL)`),
+    check("client_requests_started_check", sql`(started_by IS NULL) = (started_at IS NULL)`),
+    check(
+      "client_requests_resolved_check",
+      sql`(status IN ('resolved','closed')) = (resolved_by IS NOT NULL) AND (resolved_by IS NULL) = (resolved_at IS NULL) AND (resolved_by IS NULL) = (resolution_note IS NULL)`,
+    ),
+    check(
+      "client_requests_declined_check",
+      sql`(status = 'declined') = (declined_by IS NOT NULL) AND (declined_by IS NULL) = (declined_at IS NULL) AND (declined_by IS NULL) = (decline_reason IS NULL)`,
+    ),
+    check(
+      "client_requests_closed_check",
+      sql`(status = 'closed') = (closed_by IS NOT NULL) AND (closed_by IS NULL) = (closed_at IS NULL)`,
+    ),
+    check(
+      "client_requests_linked_check",
+      sql`(resulting_job_id IS NULL) = (linked_by IS NULL) AND (resulting_job_id IS NULL) = (linked_at IS NULL)`,
+    ),
+    index("client_requests_company_id_submitted_at_request_id_idx").on(table.companyId, table.submittedAt, table.requestId),
+    index("client_requests_client_id_submitted_at_request_id_idx").on(
+      table.companyId,
+      table.clientId,
+      table.submittedAt,
+      table.requestId,
+    ),
+    index("client_requests_status_submitted_at_request_id_idx").on(
+      table.companyId,
+      table.status,
+      table.submittedAt,
+      table.requestId,
+    ),
+    index("client_requests_job_id_request_id_idx").on(table.companyId, table.jobId, table.requestId),
+    index("client_requests_site_id_request_id_idx").on(table.companyId, table.siteId, table.requestId),
+  ],
+);

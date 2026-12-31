@@ -533,6 +533,34 @@
       "when": 1798742951654,
       "tag": "0075_portal_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1798747237855,
+      "tag": "0076_portal_requests_table",
+      "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1798747269781,
+      "tag": "0077_portal_requests_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1798747276810,
+      "tag": "0078_portal_requests_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1798747282084,
+      "tag": "0079_portal_requests_rules",
+      "breakpoints": true
     }
   ]
 }

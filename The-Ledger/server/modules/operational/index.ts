@@ -127,6 +127,11 @@ export const listUpcomingClientJobs = (uow: UnitOfWork, filter: Omit<ClientJobFi
   portalReads.listUpcomingClientJobs(portal, uow, filter, limit);
 export const listManagedSiteIds = (uow: UnitOfWork, userId: string) =>
   portalReads.listManagedSiteIds(portal, uow, userId);
+/** Names for staff lists of up to 200, one statement each. */
+export const getClientNames = (uow: UnitOfWork, clientIds: readonly string[]) =>
+  portalReads.getClientNames(portal, uow, clientIds);
+export const getSiteNames = (uow: UnitOfWork, siteIds: readonly string[]) =>
+  portalReads.getSiteNames(portal, uow, siteIds);
 export const getJobOwner = (uow: UnitOfWork, jobId: string) => portalReads.getJobOwner(portal, uow, jobId);
 export const getSiteOwner = (uow: UnitOfWork, siteId: string) => portalReads.getSiteOwner(portal, uow, siteId);
 export const listClientJobCrew = (uow: UnitOfWork, clientId: string, jobIds: readonly string[]) =>

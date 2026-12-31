@@ -7,7 +7,22 @@ export type RefusalCode =
   | "ACCOUNT_DEACTIVATED"
   | "STEP_NOT_ALLOWED"
   | "CLIENT_INACTIVE"
-  | "TOO_MANY_ATTEMPTS";
+  | "TOO_MANY_ATTEMPTS"
+  /** A reset over the link limit: the access ended all the same. */
+  | "PASSWORD_CLEARED_NO_LINK"
+  // Requests (M3).
+  | "ID_IN_USE"
+  | "ALREADY_LINKED"
+  | "EMERGENCY_UNAVAILABLE"
+  | "RATE_LIMITED"
+  /** The sign-in count's refusal: the code of `TOO_MANY_ATTEMPTS`, with its own sentence. */
+  | "SIGN_IN_BLOCKED"
+  | "INVALID_CREDENTIALS"
+  | "UNAUTHENTICATED"
+  | "REFRESH_SUPERSEDED"
+  | "INVALID_LINK"
+  | "TENANT_SUSPENDED"
+  | "TENANT_TERMINATED";
 
 export class RefusedError extends Error {
   override readonly name = "RefusedError";

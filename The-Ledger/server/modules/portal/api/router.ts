@@ -11,7 +11,7 @@ import { accountBody, accountDetailBody } from "./responses";
 // looked at; the use case confirms the actor again under its locks.
 
 /** A route that takes no query refuses one. It runs after the role check. */
-const noQuery: RequestHandler = (req, _res, next) => {
+export const noQuery: RequestHandler = (req, _res, next) => {
   const known = z.strictObject({}).safeParse(req.query).success;
   next(known ? undefined : new ValidationError(undefined, { query: ["This request takes no query."] }));
 };
