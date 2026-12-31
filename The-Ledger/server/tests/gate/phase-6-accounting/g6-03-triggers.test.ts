@@ -99,7 +99,8 @@ describe('G6-03 `sync_records_held_needs_evidence`', () => {
     for (const [label, held, claimed] of EVIDENCE) {
       const value = held();
       await inHand(r, claimed ? claimed() : (value.held_attempt_id as string));
-      byRule(await as(who, set(r, value)), /^sync_records_/, `${who}: ${label}`);
+      // a confirmer of the provider is for the check to refuse; everything else for the trigger
+      byRule(await as(who, set(r, value)), label.startsWith('a person') ? /^sync_records_.*check$/ : rule, `${who}: ${label}`);
     }
   });
 
