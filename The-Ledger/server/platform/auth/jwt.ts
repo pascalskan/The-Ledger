@@ -13,6 +13,8 @@ export const TOKEN_ISSUER = "the-ledger";
 export const PLATFORM_AUDIENCE = "ledger-platform";
 export const PORTAL_AUDIENCE = "ledger-portal";
 export const TOKEN_LIFETIME_SECONDS = 900;
+/** D-55: how far ahead of this server's clock an `iat` may be. The expiry has no tolerance. */
+export const IAT_TOLERANCE_SECONDS = 5;
 
 /** A key `jose` accepts: a CryptoKey, a Node KeyObject, or raw bytes. */
 export type JoseKey = Parameters<typeof jwtVerify>[1];
@@ -45,6 +47,7 @@ const uuid = z.string().uuid();
 
 // iat and exp are integers with 0 < exp - iat <= 900: a token minted by anything with a
 // longer lifetime is refused even before it expires.
+// So no token is accepted more than 900 s after its iat: accepted means now < exp <= iat + 900.
 const timing = z.object({
   iat: z.number().int(),
   exp: z.number().int(),
@@ -85,8 +88,8 @@ function checkTiming(payload: Record<string, unknown>): void {
   const { iat, exp } = parsed.data;
   const lifetime = exp - iat;
   if (lifetime <= 0 || lifetime > TOKEN_LIFETIME_SECONDS) throw new TokenInvalidError();
-  // A token issued in the future is refused explicitly, with no clock tolerance (R2-14).
-  if (iat > Math.floor(Date.now() / 1000)) throw new TokenInvalidError();
+  // A token issued in the future is refused (R2-14), but for a clock that stepped back a little (D-55).
+  if (iat > Math.floor(Date.now() / 1000) + IAT_TOLERANCE_SECONDS) throw new TokenInvalidError();
 }
 
 async function verifyToken<T>(
@@ -102,15 +105,14 @@ async function verifyToken<T>(
       audience: options.audience,
       algorithms: [options.algorithm],
       requiredClaims: ["iss", "aud", "sub", "iat", "exp"],
-      maxTokenAge: "15m",
+      // No maxTokenAge: with it jose refuses any future iat itself. checkTiming holds the age (D-55).
+      // clockTolerance stays 0: a tolerance would loosen exp too.
       clockTolerance: 0,
     });
     payload = result.payload as Record<string, unknown>;
   } catch (error) {
     // Only a token whose `exp` has passed is "expired", which the frontend answers by refreshing.
-    // jose also reports a token older than maxTokenAge as JWTExpired (claim "iat"): that one is
-    // a token this platform never signs (lifetime over 15 minutes), so it is simply invalid.
-    if (error instanceof errors.JWTExpired && error.claim === "exp") throw new TokenExpiredError();
+    if (error instanceof errors.JWTExpired) throw new TokenExpiredError();
     throw new TokenInvalidError();
   }
   checkTiming(payload);

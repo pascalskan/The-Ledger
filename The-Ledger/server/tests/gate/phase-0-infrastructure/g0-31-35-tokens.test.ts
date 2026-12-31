@@ -18,7 +18,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { gateIds, syntheticEmail } from '../../support/ids.ts';
-import { gateKeys, nowSeconds, platformToken } from '../../support/keys.ts';
+import { gateKeys, nowSeconds, platformToken, portalToken } from '../../support/keys.ts';
 import {
   G035_CASES,
   PROBE_PATHS,
@@ -281,6 +281,31 @@ describe('G0-32 token verification rules against the probe route (4.3, R2-14)', 
     const res = await send(gate.api.app, c);
     expect(res.status).toBe(200);
     expect(gate.kit.runs('context')).toBe(before + 1);
+  });
+
+  // D-55. Built inside the test: the server's clock then is never earlier than the one the token
+  // was built from, so +3 is at most 3 seconds ahead, and +120 stays far beyond the tolerance.
+  it.each([
+    ['a few seconds ahead -> accepted', 3, 200],
+    ['clearly beyond the tolerance -> 401 UNAUTHENTICATED', 120, 401],
+  ] as const)('G0-32(p2): iat %s, on both surfaces', async (_case, ahead, status) => {
+    const iat = Math.floor(Date.now() / 1000) + ahead;
+    const platform = platformToken(
+      { userId: gate.ids.userU1, companyId: gate.ids.companyA, role: 'pm', email: syntheticEmail('g032p2') },
+      { iat },
+    );
+    const portal = portalToken(
+      { portalAccountId: gate.ids.portalAccount, companyId: gate.ids.companyA, clientId: gate.ids.clientId },
+      { iat },
+    );
+    for (const [path, token] of [
+      [PROBE_PATHS.apiContext, platform],
+      [PROBE_PATHS.portalContext, portal],
+    ] as const) {
+      const res = await request(gate.api.app).get(path).set('Authorization', `Bearer ${token}`);
+      expect(res.status).toBe(status);
+      if (status === 401) expect(res.body?.error?.code).toBe('UNAUTHENTICATED');
+    }
   });
 
   for (const c of cases) {
