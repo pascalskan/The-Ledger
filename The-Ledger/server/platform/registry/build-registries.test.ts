@@ -1106,3 +1106,19 @@ describe("the platform.portalAuthority port (PA6a-03)", () => {
     expectRegistryError(() => unwired([provider], "script")().platformPorts.portalAuthority(), "script runtime");
   });
 });
+
+describe("public portal routes", () => {
+  const portal = (path: string): ModuleRegistration => ({
+    name: "portal",
+    portalRouters: { "/auth": () => router(), "/authors": () => router(), "/sites": () => router() },
+    publicRoutes: [{ surface: "portal", method: "POST", path, origin: "required", handler }],
+  });
+
+  it.each(["api", "worker", "script"] as const)("%s: only at or under /auth; elsewhere stops start-up", (process) => {
+    const inputs = { appOrigin: "http://localhost:5000" };
+    for (const path of ["/sites", "/sites/open", "/authors/list"]) {
+      expectRegistryError(() => build([portal(path)], process, inputs), "on the portal outside /auth");
+    }
+    expect(() => build([portal("/auth/login")], process, inputs)).not.toThrow();
+  });
+});

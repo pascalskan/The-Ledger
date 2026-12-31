@@ -7,7 +7,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { loadApiConfig, type FullApiConfig } from "../config";
 import { contextOf } from "../context/request-store";
 import { assertLiveContext, type ExecutionContext } from "../context/execution-context";
+import { UnauthenticatedError } from "../errors/app-error";
 import { createErrorHandler } from "../errors/error-handler";
+import { PoolBusyError } from "../errors/platform-errors";
 import { createApiApp } from "../http/app";
 import { notFoundHandler } from "../http/not-found";
 import { requestId } from "../http/request-id";
@@ -292,6 +294,63 @@ describe("createApiApp in full mode (G0-35)", () => {
     app.use((_req, res) => void res.status(200).type("html").send("<html>frontend</html>"));
     return { app, out };
   }
+
+  it("(PA6a-09) two sessions of one account share its limit, and over it the account is not even checked", async () => {
+    let checks = 0;
+    const logger = createLogger({ service: "api", level: "fatal", destination: { write: () => undefined } });
+    const app = express();
+    app.use(
+      "/portal/v1",
+      createPortalAuth(auth, anyTenant, async () => void (checks += 1), createPortalRequestLimit(() => 0)),
+      (_req: express.Request, res: express.Response) => void res.json({}),
+      createErrorHandler(logger),
+    );
+    const session = () =>
+      signPortalToken({ sub: portalAccount, company_id: company, client_id: client, role: "client", sid: randomUUID() }, auth.portal);
+    const tokens = [await session(), await session()];
+    const get = (n: number) => request(app).get("/portal/v1/x").set("Authorization", bearer(tokens[n % 2]!));
+    for (let n = 0; n < 60; n += 1) expect((await get(n)).status).toBe(200);
+    for (const n of [0, 1]) expect((await get(n)).status).toBe(429);
+    expect(checks).toBe(60);
+  });
+
+  it("(PA6a-09) a refused account check uses up nothing of the allowance", async () => {
+    let ended = true;
+    const logger = createLogger({ service: "api", level: "fatal", destination: { write: () => undefined } });
+    const app = express();
+    const check = async () => {
+      if (ended) throw new UnauthenticatedError("ended", { invalidToken: true });
+    };
+    app.use(
+      "/portal/v1",
+      createPortalAuth(auth, anyTenant, check, createPortalRequestLimit(() => 0)),
+      (_req: express.Request, res: express.Response) => void res.json({}),
+      createErrorHandler(logger),
+    );
+    const token = await portalToken();
+    const get = () => request(app).get("/portal/v1/x").set("Authorization", bearer(token));
+    for (let n = 0; n < 70; n += 1) expect((await get()).status).toBe(401);
+    ended = false;
+    expect((await get()).status).toBe(200);
+  });
+
+  it("(PA6a-03) a full pool under the portal's check is 503 SERVICE_BUSY, not 500", async () => {
+    const logger = createLogger({ service: "api", level: "fatal", destination: { write: () => undefined } });
+    const db = { role: "ledger_app" as const, withClient: async () => { throw new Error("no database in this test"); }, end: async () => undefined };
+    const built = withoutStatusLookup(
+      buildRegistries({ modules: [stubTenantModule()], process: "api", pool: db, logger, nodeEnv: "test" }),
+    );
+    // Only the portal check's unit finds no connection: the status lookup before it gets one.
+    const run: typeof built.runner.run = (module, context, work, options) =>
+      (context as ExecutionContext).actor.kind === "system" &&
+      (context as { actor: { component?: string } }).actor.component === "platform.portalAuthority"
+        ? Promise.reject(new PoolBusyError())
+        : built.runner.run(module, context, work, options);
+    const registries = { ...built, runner: { ...built.runner, run } };
+    const app = createApiApp({ config, logger, auth, db, registries });
+    const res = await request(app).get("/portal/v1/nothing").set("Authorization", bearer(await portalToken()));
+    expect([res.status, res.body.error.code, res.headers["retry-after"]]).toEqual([503, "SERVICE_BUSY", "5"]);
+  });
 
   it("(PA6a-03) with no provider of the portal's check, a validly signed portal token is refused: it fails closed", async () => {
     const logger = createLogger({ service: "api", level: "fatal", destination: { write: () => undefined } });

@@ -93,6 +93,21 @@ describe("deps.email (PA2-05)", () => {
     expect(EMAIL_KINDS.portal).toEqual(["portal_invitation", "portal_reset"]);
   });
 
+  it("reads each field of a message once: the kind that was checked is the one sent", async () => {
+    let reads = 0;
+    const message = {
+      get kind() {
+        return (reads += 1) === 1 ? "portal_reset" : "reset";
+      },
+      to,
+      token: "t",
+    };
+    const { email, sent } = capability(undefined, EMAIL_KINDS.portal);
+    await email.send(message as never);
+    expect(reads).toBe(1);
+    expect(sent.map((m) => m.kind)).toEqual(["portal_reset"]);
+  });
+
   it("builds the sign-in code message: a subject without the code, the three sentences, no link", async () => {
     const { email, sent } = capability();
     await email.send({ kind: "sign_in_code", to, code: "012345" });
