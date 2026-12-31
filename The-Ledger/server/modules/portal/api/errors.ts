@@ -11,6 +11,11 @@ const REFUSALS: Readonly<Record<RefusalCode, readonly [status: number, message: 
   STEP_NOT_ALLOWED: [409, "This cannot be done at this stage."],
   CLIENT_INACTIVE: [422, "This client is inactive, so no link can be sent."],
   TOO_MANY_ATTEMPTS: [429, "Too many links have been requested for this address. Try again later."],
+  // Requests (M3).
+  ID_IN_USE: [409, "That id has already been used."],
+  ALREADY_LINKED: [409, "A job is already linked."],
+  EMERGENCY_UNAVAILABLE: [422, "Emergency requests are not available. Contact the company directly."],
+  RATE_LIMITED: [429, "Too many requests have been made. Please try again later."],
   SIGN_IN_BLOCKED: [429, "Too many attempts. Try again later.", "TOO_MANY_ATTEMPTS"],
   // Identity's sentences, so that both surfaces say the same.
   INVALID_CREDENTIALS: [401, "The e-mail address or password is not correct."],

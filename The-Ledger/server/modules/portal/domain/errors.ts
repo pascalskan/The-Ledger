@@ -8,6 +8,11 @@ export type RefusalCode =
   | "STEP_NOT_ALLOWED"
   | "CLIENT_INACTIVE"
   | "TOO_MANY_ATTEMPTS"
+  // Requests (M3).
+  | "ID_IN_USE"
+  | "ALREADY_LINKED"
+  | "EMERGENCY_UNAVAILABLE"
+  | "RATE_LIMITED"
   /** The sign-in count's refusal: the code of `TOO_MANY_ATTEMPTS`, with its own sentence. */
   | "SIGN_IN_BLOCKED"
   | "INVALID_CREDENTIALS"

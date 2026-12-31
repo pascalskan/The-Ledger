@@ -320,24 +320,34 @@ async function world() {
 }
 type World = Awaited<ReturnType<typeof world>>;
 
-const ROUTES: Record<keyof typeof PORTAL_RESPONSE_SCHEMAS, (w: World) => string> = {
+const submit = (who: { token: string }, jobId: string) =>
+  supertest(app)
+    .post("/portal/v1/requests")
+    .set("Authorization", `Bearer ${who.token}`)
+    .send({ requestKey: randomUUID(), type: "general_enquiry", subject: "Gate", details: "Please call.", jobId });
+
+const ROUTES: Record<keyof typeof PORTAL_RESPONSE_SCHEMAS, (w: World & { requestId: string }) => string> = {
   "GET /me": () => "/me",
   "GET /dashboard": () => "/dashboard",
   "GET /sites": () => "/sites",
   "GET /sites/:siteId": (w) => `/sites/${w.x.sites.active}`,
   "GET /jobs": () => "/jobs",
   "GET /jobs/:jobId": (w) => `/jobs/${w.x.jobs.active.jobId}`,
+  "GET /requests": () => "/requests",
+  "GET /requests/:requestId": (w) => `/requests/${w.requestId}`,
+  "POST /requests": () => "/requests",
 };
 
 describe("every portal route", () => {
-  let w: World;
+  let w: World & { requestId: string };
   beforeAll(async () => {
-    w = await world();
+    const made = await world();
+    w = { ...made, requestId: (await submit(made.me, made.x.jobs.active.jobId)).body.data.requestId };
   });
 
   it.each(Object.entries(ROUTES))("%s answers its schema and no hidden or foreign text", async (route, path) => {
-    const res = await portal(w.me, path(w));
-    expect(res.status).toBe(200);
+    const res = route.startsWith("POST") ? await submit(w.me, w.x.jobs.active.jobId) : await portal(w.me, path(w));
+    expect(res.status).toBe(route.startsWith("POST") ? 201 : 200);
     expect(PORTAL_RESPONSE_SCHEMAS[route as keyof typeof PORTAL_RESPONSE_SCHEMAS].safeParse(res.body).success).toBe(true);
     const whole = JSON.stringify(res.headers) + res.text;
     const foreign = [w.y, w.z].flatMap((c) => [
@@ -392,6 +402,9 @@ describe("what a client sees", () => {
     expect((await seen(w.me, "/jobs?status=closed")).data).toHaveLength(2);
     const { data } = await seen(w.me, "/dashboard");
     expect([data.sites, data.jobs]).toEqual([2, { scheduled: 1, active: 1, pending_closure: 1, closed: 2 }]);
+    expect(data.openRequests).toBe(0);
+    await submit(w.me, jobs.active.jobId);
+    expect((await seen(w.me, "/dashboard")).data.openRequests).toBe(1);
     expect(data.nextJobs.map((j: { jobId: string }) => j.jobId)).toEqual([jobs.scheduled.jobId, jobs.active.jobId]);
   });
 
@@ -466,6 +479,7 @@ describe("what a client sees", () => {
     expect((await seen(empty, "/dashboard")).data).toEqual({
       sites: 0,
       jobs: { scheduled: 0, active: 0, pending_closure: 0, closed: 0 },
+      openRequests: 0,
       nextJobs: [],
     });
     expect((await portal(empty, `/jobs/${w.y.jobs.active.jobId}`)).status).toBe(404);

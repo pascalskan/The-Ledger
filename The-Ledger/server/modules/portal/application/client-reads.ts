@@ -20,16 +20,20 @@ import {
 } from "../domain/access-policy";
 import { AUDIT_CATALOGUE } from "../domain/catalogue";
 import { shownText } from "../domain/client-content";
+import { REQUEST_STATUSES, REQUEST_TYPES } from "../domain/request";
 import type { AccountRepository, CrewNameRepository, JobSummaryRepository } from "../domain/repositories";
 import { idOf } from "./context";
 import type { CompanyContacts, Operational, People } from "./operations";
 import { readPortalScope, type PortalScope } from "./portal-scope";
+import type { RequestDependencies } from "./request-context";
+import { countOpenRequests } from "./request-portal";
 
 // UC6a-12 (§4.4): what a signed-in client reads of their company, sites and jobs. One unit for each
 // request: the scope is read in it and given to every read. A detail read is audited; a list is not.
 // An id outside the scope is answered as one that does not exist.
 
-export { LISTED_SITE_STATUSES, VISIBLE_JOB_STATUSES };
+// The values the answers' schemas allow.
+export { LISTED_SITE_STATUSES, REQUEST_STATUSES, REQUEST_TYPES, VISIBLE_JOB_STATUSES };
 
 const NEXT_JOBS = 5;
 
@@ -38,6 +42,7 @@ export interface ClientReadDependencies {
   readonly accounts: AccountRepository<UnitOfWork>;
   readonly summaries: JobSummaryRepository<UnitOfWork>;
   readonly crewNames: CrewNameRepository<UnitOfWork>;
+  readonly requests: RequestDependencies["requests"];
   readonly operational: Operational;
   readonly people: People;
   readonly company: CompanyContacts;
@@ -142,13 +147,14 @@ export function createClientReads(deps: ClientReadDependencies) {
           { ...jobsOf(scope), statuses: UPCOMING_JOB_STATUSES },
           NEXT_JOBS,
         );
+        const openRequests = await countOpenRequests(deps, uow, scope);
         await uow.audit.append({
           entryType: AUDIT_CATALOGUE.viewedDashboard.type,
           sourceObjectType: "PortalAccount",
           sourceObjectId: scope.accountId,
           clientId: scope.clientId,
         });
-        return { sites, jobs, nextJobs: await views(uow, next) };
+        return { sites, jobs, openRequests, nextJobs: await views(uow, next) };
       });
     },
 

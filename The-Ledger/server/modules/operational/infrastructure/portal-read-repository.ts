@@ -69,6 +69,20 @@ export const portalReadRepository: PortalReadRepository<UnitOfWork> = {
     return row === undefined ? null : { ...row, status: row.status as ClientStatus };
   },
 
+  async readClientNames(uow, clientIds) {
+    return uow.tx
+      .select({ clientId: clients.clientId, name: clients.name })
+      .from(clients)
+      .where(tenantWhere(clients, uow.context, anyOf(clients.clientId, clientIds)));
+  },
+
+  async readSiteNames(uow, siteIds) {
+    return uow.tx
+      .select({ siteId: sites.siteId, name: sites.name })
+      .from(sites)
+      .where(tenantWhere(sites, uow.context, anyOf(sites.siteId, siteIds)));
+  },
+
   async readJobOwner(uow, jobId) {
     const [row] = await uow.tx
       .select({

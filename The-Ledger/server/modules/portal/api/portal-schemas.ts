@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { LISTED_SITE_STATUSES, VISIBLE_JOB_STATUSES } from "../application/client-reads";
+import {
+  LISTED_SITE_STATUSES,
+  REQUEST_STATUSES,
+  REQUEST_TYPES,
+  VISIBLE_JOB_STATUSES,
+} from "../application/client-reads";
 
 // Every answer a signed-in client gets, one strict schema for each route, its fields in the order of
 // the table of §4.4. A field that is not here never leaves: the router refuses to send it.
@@ -37,6 +42,23 @@ const jobDetail = z.strictObject({
   deliverables: z.array(z.strictObject({ title: text, status: text, issuedDate: date.nullable() })),
 });
 
+// Times are checked as they leave, so as the text of the body.
+const time = z.string().datetime();
+const requestShape = {
+  requestId: id,
+  type: z.enum(REQUEST_TYPES),
+  subject: text,
+  site: z.strictObject({ siteId: id, name: text }).nullable(),
+  job: z.strictObject({ jobId: id, title: text }).nullable(),
+  status: z.enum(REQUEST_STATUSES),
+  submittedAt: time,
+  resolutionNote: text.nullable(),
+  declineReason: text.nullable(),
+  resolvedAt: time.nullable(),
+  declinedAt: time.nullable(),
+};
+const requestDetailShape = { ...requestShape, details: text };
+
 const count = z.number().int().nonnegative();
 const pagination = z.strictObject({ nextCursor: text.nullable(), hasMore: z.boolean(), limit: count });
 const one = <T extends z.ZodTypeAny>(data: T) => z.strictObject({ data });
@@ -55,6 +77,7 @@ export const PORTAL_RESPONSE_SCHEMAS = Object.freeze({
     z.strictObject({
       sites: count,
       jobs: z.strictObject({ scheduled: count, active: count, pending_closure: count, closed: count }),
+      openRequests: count,
       nextJobs: z.array(job),
     }),
   ),
@@ -62,6 +85,10 @@ export const PORTAL_RESPONSE_SCHEMAS = Object.freeze({
   "GET /sites/:siteId": one(site),
   "GET /jobs": page(job),
   "GET /jobs/:jobId": one(jobDetail),
+  "GET /requests": page(z.strictObject(requestShape)),
+  "GET /requests/:requestId": one(z.strictObject(requestDetailShape)),
+  // An emergency's answer also holds the company's number.
+  "POST /requests": one(z.strictObject({ ...requestDetailShape, companyPhone: text.nullable().optional() })),
 });
 
 export type PortalRoute = keyof typeof PORTAL_RESPONSE_SCHEMAS;

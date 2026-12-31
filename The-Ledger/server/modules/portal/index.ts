@@ -3,7 +3,11 @@ import { bind, portalAuthorityPort, userAuthorityPort, type ModuleDeps, type Mod
 import { addContentRoutes } from "./api/content-routes";
 import { createPortalRouters } from "./api/portal-router";
 import { portalPublicRoutes } from "./api/public-routes";
+import { createPortalRequestRouter } from "./api/request-portal-router";
 import { createStaffRouter } from "./api/router";
+import { createStaffRequestRouter } from "./api/request-router";
+import { createPortalRequests } from "./application/request-portal";
+import { createStaffRequests } from "./application/request-staff";
 import { createAccountCommands } from "./application/account-commands";
 import { createAccountReads } from "./application/account-reads";
 import { createClientContent } from "./application/client-content";
@@ -14,6 +18,7 @@ import {
   createAuthDependencies,
   createContentDependencies,
   createDependencies,
+  createRequestDependencies,
   createWorkerDependencies,
   portalAuthority,
 } from "./dependencies";
@@ -42,13 +47,14 @@ export function createPortalModule(): ModuleRegistration {
     requiresPorts: [userAuthorityPort],
     providesPorts: [bind(portalAuthorityPort, portalAuthority)],
     publicRoutes: portalPublicRoutes(authFor),
-    // The public routes must be inside a namespace of the module's. It has no signed-in route yet.
+    // The public routes must be inside a namespace of the module's.
     portalRouters: {
       "/auth": () => Router(),
       "/me": (deps) => portalRouter(deps).me,
       "/dashboard": (deps) => portalRouter(deps).dashboard,
       "/sites": (deps) => portalRouter(deps).sites,
       "/jobs": (deps) => portalRouter(deps).jobs,
+      "/requests": (deps) => createPortalRequestRouter(deps, createPortalRequests(createRequestDependencies(deps))),
     },
     apiRouters: {
       "/client-portal": (deps) => {
@@ -56,6 +62,8 @@ export function createPortalModule(): ModuleRegistration {
         const router = createStaffRouter(deps, createAccountReads(given), createAccountCommands(given));
         return addContentRoutes(deps, router, createClientContent(createContentDependencies(deps)));
       },
+      // Requests (M3).
+      "/client-requests": (deps) => createStaffRequestRouter(deps, createStaffRequests(createRequestDependencies(deps))),
     },
     subscribers: (deps) => portalSubscribers(createWorkerDependencies(deps)),
   };

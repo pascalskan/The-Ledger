@@ -1,20 +1,12 @@
-import { Router, type Request, type RequestHandler, type Response } from "express";
+import { Router, type Request, type RequestHandler } from "express";
 import { z } from "zod";
 import { ValidationError, type ModuleDeps } from "../../../platform";
 import type { ClientReads, JobView } from "../application/client-reads";
 import { handle } from "./errors";
-import { PORTAL_RESPONSE_SCHEMAS, type PortalRoute } from "./portal-schemas";
+import { send } from "./portal-send";
 
 // `/portal/v1` for a signed-in client (§6.1). The platform has checked the account and session; each
 // answer is built by naming its fields and leaves only if its route's schema takes it.
-
-/** The one way an answer is sent. The error holds nothing of the answer. */
-function send(res: Response, route: PortalRoute, body: unknown): void {
-  if (!PORTAL_RESPONSE_SCHEMAS[route].safeParse(body).success) {
-    throw new Error(`A portal answer does not match the schema of ${route}`);
-  }
-  res.json(body);
-}
 
 const noQuery: RequestHandler = (req: Request, _res, next) => {
   const known = z.strictObject({}).safeParse(req.query).success;
@@ -73,7 +65,7 @@ export function createPortalRouters(deps: ModuleDeps, reads: ClientReads) {
     "/",
     noQuery,
     handle(async (req, res) => {
-      const { sites, jobs, nextJobs } = await reads.dashboard(deps.contextOf(req));
+      const { sites, jobs, openRequests, nextJobs } = await reads.dashboard(deps.contextOf(req));
       const counted = (status: string) => jobs.find((row) => row.status === status)?.count ?? 0;
       send(res, "GET /dashboard", {
         data: {
@@ -84,6 +76,7 @@ export function createPortalRouters(deps: ModuleDeps, reads: ClientReads) {
             pending_closure: counted("pending_closure"),
             closed: counted("closed"),
           },
+          openRequests,
           nextJobs: nextJobs.map(jobBody),
         },
       });

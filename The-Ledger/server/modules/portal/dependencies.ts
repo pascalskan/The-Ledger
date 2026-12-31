@@ -9,6 +9,7 @@ import type { ContentDependencies } from "./application/client-content";
 import type { ClientReadDependencies } from "./application/client-reads";
 import { createPortalAuthority } from "./application/authority";
 import type { Clients, Dependencies, WorkerDependencies } from "./application/context";
+import type { RequestDependencies } from "./application/request-context";
 import { createLimitedLog } from "./application/limited-log";
 import {
   credentialRepository,
@@ -17,6 +18,7 @@ import {
   sessionRepository,
   signInCounterRepository,
 } from "./infrastructure/access-repositories";
+import { requestRepository } from "./infrastructure/request-repository";
 import { accountRepository, addressRepository } from "./infrastructure/account-repository";
 import { crewNameRepository, jobSummaryRepository } from "./infrastructure/content-repositories";
 
@@ -42,6 +44,16 @@ export function createDependencies(deps: ModuleDeps): Dependencies {
     sessions: sessionRepository,
     links: linkRepository,
     counters: linkCounterRepository,
+  };
+}
+
+/** Requests (M3). Called while the routers are built. */
+export function createRequestDependencies(deps: ModuleDeps): RequestDependencies {
+  return {
+    run: deps.runInTransaction,
+    authority: deps.ports.get(userAuthorityPort),
+    accounts: accountRepository,
+    requests: requestRepository,
   };
 }
 
@@ -94,6 +106,7 @@ export function createContentDependencies(deps: ModuleDeps): ClientReadDependenc
     accounts: accountRepository,
     summaries: jobSummaryRepository,
     crewNames: crewNameRepository,
+    requests: requestRepository,
     operational,
     people: identity,
     company: { getCompanyContact },
