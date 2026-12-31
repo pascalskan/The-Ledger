@@ -22,6 +22,7 @@ import {
   createShiftEndedProvider,
   createTimesheetCorrection,
   publicReads,
+  sharedReports,
 } from "./dependencies";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 import { reviewRepository } from "./infrastructure/review-repository";
@@ -60,6 +61,20 @@ export const readApprovalForEffects = createReadApprovalForEffects(reviewReposit
 
 /** For Phase 5 (§4.7). */
 export const { lockWorkerTime, findApprovedOverlaps, findEnteredByActor, isOnlyCeoForCorrection } = publicReads;
+
+/** Approved reports and their arrived photos, for sharing with a client (Phase 6a §4.5). */
+export const { listApprovedReports, getApprovedReport, getApprovedReportPhoto, getReportCorrectionNumbers } =
+  sharedReports;
+export type {
+  ApprovedReportContent,
+  ApprovedReportPhoto,
+  ApprovedReportSummary,
+  ReportCorrectionNumber,
+  ReportPhoto,
+  ReportPosition,
+  SharedObservation,
+} from "./domain/shared-reports";
+export type { ReportPage } from "./application/shared-reports";
 
 /** Of the users given, those with a submission waiting that they sent or whose work it is. No lock. */
 export const submittersInReview = (uow: UnitOfWork, userIds: readonly string[]) =>

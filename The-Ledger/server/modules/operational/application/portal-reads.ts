@@ -1,5 +1,5 @@
 import type { UnitOfWork } from "../../../platform";
-import { companyDate } from "../domain/calendar-date";
+import { companyDate, parseCalendarDate } from "../domain/calendar-date";
 import { isUuid } from "../domain/ids";
 import { parseJobStatus, type JobStatus } from "../domain/job";
 import type {
@@ -108,8 +108,10 @@ export async function listClientJobs(
   { after, limit }: ClientPage<JobPosition>,
 ): Promise<ClientJob[]> {
   checkedLimit(limit);
-  if (after !== null && (knownJobId(after.jobId) === null || !/^\d{4}-\d{2}-\d{2}$/.test(after.scheduledDate))) {
-    throw new Error("A page starts after a job's date and id");
+  if (after !== null) {
+    if (knownJobId(after.jobId) === null) throw new Error("A page starts after a job's date and id");
+    // A day that does not exist is refused here, not by the database.
+    parseCalendarDate("scheduledDate", after.scheduledDate);
   }
   const filter = jobFilter(asked);
   return filter === null ? [] : deps.portal.listJobs(uow, filter, after, limit);

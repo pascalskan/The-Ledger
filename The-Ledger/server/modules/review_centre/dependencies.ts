@@ -25,6 +25,7 @@ import { createApproval } from "./application/approval";
 import { createItemCorrections } from "./application/item-correction";
 import { createLateAcceptance } from "./application/late-hours";
 import { createPublicReads } from "./application/public-reads";
+import { createSharedReports } from "./application/shared-reports";
 import type { FileDependencies } from "./application/files";
 import { createReviewCommands } from "./application/review-commands";
 import { createReviewReads, type ReviewReads } from "./application/review-reads";
@@ -46,6 +47,7 @@ import { pricingRepository } from "./infrastructure/pricing-repository";
 import { reportRepository } from "./infrastructure/report-repository";
 import { reviewFactsRepository } from "./infrastructure/review-facts-repository";
 import { reviewRepository } from "./infrastructure/review-repository";
+import { sharedReportRepository } from "./infrastructure/shared-report-repository";
 import { submissionRepository } from "./infrastructure/submission-repository";
 import { timesheetRepository } from "./infrastructure/timesheet-repository";
 import { uploadRepository } from "./infrastructure/upload-repository";
@@ -81,6 +83,7 @@ export function createPendingSubmissionsProvider(): PendingSubmissions {
 
 /** The public functions for Phase 5 (§4.7). */
 export const publicReads = createPublicReads({ workerTime: workerTimeRepository, users: { listActiveUsers } });
+export const sharedReports = createSharedReports({ shared: sharedReportRepository });
 
 /** What the use cases of the routes are given. Called while the routers are built. */
 export function createReviewDependencies(
