@@ -90,6 +90,9 @@ let root: string;
 let disk: FileStorage;
 /** What a test lets happen between a picture's copy and the unit that names it. */
 let afterCopy: () => Promise<unknown> = async () => {};
+/** The store refuses to delete. */
+let deleteFails = false;
+const logged: string[] = [];
 const copies: string[] = [];
 const removed: string[] = [];
 const sent: unknown[][] = [];
@@ -113,7 +116,7 @@ beforeAll(async () => {
   );
   if (config.mode !== "full") throw new Error("the API tests need full mode");
   auth = await importAuthKeys(config);
-  const logger = createLogger({ service: "api", level: "fatal" });
+  const logger = createLogger({ service: "api", level: "warn", destination: { write: (line) => void logged.push(line) } });
   root = mkdtempSync(path.join(os.tmpdir(), "ledger-shares-"));
   const store = createTestFileStorage({ root });
   disk = store;
@@ -133,6 +136,7 @@ beforeAll(async () => {
         },
         delete: async (key) => {
           removed.push(key);
+          if (deleteFails) throw new Error("the store is away");
           await store.delete(key);
         },
       },
@@ -601,6 +605,68 @@ describe("sharing a photo", () => {
     expect(await sharesOf(w.companyId)).toBe(0);
   });
 
+  it("shares no receipt and no issue photo, though their files have arrived", async () => {
+    const w = await world();
+    const [expense, issue, receipt, issuePhoto] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+    const keys = [await stored(w.companyId, PHOTO, "image/jpeg"), await stored(w.companyId, PHOTO, "image/jpeg")];
+    await pools.owner.inTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO review.submissions (company_id, submission_id, submission_type, job_id, submitter_id, requires_ceo)
+         VALUES ($1, $2, 'expense', $3, $4, false)`,
+        [w.companyId, expense, w.live, w.worker.userId],
+      );
+      await client.query(
+        `INSERT INTO review.expense_submissions (company_id, submission_id, amount, category, date_incurred, description)
+         VALUES ($1, $2, '12.50', 'travel', '2026-03-02', 'Bus')`,
+        [w.companyId, expense],
+      );
+      await client.query(
+        `INSERT INTO review.issue_logs (company_id, issue_id, job_id, site_id, reported_by, issue_type, severity, title, description)
+         VALUES ($1, $2, $3, $4, $5, 'access', 'operational', 'Rail', 'Loose rail')`,
+        [w.companyId, issue, w.live, w.depot, w.worker.userId],
+      );
+      await client.query(
+        `INSERT INTO review.files (company_id, file_id, submission_id, purpose, position, content_type, byte_size, uploaded_by)
+         VALUES ($1, $2, $3, 'receipt', 1, 'image/jpeg', $4, $5)`,
+        [w.companyId, receipt, expense, PHOTO.length, w.worker.userId],
+      );
+      await client.query(
+        `INSERT INTO review.files (company_id, file_id, issue_id, purpose, position, content_type, byte_size, uploaded_by)
+         VALUES ($1, $2, $3, 'issue_photo', 1, 'image/jpeg', $4, $5)`,
+        [w.companyId, issuePhoto, issue, PHOTO.length, w.worker.userId],
+      );
+      for (const [index, fileId] of [receipt, issuePhoto].entries()) {
+        await client.query("UPDATE review.files SET storage_key = $2, uploaded_at = now() WHERE file_id = $1", [fileId, keys[index]]);
+      }
+      await client.query("UPDATE review.submissions SET opened_at = now(), opened_by = $2 WHERE submission_id = $1", [expense, w.pm.userId]);
+      await client.query(
+        "UPDATE review.submissions SET status = 'approved', decided_at = now(), decided_by = $2 WHERE submission_id = $1",
+        [expense, w.pm.userId],
+      );
+    });
+    for (const fileId of [receipt, issuePhoto]) {
+      expect(code(await share(w.ceo, photoShare(fileId)))).toEqual([422, "NOT_SHAREABLE"]);
+    }
+    expect(await sharesOf(w.companyId)).toBe(0);
+    expect(copies.filter((key) => key.startsWith(w.companyId))).toEqual([]);
+  });
+
+  it("answers as before where the copy cannot be deleted, and logs what would find it", async () => {
+    const w = await world();
+    const r = await report(w);
+    afterCopy = () =>
+      owner("UPDATE operational.jobs SET assigned_pm_id = $2, updated_at = now() WHERE job_id = $1", [w.live, w.otherPm.userId]);
+    deleteFails = true;
+    const res = await share(w.pm, photoShare(r.jpeg.fileId));
+    deleteFails = false;
+    afterCopy = async () => {};
+    expect(res.status).toBe(403);
+    const objectId = copies.at(-1)!.split("/")[2]!;
+    const warnings = logged.filter((line) => line.includes("shared_copy_not_deleted"));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(objectId);
+  });
+
   it("gives two people sharing one photo at once a share and a file each", async () => {
     const w = await world();
     const r = await report(w);
@@ -702,6 +768,26 @@ describe("revoking, and the staff reads", () => {
     expect(await disk.inspect(row!.storage_key)).not.toBeNull();
     expect((await call(w.pm, "get", "/client-portal/shares")).body.data).toHaveLength(1);
     expect((await portalCall(w.client, "get", "/documents")).body.data).toEqual([]);
+  });
+
+  it("writes one revocation when two revoke at once, and revokes after the job is cancelled", async () => {
+    const w = await world();
+    const r = await report(w);
+    const made = await shared(w.pm, summaryShare(r.id));
+    const both = await whileHolding(["SELECT 1 FROM portal.document_shares WHERE share_id = $1 FOR UPDATE", [made.shareId]], () =>
+      Promise.all([revoke(w.pm, made.shareId), revoke(w.ceo, made.shareId)]),
+    );
+    expect(both.map((res) => res.status)).toEqual([200, 200]);
+    expect(both[0].body.data.revoked).toEqual(both[1].body.data.revoked);
+    expect(audits(made.shareId).filter((v) => v[1] === "document_access_revoked")).toHaveLength(1);
+    expect(events(made.shareId).filter(([type]) => type === "DocumentAccessRevoked")).toHaveLength(1);
+
+    const later = await shared(w.pm, summaryShare(r.id));
+    await owner(
+      "UPDATE operational.jobs SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancellation_reason = 'x' WHERE job_id = $1",
+      [w.live, w.ceo.userId],
+    );
+    expect((await revoke(w.pm, later.shareId)).status).toBe(200);
   });
 
   it("previews a job's approved reports and says only whether the client can sign in", async () => {

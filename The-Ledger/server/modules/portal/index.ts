@@ -40,7 +40,7 @@ export function createPortalModule(): ModuleRegistration {
     requiresPorts: [userAuthorityPort],
     providesPorts: [bind(portalAuthorityPort, portalAuthority)],
     publicRoutes: portalPublicRoutes(authFor),
-    // The public routes must be inside a namespace of the module's. It has no signed-in route yet.
+    // The public routes must be inside a namespace of the module's: theirs, /auth, has no signed-in route.
     portalRouters: {
       "/auth": () => Router(),
       "/documents": (deps) => createPortalDocumentRouter(deps, createPortalDocuments(createDocumentDependencies(deps))),
