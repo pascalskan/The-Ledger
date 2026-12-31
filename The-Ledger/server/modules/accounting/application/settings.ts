@@ -11,6 +11,7 @@ import {
   refuseFutureDay,
   says,
   type Dependencies,
+  simulatedIf,
 } from "./context";
 import type { Settings } from "../domain/change-store";
 import { applyToRows } from "./row-effects";
@@ -79,7 +80,7 @@ export function createSettingsUseCases(deps: Dependencies) {
           sourceObjectType: SETTINGS_SOURCE,
           sourceObjectId: uow.context.companyId,
           previousValue: valuesOf(stored),
-          newValue: { ...valuesOf(saved), notNeeded },
+          newValue: { ...valuesOf(saved), notNeeded, ...simulatedIf(saved.defaultProvider) },
           metadata: { changedFields: [...fields] },
         });
         return saved;

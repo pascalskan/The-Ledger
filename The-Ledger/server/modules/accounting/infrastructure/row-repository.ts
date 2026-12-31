@@ -3,6 +3,7 @@ import { tenantWhere, type UnitOfWork } from "../../../platform";
 import type { LockedRow, RowRepository } from "../domain/change-store";
 import type { Provider } from "../domain/providers";
 import type { HeldState, LateOutcome, Outcome, SettledAs, SyncStatus } from "../domain/values";
+import { TOUCHED } from "./row-version";
 import { syncAttempts, syncRecords } from "./schema";
 
 /** The ids as one parameter, however many they are. */
@@ -93,7 +94,7 @@ export const rowRepository: RowRepository<UnitOfWork> = {
         ...(patch.queuedNow ? { queuedAt: sql`clock_timestamp()` } : {}),
         ...(patch.clearNextAttempt ? { nextAttemptAt: null } : {}),
         ...(patch.provider === undefined ? {} : { provider: patch.provider }),
-        updatedAt: sql`clock_timestamp()`,
+        updatedAt: TOUCHED,
       })
       .where(tenantWhere(syncRecords, uow.context, among(sql`${syncRecords.syncId}`, syncIds)));
   },

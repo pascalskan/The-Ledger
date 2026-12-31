@@ -34,6 +34,8 @@ const textRule = (column: SQL, min: SQL, max: SQL, forbidden: SQL = forbiddenCha
   sql`length(${column}) BETWEEN ${min} AND ${max} AND ${column} = btrim(${column}) AND ${column} !~ ${forbidden}`;
 /** A provider's id or code, or one of the module's codes: one line of at most 100. */
 const code = (column: SQL) => textRule(column, sql`1`, sql`100`);
+/** A code a provider or the sending gives: never a sentence. */
+const failureCode = (column: SQL) => sql`${column} ~ '^[A-Za-z0-9_.-]{1,64}$'`;
 const note = (column: SQL, max: SQL) => textRule(column, sql`10`, max, forbiddenInLines);
 
 // Text, not a Date: keyset cursors and `prior` hold times to the microsecond.
@@ -156,7 +158,7 @@ export const syncRecords = accountingSchema.table(
       sql`confirmed_how IN ('provider','by_hand') AND (confirmed_by IS NOT NULL) = (confirmed_how IS NOT DISTINCT FROM 'by_hand') AND (confirmed_at IS NOT NULL) = (confirmed_how IS NOT NULL) AND (held_state = 'nothing' OR confirmed_how IS NOT NULL)`,
     ),
     check("sync_records_external_id_check", code(sql`external_id`)),
-    check("sync_records_failure_code_check", code(sql`failure_code`)),
+    check("sync_records_failure_code_check", failureCode(sql`failure_code`)),
     check("sync_records_attempt_count_check", sql`attempt_count >= 0`),
     check(
       "sync_records_excluded_check",
@@ -167,7 +169,11 @@ export const syncRecords = accountingSchema.table(
     index("sync_records_queue_idx").on(table.companyId, table.provider, table.status, table.queuedAt, table.syncId),
     index("sync_records_send_request_idx")
       .on(table.companyId, table.sendRequestId)
-      .where(sql`send_request_id IS NOT NULL AND status IN ('pending','failed')`),
+      .where(sql`send_request_id IS NOT NULL AND status IN ('pending','syncing','failed','needs_attention')`),
+    // The rows the sending may claim, oldest first.
+    index("sync_records_eligible_idx")
+      .on(table.companyId, table.queuedAt, table.syncId)
+      .where(sql`status IN ('pending','failed') AND excluded_at IS NULL AND NOT needs_check`),
     index("sync_records_leased_idx")
       .on(table.companyId, table.leasedUntil)
       .where(sql`status = 'syncing'`),
@@ -249,7 +255,7 @@ export const syncAttempts = accountingSchema.table(
     ),
     check("sync_attempts_settled_unknown_check", sql`settled_as IS NULL OR outcome IS NOT DISTINCT FROM 'unknown'`),
     check("sync_attempts_simulated_check", sql`simulated = (provider = 'simulated')`),
-    check("sync_attempts_error_code_check", code(sql`error_code`)),
+    check("sync_attempts_error_code_check", failureCode(sql`error_code`)),
     check("sync_attempts_external_id_check", code(sql`external_id`)),
     check("sync_attempts_late_external_id_check", code(sql`late_external_id`)),
   ],
@@ -266,6 +272,8 @@ export const sendRequests = accountingSchema.table(
     scope: text("scope").notNull(),
     cutoff: stamped("cutoff"),
     recordCount: integer("record_count").notNull(),
+    // The records named, each once (the use case sees to that); null for `all`. Never updated: no grant.
+    recordIds: uuid("record_ids").array(),
     createdAt: stamped("created_at"),
     endedAt: at("ended_at"),
     endedHow: text("ended_how"),
@@ -276,8 +284,12 @@ export const sendRequests = accountingSchema.table(
     check("send_requests_scope_check", sql`scope IN ('all','records')`),
     check("send_requests_record_count_check", sql`record_count >= 0`),
     check(
+      "send_requests_record_ids_check",
+      sql`(scope = 'all') = (record_ids IS NULL) AND (record_ids IS NULL OR (cardinality(record_ids) BETWEEN 1 AND 200 AND array_position(record_ids, NULL) IS NULL AND record_count = cardinality(record_ids)))`,
+    ),
+    check(
       "send_requests_ended_check",
-      sql`ended_how IN ('lapsed','withdrawn','provider_off') AND (ended_at IS NULL) = (ended_how IS NULL)`,
+      sql`ended_how IN ('done','lapsed','withdrawn','provider_off') AND (ended_at IS NULL) = (ended_how IS NULL)`,
     ),
   ],
 );
@@ -301,14 +313,12 @@ export const sweepState = accountingSchema.table(
     correctionsRecentWatermark: at("corrections_recent_watermark").notNull(),
     correctionsRecentCursorAt: cursorAt("corrections_recent"),
     correctionsRecentCursorId: cursorId("corrections_recent"),
-    correctionsFullCursorAt: cursorAt("corrections_full"),
-    correctionsFullCursorId: cursorId("corrections_full"),
   },
   (table) => [
     primaryKey({ name: "sweep_state_pkey", columns: [table.companyId] }),
     check(
       "sweep_state_cursor_check",
-      sql`(records_recent_cursor_at IS NULL) = (records_recent_cursor_id IS NULL) AND (records_full_cursor_at IS NULL) = (records_full_cursor_id IS NULL) AND (corrections_recent_cursor_at IS NULL) = (corrections_recent_cursor_id IS NULL) AND (corrections_full_cursor_at IS NULL) = (corrections_full_cursor_id IS NULL)`,
+      sql`(records_recent_cursor_at IS NULL) = (records_recent_cursor_id IS NULL) AND (records_full_cursor_at IS NULL) = (records_full_cursor_id IS NULL) AND (corrections_recent_cursor_at IS NULL) = (corrections_recent_cursor_id IS NULL)`,
     ),
   ],
 );

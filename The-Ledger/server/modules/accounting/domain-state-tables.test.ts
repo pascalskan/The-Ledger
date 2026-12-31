@@ -147,7 +147,7 @@ tableRow(
 // A new value that differs from what is held; X is a voided row that an adjustment reinstated.
 tableRow(
   "Sweep, new value that differs",
-  ["keep", "keep", fresh, again, again, again, "keep", "keep", fresh],
+  ["keep", "keep", fresh, again, fresh, fresh, "keep", "keep", fresh],
   { type: "sweep", previous: value("1.00") },
   (row) => ({ ...row, current: value("20.00") }),
 );
@@ -293,7 +293,7 @@ describe("where the decision says the row goes", () => {
     answer: answered,
     held,
     operation: "update",
-    laterAccepted: false,
+    priorSuperseded: false,
     refusedSend: false,
   });
   it("to the attempt's, when `attempt` or `unchanged` leaves something held", () => {
@@ -382,7 +382,7 @@ const attemptAnswer = (held: Held, operation: "create" | "update" | "void" = "up
   answer: "attempt",
   held,
   operation,
-  laterAccepted: false,
+  priorSuperseded: false,
   refusedSend: false,
 });
 
@@ -441,12 +441,12 @@ describe("Answers before send_from", () => {
   });
 });
 
-const unchanged = (held: Held, operation: "create" | "update" | "void", laterAccepted = false): Trigger => ({
+const unchanged = (held: Held, operation: "create" | "update" | "void", priorSuperseded = false): Trigger => ({
   type: "answer",
   answer: "unchanged",
   held,
   operation,
-  laterAccepted,
+  priorSuperseded,
   refusedSend: false,
 });
 

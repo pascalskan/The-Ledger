@@ -234,8 +234,8 @@ const held = (of: Company) => ({
 async function request(of: Company, provider: string): Promise<string> {
   const requestId = randomUUID();
   await owner(
-    `INSERT INTO accounting.send_requests (request_id, company_id, provider, requested_by, scope, record_count)
-     VALUES ($1, $2, $3, $4, 'records', 1)`,
+    `INSERT INTO accounting.send_requests (request_id, company_id, provider, requested_by, scope, record_count, record_ids)
+     VALUES ($1, $2, $3, $4, 'records', 1, ARRAY[gen_random_uuid()])`,
     [requestId, of.companyId, provider, of.ceo.userId],
   );
   return requestId;
@@ -577,7 +577,7 @@ describe("providers", () => {
     });
     expect(await Promise.all(staying.map(stateOf))).toEqual(kept);
     const changed = audits(of).find((entry) => entry.type === "accounting_provider_default_changed")!;
-    expect(changed.next).toEqual({ defaultProvider: "simulated", rowsMoved: 5 });
+    expect(changed.next).toEqual({ defaultProvider: "simulated", rowsMoved: 5, simulated: true });
   });
 
   it("switching the default off ends its open requests and leaves the rows and no default", async () => {

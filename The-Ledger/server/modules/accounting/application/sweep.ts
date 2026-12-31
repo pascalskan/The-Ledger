@@ -9,6 +9,8 @@ import { AUDIT_CATALOGUE } from "../domain/catalogue";
 import { judge, type ExpenseFacts, type SweepRow, type SweepSettings } from "../domain/sweep";
 import type { Feed, Position, SweepRepository, SweepState } from "../domain/sweep-store";
 
+import { about, reportCorrection } from "./row-context";
+
 // The task `accounting.sweep` (Phase 6 specification §4.4): the only filler of the rows. A record that
 // may need a write gets one unit of its own; the rest of a page is found unchanged in one read.
 
@@ -191,18 +193,13 @@ async function apply(
 ): Promise<void> {
   const judged = judge(row, facts, settings);
   if (judged === null) return;
-  const about = {
-    sourceObjectType: "expense_entry",
-    sourceObjectId: facts.recordId,
-    jobId: facts.jobId,
-    externalReference: facts.jobId,
-  };
+  const subject = about(facts);
   if (judged.kind === "insert") {
     if ((await deps.rows.insert(uow, judged.row)) === null) return;
     await uow.audit.append({
-      ...about,
+      ...subject,
       entryType: AUDIT_CATALOGUE.queued.type,
-      newValue: { status: "pending", provider: judged.row.provider },
+      newValue: { status: "pending", provider: judged.row.provider, simulated: judged.row.provider === "simulated" },
     });
     return;
   }
@@ -214,26 +211,23 @@ async function apply(
   const closed = patch.correctionRequiredFor === null;
   if (patch.status !== undefined || moveTo !== null || closed) {
     await uow.audit.append({
-      ...about,
+      ...subject,
       entryType: AUDIT_CATALOGUE.queueChanged.type,
       previousValue: { status: row.status, provider: row.provider },
-      newValue: { status: patch.status ?? row.status, provider: moveTo ?? row.provider },
+      newValue: {
+        status: patch.status ?? row.status,
+        provider: moveTo ?? row.provider,
+        // The row concerns the simulated provider where it was or where it goes.
+        simulated: row.provider === "simulated" || moveTo === "simulated",
+      },
       metadata: { why: "sweep", ...(closed ? { correctionClosed: row.correctionRequiredFor } : {}) },
     });
   }
   if (typeof patch.correctionRequiredFor === "string") {
-    await uow.audit.append({
-      ...about,
-      entryType: AUDIT_CATALOGUE.correctionRequired.type,
-      destinationObjectType: "correction_record",
-      destinationObjectId: patch.correctionRequiredFor,
-      previousValue: { amount: row.heldAmount, entryDate: row.heldEntryDate, category: row.heldCategory },
-      newValue: {
-        amount: facts.voided ? "0.00" : facts.amount,
-        entryDate: facts.entryDate,
-        category: facts.category,
-        voided: facts.voided,
-      },
+    const held = { state: row.heldState, amount: row.heldAmount, entryDate: row.heldEntryDate, category: row.heldCategory };
+    await reportCorrection(uow, facts, moveTo ?? row.provider, held, {
+      ...facts,
+      correctionId: patch.correctionRequiredFor,
     });
   }
 }
