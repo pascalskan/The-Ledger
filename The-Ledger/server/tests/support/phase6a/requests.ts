@@ -45,25 +45,27 @@ export async function seedRequest(h: Harness, options: SeedRequest): Promise<See
   const answered = resolved || status === 'acknowledged' || status === 'in_progress';
   const resolvedAgo = options.resolvedSecondsAgo ?? 60;
   const submittedAgo = options.submittedSecondsAgo ?? (resolved ? resolvedAgo + 60 : 60);
+  // The database takes a request only `open` and untouched, and then one step at a time.
   await h.ownerQuery(
-    `INSERT INTO portal.client_requests (request_id, company_id, request_key, client_id, account_id, type, subject, details, site_id, job_id, status, submitted_at,
-        acknowledged_by, acknowledged_at, started_by, started_at, resolved_by, resolved_at, resolution_note, declined_by, declined_at, decline_reason, closed_by, closed_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, clock_timestamp() - make_interval(secs => $12),
-        $13, CASE WHEN $13::uuid IS NOT NULL THEN clock_timestamp() END,
-        $14, CASE WHEN $14::uuid IS NOT NULL THEN clock_timestamp() END,
-        $15, CASE WHEN $15::uuid IS NOT NULL THEN clock_timestamp() - make_interval(secs => $16) END, $17,
-        $18, CASE WHEN $18::uuid IS NOT NULL THEN clock_timestamp() END, $19,
-        $20, CASE WHEN $20::uuid IS NOT NULL THEN clock_timestamp() END)`,
+    `INSERT INTO portal.client_requests (request_id, company_id, request_key, client_id, account_id, type, subject, details, site_id, job_id, submitted_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, clock_timestamp() - make_interval(secs => $11))`,
     [
       requestId, options.companyId, randomUUID(), options.clientId, options.accountId, options.type ?? 'general_enquiry', made.subject, made.details,
-      options.siteId ?? null, options.jobId ?? null, status, submittedAgo,
-      answered ? options.by : null,
-      status === 'in_progress' ? options.by : null,
-      resolved ? options.by : null, resolvedAgo, resolved ? made.note : null,
-      status === 'declined' ? options.by : null, status === 'declined' ? made.reason : null,
-      status === 'closed' ? options.by : null,
+      options.siteId ?? null, options.jobId ?? null, submittedAgo,
     ],
   );
+  const step = (set: string, ...values: unknown[]) =>
+    h.ownerQuery(`UPDATE portal.client_requests SET ${set} WHERE request_id = $1`, [requestId, ...values]);
+  if (answered) await step(`status = 'acknowledged', acknowledged_by = $2, acknowledged_at = clock_timestamp()`, options.by);
+  if (status === 'in_progress') await step(`status = 'in_progress', started_by = $2, started_at = clock_timestamp()`, options.by);
+  if (resolved) {
+    await step(
+      `status = 'resolved', resolved_by = $2, resolved_at = clock_timestamp() - make_interval(secs => $3), resolution_note = $4`,
+      options.by, resolvedAgo, made.note,
+    );
+  }
+  if (status === 'closed') await step(`status = 'closed', closed_by = $2, closed_at = clock_timestamp()`, options.by);
+  if (status === 'declined') await step(`status = 'declined', declined_by = $2, declined_at = clock_timestamp(), decline_reason = $3`, options.by, made.reason);
   return made;
 }
 

@@ -36,6 +36,8 @@ let accounts: Record<'x' | 'y' | 'other', Account>;
 let ceo: string;
 let pm1: string;
 let pm2: string;
+/** A project manager who manages no site and no job, in any test. */
+let nobody: string;
 let worker: string;
 
 beforeAll(async () => {
@@ -49,6 +51,7 @@ beforeAll(async () => {
   pm1 = (await signInAs(h, f.users.pm1)).accessToken;
   pm2 = (await signInAs(h, f.users.pm2)).accessToken;
   worker = (await signInAs(h, f.users.worker1)).accessToken;
+  nobody = (await signInAs(h, await seedUser(h, { companyId: f.users.companyId, role: 'pm' }))).accessToken;
 }, 60_000);
 afterAll(async () => {
   await h?.close();
@@ -69,7 +72,8 @@ const read = (requestId: string, token: string) => staff(gate, 'get', url(reques
 const STEPS = ['acknowledge', 'start', 'resolve', 'decline', 'close'] as const;
 type Step = (typeof STEPS)[number];
 const bodyOf = (step: Step): object | undefined => (step === 'resolve' ? { note: 'Done as asked.' } : step === 'decline' ? { reason: 'Not something we do.' } : undefined);
-const take = (step: Step, requestId: string, token: string, body = bodyOf(step)) => staff(gate, 'post', url(requestId, `/${step}`), token, body);
+/** `null`: no body. */
+const take = (step: Step, requestId: string, token: string, body: object | null | undefined = bodyOf(step)) => staff(gate, 'post', url(requestId, `/${step}`), token, body ?? undefined);
 
 interface Entry {
   entry_type: string;
@@ -165,7 +169,7 @@ describe('G6a-19: the steps of a request', () => {
       ['acknowledge', { at: '2020-01-01' }], ['start', { by: f.users.pm1.userId }], ['close', { note: 'x' }],
     ];
     const answers = [];
-    for (const [step, body] of tries) answers.push([step, JSON.stringify(body)?.slice(0, 30), (await take(step, request.requestId, ceo, body ?? undefined)).status]);
+    for (const [step, body] of tries) answers.push([step, JSON.stringify(body)?.slice(0, 30), (await take(step, request.requestId, ceo, body ?? null)).status]);
     expect(answers.filter(([, , status]) => status !== 400)).toEqual([]);
     expect(await state()).toEqual(before);
   });
@@ -176,10 +180,10 @@ describe('G6a-19: the steps of a request', () => {
     const before = await state();
     for (const step of STEPS) {
       expectCode(await take(step, request.requestId, worker), 403, 'FORBIDDEN');
-      expectCode(await take(step, request.requestId, pm2), 404, 'NOT_FOUND');
+      expectCode(await take(step, request.requestId, nobody), 404, 'NOT_FOUND');
       expectCode(await take(step, none.requestId, pm1), 404, 'NOT_FOUND');
     }
-    expectCode(await read(request.requestId, pm2), 404, 'NOT_FOUND');
+    expectCode(await read(request.requestId, nobody), 404, 'NOT_FOUND');
     expectCode(await read(none.requestId, pm1), 404, 'NOT_FOUND');
     expect(await state()).toEqual(before);
   });
@@ -484,12 +488,12 @@ describe('G6a-30: the request routes as a worker and as a manager of nothing her
     expectCode(await staff(gate, 'get', '/client-requests', worker), 403, 'FORBIDDEN');
     expectCode(await read(request.requestId, worker), 403, 'FORBIDDEN');
     expectCode(await staff(gate, 'post', url(request.requestId, '/job'), worker, { jobId }), 403, 'FORBIDDEN');
-    expect((await staff(gate, 'get', '/client-requests', pm2)).body.data).toEqual([]);
-    expectCode(await read(request.requestId, pm2), 404, 'NOT_FOUND');
-    expectCode(await staff(gate, 'post', url(request.requestId, '/job'), pm2, { jobId }), 404, 'NOT_FOUND');
+    expect((await staff(gate, 'get', '/client-requests', nobody)).body.data).toEqual([]);
+    expectCode(await read(request.requestId, nobody), 404, 'NOT_FOUND');
+    expectCode(await staff(gate, 'post', url(request.requestId, '/job'), nobody, { jobId }), 404, 'NOT_FOUND');
     for (const step of STEPS) {
       expectCode(await take(step, request.requestId, worker), 403, 'FORBIDDEN');
-      expectCode(await take(step, request.requestId, pm2), 404, 'NOT_FOUND');
+      expectCode(await take(step, request.requestId, nobody), 404, 'NOT_FOUND');
     }
     expect(await state()).toEqual(before);
   });
