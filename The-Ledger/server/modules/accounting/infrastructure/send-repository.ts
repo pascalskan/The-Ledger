@@ -3,6 +3,7 @@ import { tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { Provider } from "../domain/providers";
 import type { OpenRequest, SendRepository } from "../domain/send-store";
 import type { RequestScope } from "../domain/values";
+import { micros } from "./row-version";
 import { sendRequests, syncAttempts, syncRecords } from "./schema";
 import { rowColumns, rowOf, syncRowRepository } from "./sync-row-repository";
 
@@ -60,14 +61,15 @@ export const sendRepository: SendRepository<UnitOfWork> = {
   },
 
   async endIfDone(uow, requestId) {
-    // Left: a row neither excluded nor flagged, still to be sent or settled, that the request covers.
-    const left = sql`EXISTS (
-      SELECT 1 FROM accounting.sync_records AS r
-       WHERE r.company_id = ${sendRequests.companyId} AND r.excluded_at IS NULL AND NOT r.needs_check
-         AND r.status IN ('pending','syncing','failed','needs_attention')
-         AND ((${sendRequests.scope} = 'records' AND r.send_request_id = ${sendRequests.requestId})
-           OR (${sendRequests.scope} = 'all' AND r.provider = ${sendRequests.provider}
-             AND r.queued_at <= ${sendRequests.cutoff})))`;
+    // Left: a row neither excluded nor flagged, still to be sent or settled, that the request covers. Each
+    // scope asks its own question, so that each has its index.
+    const open = sql`r.company_id = ${sendRequests.companyId} AND r.excluded_at IS NULL AND NOT r.needs_check
+      AND r.status IN ('pending','syncing','failed','needs_attention')`;
+    const left = sql`CASE ${sendRequests.scope}
+      WHEN 'records' THEN EXISTS (SELECT 1 FROM accounting.sync_records AS r
+        WHERE ${open} AND r.send_request_id = ${sendRequests.requestId})
+      ELSE EXISTS (SELECT 1 FROM accounting.sync_records AS r
+        WHERE ${open} AND r.provider = ${sendRequests.provider} AND r.queued_at <= ${sendRequests.cutoff}) END`;
     const ended = await uow.tx
       .update(sendRequests)
       .set({ endedAt: now, endedHow: "done" })
@@ -98,31 +100,61 @@ export const sendRepository: SendRepository<UnitOfWork> = {
   },
 
   async nextEligible(uow, { providers, automatic, skip }) {
-    const requested = automatic
-      ? undefined
-      : sql`EXISTS (SELECT 1 FROM accounting.send_requests AS q WHERE ${covers(sql`q`, sql`${syncRecords}`)})`;
-    const [row] = await uow.tx
-      .select(rowColumns)
-      .from(syncRecords)
-      .where(
-        tenantWhere(
-          syncRecords,
-          uow.context,
-          and(
-            sql`${syncRecords.status} IN ('pending','failed')`,
-            sql`(${syncRecords.nextAttemptAt} IS NULL OR ${syncRecords.nextAttemptAt} <= clock_timestamp())`,
-            isNull(syncRecords.excludedAt),
-            eq(syncRecords.needsCheck, false),
-            sql`${syncRecords.provider} = ANY(${sql.param(providers)}::text[])`,
-            sql`${syncRecords.syncId} <> ALL(${sql.param(skip)}::uuid[])`,
-            requested,
+    const oldest = async (which: SQL | undefined, order: SQL) => {
+      const [found] = await uow.tx
+        .select({ ...rowColumns, queuedAt: micros(sql`${syncRecords.queuedAt}`) })
+        .from(syncRecords)
+        .where(
+          tenantWhere(
+            syncRecords,
+            uow.context,
+            and(
+              // As the partial indexes have them.
+              sql`${syncRecords.status} IN ('pending','failed')`,
+              isNull(syncRecords.excludedAt),
+              sql`NOT ${syncRecords.needsCheck}`,
+              sql`(${syncRecords.nextAttemptAt} IS NULL OR ${syncRecords.nextAttemptAt} <= clock_timestamp())`,
+              sql`${syncRecords.provider} = ANY(${sql.param(providers)}::text[])`,
+              sql`${syncRecords.syncId} <> ALL(${sql.param(skip)}::uuid[])`,
+              which,
+            ),
           ),
-        ),
-      )
-      .orderBy(asc(syncRecords.queuedAt), asc(syncRecords.syncId))
-      .limit(1)
-      .for("no key update", { skipLocked: true });
-    return row === undefined ? null : rowOf(row);
+        )
+        .orderBy(order, asc(syncRecords.syncId))
+        .limit(1)
+        .for("no key update", { skipLocked: true });
+      return found;
+    };
+    const inTurn = sql`${syncRecords.queuedAt}`;
+    if (automatic) {
+      const found = await oldest(undefined, inTurn);
+      return found === undefined ? null : rowOf(found);
+    }
+    // A request covers: the rows are asked for from the request's side, so that those nobody asked for are
+    // not walked.
+    const covered = sql`EXISTS (SELECT 1 FROM accounting.send_requests AS q WHERE ${covers(sql`q`, sql`${syncRecords}`)})`;
+    const open = sql`q.company_id = ${uow.context.companyId} AND q.ended_at IS NULL`;
+    const named = await oldest(
+      and(
+        sql`${syncRecords.sendRequestId} IS NOT NULL`,
+        sql`${syncRecords.sendRequestId} = ANY(ARRAY(SELECT q.request_id FROM accounting.send_requests AS q WHERE ${open}))`,
+        covered,
+      ),
+      // Not the bare column: the queue's order would then be walked instead of the requests' rows.
+      sql`${syncRecords.queuedAt} + interval '0'`,
+    );
+    const byCutoff = await oldest(
+      and(
+        sql`${syncRecords.queuedAt} <= (SELECT max(q.cutoff) FROM accounting.send_requests AS q
+          WHERE ${open} AND q.scope = 'all' AND q.provider = ANY(${sql.param(providers)}::text[]))`,
+        covered,
+      ),
+      inTurn,
+    );
+    const [first] = [named, byCutoff]
+      .filter((found) => found !== undefined)
+      .sort((a, b) => `${a.queuedAt} ${a.syncId}`.localeCompare(`${b.queuedAt} ${b.syncId}`));
+    return first === undefined ? null : rowOf(first);
   },
 
   async coveringRequest(uow, syncId) {

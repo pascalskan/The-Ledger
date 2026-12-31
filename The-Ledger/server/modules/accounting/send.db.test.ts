@@ -242,6 +242,7 @@ interface Run {
 /** A worker process: one task instance, run as often as a test likes. */
 function worker(adapter: AccountingAdapter | undefined, limits: Partial<SendLimits> = {}, elapsed = () => performance.now()) {
   const warned: string[] = [];
+  const logged: unknown[] = [];
   const task = createSendTask({
     settings: settingsRepository,
     store: sendRepository,
@@ -257,7 +258,12 @@ function worker(adapter: AccountingAdapter | undefined, limits: Partial<SendLimi
       getStatusAndVersion: async () => null,
     },
     users: getUserContexts,
-    logger: { warn: (_: unknown, message?: string) => void warned.push(String(message ?? _)) },
+    logger: {
+      warn: (about: unknown, message?: string) => {
+        logged.push(about);
+        warned.push(String(message ?? about));
+      },
+    },
     elapsed,
     limits: { retryPauseMs: 20, ...limits },
   });
@@ -317,7 +323,7 @@ function worker(adapter: AccountingAdapter | undefined, limits: Partial<SendLimi
       if (!dead) await sound(of);
     }
   };
-  return { run, warned };
+  return { run, warned, logged };
 }
 
 /** The sweep, as it runs beside the sending. */
@@ -1204,6 +1210,81 @@ describe("the limits of a run", () => {
     ]);
     await worker(adapter, {}, () => time).run(own);
     expect(calls).toHaveLength(1);
+  });
+
+  it("the budget starts with the sending, not with the housekeeping", async () => {
+    const own = await company();
+    await waiting(own);
+    let time = 0;
+    const { adapter, calls } = scripted();
+    await worker(adapter, {}, () => time).run(own, {
+      before: (unit) => {
+        if (unit === 1) time = 100_000;
+      },
+    });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("starts no call when the stop comes between the claim and the call", async () => {
+    const own = await company();
+    const recordId = await waiting(own);
+    const stop = new AbortController();
+    const { adapter, calls } = scripted();
+    await worker(adapter).run(own, {
+      stopSignal: stop.signal,
+      after: (unit) => {
+        if (unit === CLAIM) stop.abort();
+      },
+    });
+    expect(calls).toHaveLength(0);
+    await expire(own);
+    await worker(undefined).run(own);
+    expect((await attemptsOf(own, recordId)).map((attempt) => attempt.outcome)).toEqual(["not_made"]);
+  });
+
+  it("logs nothing of what a provider threw", async () => {
+    const own = await company();
+    const recordId = await waiting(own);
+    const { adapter, calls } = scripted([
+      () => Promise.reject(new Error("token sk-SECRET-9 of Ada Lovelace was refused")),
+    ]);
+    const process = worker(adapter);
+    await process.run(own);
+    expect(calls).toHaveLength(1);
+    expect(process.warned).toContain("A provider's send threw");
+    const everything = JSON.stringify(process.logged, (_, value: unknown) =>
+      value instanceof Error ? `${value.message} ${value.stack}` : value,
+    );
+    expect(everything + process.warned.join()).not.toMatch(/SECRET|Lovelace/);
+    expect(process.logged).toContainEqual({ attemptId: (await attemptsOf(own, recordId))[0]!.attempt_id });
+  });
+
+  it.each([
+    ["a sentence", "Account of Ada Lovelace is closed", "refused"],
+    ["too long", "x".repeat(65), "refused"],
+    ["a code", "bad.account-4_b", "bad.account-4_b"],
+  ])("keeps a refusal code that is %s as such", async (_, code, kept) => {
+    const own = await company();
+    const recordId = await waiting(own);
+    const { adapter } = scripted([{ outcome: "refused", code }]);
+    await worker(adapter).run(own);
+    expect((await attemptsOf(own, recordId))[0]).toMatchObject({ error_code: kept });
+    expect(await rowOf(own, recordId)).toMatchObject({ failure_code: kept });
+  });
+
+  it("leaves the passed leases for the next run while the providers are being switched", async () => {
+    const own = await company();
+    const recordId = await waiting(own);
+    const { adapter } = scripted();
+    await worker(adapter)
+      .run(own, { after: (unit) => { if (unit === CLAIM) stops(); } })
+      .catch(() => undefined);
+    await expire(own);
+    await pools.owner.inTransaction(async (client) => {
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`accounting.provider:${own.id}`]);
+      await worker(adapter).run(own, { lockTimeoutMs: 100 });
+    });
+    expect(await rowOf(own, recordId)).toMatchObject({ status: "syncing" });
   });
 
   it("a stop finishes the send in hand and starts no other", async () => {

@@ -93,6 +93,9 @@ const oneLine = (text: unknown): text is string =>
   typeof text === "string" && text.length >= 1 && text.length <= 100 && text === text.trim() &&
   !/[\p{Cc}\u2028\u2029]/u.test(text);
 
+/** A provider's refusal code, never a sentence: a sentence may hold names. */
+const isCode = (text: unknown): text is string => typeof text === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(text);
+
 type Claimed =
   | { readonly kind: "none" }
   /** A row was judged and there is nothing to send for it. */
@@ -302,7 +305,7 @@ export function createSendTask(deps: SendDependencies): WorkerTask {
         return { outcome: "accepted", errorCode: null, externalId: oneLine(externalId) ? externalId : null };
       }
       case "refused":
-        return { outcome: "refused", errorCode: oneLine(result.code) ? result.code : "refused", externalId: null };
+        return { outcome: "refused", errorCode: isCode(result.code) ? result.code : "refused", externalId: null };
       case "not_reached":
         return { outcome: "not_reached", errorCode: null, externalId: null };
       default:
@@ -320,8 +323,9 @@ export function createSendTask(deps: SendDependencies): WorkerTask {
     const { jobId, amount, currency, entryDate, category } = attempt;
     const sending = (async () =>
       adapter.send(operation, reference, sendKey, { jobId, amount, currency, entryDate, category }, externalId))();
-    const answered = sending.then(read, (error: unknown) => {
-      deps.logger.warn({ err: error, attemptId }, "A provider's send threw");
+    const answered = sending.then(read, () => {
+      // Nothing of the error: a provider's text may hold names or tokens.
+      deps.logger.warn({ attemptId }, "A provider's send threw");
       return UNKNOWN;
     });
     const timer = new AbortController();
@@ -342,7 +346,6 @@ export function createSendTask(deps: SendDependencies): WorkerTask {
   /** One company's run. */
   async function run(job: WorkerTaskJob): Promise<void> {
     const { companyId, stopSignal } = job;
-    const started = deps.elapsed();
     const failures: unknown[] = [];
     const unit = <T>(work: (uow: UnitOfWork) => Promise<T>) => job.runInTransaction(job.context, work);
 
@@ -420,6 +423,8 @@ export function createSendTask(deps: SendDependencies): WorkerTask {
             });
           });
         } catch (error) {
+          // A switch holds the providers' lock: the next run goes on.
+          if (rolledBack(error)) return;
           failed(error, "A passed lease could not be recorded");
         }
       }
@@ -428,6 +433,8 @@ export function createSendTask(deps: SendDependencies): WorkerTask {
     async function sends(): Promise<void> {
       const skip = new Set<string>();
       let sent = 0;
+      // The budget is for sending; the housekeeping before it does not spend it.
+      const started = deps.elapsed();
       while (
         !stopSignal.aborted &&
         deps.elapsed() - started < limits.budgetMs &&
@@ -452,6 +459,8 @@ export function createSendTask(deps: SendDependencies): WorkerTask {
         if (claimed.kind === "none") return;
         if (claimed.kind === "nothing") continue;
         const { syncId, attemptId } = claimed;
+        // No call is started after a stop: the lease will say `not_made`.
+        if (stopSignal.aborted) return;
         sent += 1;
         let confirmed: Call | null;
         try {

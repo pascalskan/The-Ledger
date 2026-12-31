@@ -110,7 +110,7 @@ CREATE TABLE "accounting"."sync_attempts" (
 	CONSTRAINT "sync_attempts_late_after_call_check" CHECK (late_outcome IS NULL OR (outcome IS NOT NULL AND outcome <> 'not_made')),
 	CONSTRAINT "sync_attempts_settled_unknown_check" CHECK (settled_as IS NULL OR outcome IS NOT DISTINCT FROM 'unknown'),
 	CONSTRAINT "sync_attempts_simulated_check" CHECK (simulated = (provider = 'simulated')),
-	CONSTRAINT "sync_attempts_error_code_check" CHECK (length(error_code) BETWEEN 1 AND 100 AND error_code = btrim(error_code) AND error_code !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]'),
+	CONSTRAINT "sync_attempts_error_code_check" CHECK (error_code ~ '^[A-Za-z0-9_.-]{1,64}$'),
 	CONSTRAINT "sync_attempts_external_id_check" CHECK (length(external_id) BETWEEN 1 AND 100 AND external_id = btrim(external_id) AND external_id !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]'),
 	CONSTRAINT "sync_attempts_late_external_id_check" CHECK (length(late_external_id) BETWEEN 1 AND 100 AND late_external_id = btrim(late_external_id) AND late_external_id !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]')
 );
@@ -168,7 +168,7 @@ CREATE TABLE "accounting"."sync_records" (
 	CONSTRAINT "sync_records_held_check" CHECK (held_state IN ('nothing','present','removed') AND (held_amount IS NULL) = (held_state = 'nothing') AND (held_entry_date IS NULL) = (held_state = 'nothing') AND (held_category IS NULL) = (held_state = 'nothing') AND (held_sequence IS NULL) = (held_state = 'nothing') AND (held_amount IS NULL OR (held_amount >= 0 AND held_amount <> 'NaN')) AND (held_state <> 'removed' OR held_amount = 0) AND (held_state <> 'nothing' OR (held_attempt_id IS NULL AND external_id IS NULL))),
 	CONSTRAINT "sync_records_confirmed_check" CHECK (confirmed_how IN ('provider','by_hand') AND (confirmed_by IS NOT NULL) = (confirmed_how IS NOT DISTINCT FROM 'by_hand') AND (confirmed_at IS NOT NULL) = (confirmed_how IS NOT NULL) AND (held_state = 'nothing' OR confirmed_how IS NOT NULL)),
 	CONSTRAINT "sync_records_external_id_check" CHECK (length(external_id) BETWEEN 1 AND 100 AND external_id = btrim(external_id) AND external_id !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]'),
-	CONSTRAINT "sync_records_failure_code_check" CHECK (length(failure_code) BETWEEN 1 AND 100 AND failure_code = btrim(failure_code) AND failure_code !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]'),
+	CONSTRAINT "sync_records_failure_code_check" CHECK (failure_code ~ '^[A-Za-z0-9_.-]{1,64}$'),
 	CONSTRAINT "sync_records_attempt_count_check" CHECK (attempt_count >= 0),
 	CONSTRAINT "sync_records_excluded_check" CHECK ((excluded_at IS NULL) = (excluded_by IS NULL) AND (excluded_at IS NULL) = (exclude_reason IS NULL)),
 	CONSTRAINT "sync_records_exclude_reason_check" CHECK (length(exclude_reason) BETWEEN 10 AND 1000 AND exclude_reason = btrim(exclude_reason) AND exclude_reason !~ '[\u0001-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]'),
@@ -177,7 +177,8 @@ CREATE TABLE "accounting"."sync_records" (
 --> statement-breakpoint
 ALTER TABLE "accounting"."sync_attempts" ADD CONSTRAINT "sync_attempts_sync_id_fkey" FOREIGN KEY ("company_id","sync_id") REFERENCES "accounting"."sync_records"("company_id","sync_id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "sync_records_queue_idx" ON "accounting"."sync_records" USING btree ("company_id","provider","status","queued_at","sync_id");--> statement-breakpoint
-CREATE INDEX "sync_records_send_request_idx" ON "accounting"."sync_records" USING btree ("company_id","send_request_id") WHERE send_request_id IS NOT NULL AND status IN ('pending','failed');--> statement-breakpoint
+CREATE INDEX "sync_records_send_request_idx" ON "accounting"."sync_records" USING btree ("company_id","send_request_id") WHERE send_request_id IS NOT NULL AND status IN ('pending','syncing','failed','needs_attention');--> statement-breakpoint
+CREATE INDEX "sync_records_eligible_idx" ON "accounting"."sync_records" USING btree ("company_id","queued_at","sync_id") WHERE status IN ('pending','failed') AND excluded_at IS NULL AND NOT needs_check;--> statement-breakpoint
 CREATE INDEX "sync_records_leased_idx" ON "accounting"."sync_records" USING btree ("company_id","leased_until") WHERE status = 'syncing';--> statement-breakpoint
 CREATE INDEX "sync_records_company_id_created_at_idx" ON "accounting"."sync_records" USING btree ("company_id","created_at","sync_id");--> statement-breakpoint
 CREATE INDEX "sync_records_company_id_job_id_created_at_idx" ON "accounting"."sync_records" USING btree ("company_id","job_id","created_at","sync_id");

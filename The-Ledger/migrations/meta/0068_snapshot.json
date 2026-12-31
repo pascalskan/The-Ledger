@@ -1197,7 +1197,7 @@
         },
         "sync_attempts_error_code_check": {
           "name": "sync_attempts_error_code_check",
-          "value": "length(error_code) BETWEEN 1 AND 100 AND error_code = btrim(error_code) AND error_code !~ '[\\u0001-\\u001f\\u007f-\\u009f\\u2028\\u2029]'"
+          "value": "error_code ~ '^[A-Za-z0-9_.-]{1,64}$'"
         },
         "sync_attempts_external_id_check": {
           "name": "sync_attempts_external_id_check",
@@ -1533,7 +1533,35 @@
           "isUnique": false,
           "with": {},
           "method": "btree",
-          "where": "send_request_id IS NOT NULL AND status IN ('pending','failed')",
+          "where": "send_request_id IS NOT NULL AND status IN ('pending','syncing','failed','needs_attention')",
+          "concurrently": false
+        },
+        "sync_records_eligible_idx": {
+          "name": "sync_records_eligible_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "queued_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "sync_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "where": "status IN ('pending','failed') AND excluded_at IS NULL AND NOT needs_check",
           "concurrently": false
         },
         "sync_records_leased_idx": {
@@ -1675,7 +1703,7 @@
         },
         "sync_records_failure_code_check": {
           "name": "sync_records_failure_code_check",
-          "value": "length(failure_code) BETWEEN 1 AND 100 AND failure_code = btrim(failure_code) AND failure_code !~ '[\\u0001-\\u001f\\u007f-\\u009f\\u2028\\u2029]'"
+          "value": "failure_code ~ '^[A-Za-z0-9_.-]{1,64}$'"
         },
         "sync_records_attempt_count_check": {
           "name": "sync_records_attempt_count_check",
