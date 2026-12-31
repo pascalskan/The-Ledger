@@ -16,6 +16,7 @@ import {
   type RowFacts,
   type StateName,
   type Trigger,
+  wasRefused,
 } from "./domain/state-machine";
 
 // Every cell of the tables of Phase 6 §4.3, named by trigger and state. The expected values are the
@@ -293,6 +294,7 @@ describe("where the decision says the row goes", () => {
     held,
     operation: "update",
     laterAccepted: false,
+    refusedSend: false,
   });
   it("to the attempt's, when `attempt` or `unchanged` leaves something held", () => {
     expect(change(ROWS.U, answer("attempt", holding("11.00")))).toBe("attempt");
@@ -381,6 +383,7 @@ const attemptAnswer = (held: Held, operation: "create" | "update" | "void" = "up
   held,
   operation,
   laterAccepted: false,
+  refusedSend: false,
 });
 
 tableRow(
@@ -444,6 +447,26 @@ const unchanged = (held: Held, operation: "create" | "update" | "void", laterAcc
   held,
   operation,
   laterAccepted,
+  refusedSend: false,
+});
+
+describe("a send the provider refused and never accepted", () => {
+  it.each([
+    ["refused", null, true],
+    ["not_reached", null, true],
+    ["unknown", "refused", true],
+    ["unknown", "not_reached", true],
+    ["refused", "not_reached", true],
+    ["refused", "accepted", false],
+    ["accepted", "refused", false],
+    ["unknown", null, false],
+  ] as const)("outcome %s, late %s: refused %s", (outcome, late, refused) => {
+    expect(wasRefused(outcome, late)).toBe(refused);
+  });
+  it("is not offered as `attempt`", () => {
+    const trigger: Trigger = { ...attemptAnswer(holding("12.00")), refusedSend: true } as Trigger;
+    expect(decide(ROWS.C, trigger)).toEqual({ kind: "refused", code: "ANSWER_NOT_OFFERED" });
+  });
 });
 tableRow(
   "Answer unchanged, record then differs",

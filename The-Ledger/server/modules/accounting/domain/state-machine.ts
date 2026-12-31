@@ -183,7 +183,15 @@ export type Trigger =
       readonly operation: Operation;
       /** A later attempt of the row was accepted, in time or late. */
       readonly laterAccepted: boolean;
+      /** `wasRefused` of the named attempt: `attempt` is then not offered. */
+      readonly refusedSend: boolean;
     };
+
+/** The provider refused or never got the send, in time or late, and never said it accepted it. */
+export function wasRefused(outcome: Outcome | null, lateOutcome: LateOutcome | null): boolean {
+  const said = [outcome, lateOutcome];
+  return !said.includes("accepted") && (said.includes("refused") || said.includes("not_reached"));
+}
 
 type AnswerTrigger = Extract<Trigger, { type: "answer" }>;
 
@@ -259,6 +267,7 @@ function answered(row: RowFacts, state: StateName, given: AnswerTrigger): Decisi
   if (state === "S") return refused("SENDING");
   if (given.answer === "attempt" || given.answer === "unchanged") {
     if (state !== "C" && state !== "U") return refused("NOT_UNSETTLED");
+    if (given.answer === "attempt" && given.refusedSend) return refused("ANSWER_NOT_OFFERED");
     if (given.answer === "unchanged" && (given.operation === "create" || given.laterAccepted)) {
       return refused("ANSWER_NOT_OFFERED");
     }

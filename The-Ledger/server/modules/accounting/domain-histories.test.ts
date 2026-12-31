@@ -10,6 +10,7 @@ import {
   type Decision,
   type RowFacts,
   type Trigger,
+  wasRefused,
 } from "./domain/state-machine";
 import type { LateOutcome, Operation, Outcome, SettledAs, SyncStatus } from "./domain/values";
 
@@ -47,6 +48,7 @@ interface Attempt {
   readonly outcome: Outcome | null;
   readonly late: LateOutcome | null;
   readonly settledAs: SettledAs | null;
+  readonly externalId: string | null;
 }
 
 interface World {
@@ -122,7 +124,7 @@ const sentAttempt = (w: World, index: number): SentAttempt => {
     entryDate: attempt.sent.entryDate,
     category: attempt.sent.category,
     sequence: index,
-    externalId: null,
+    externalId: attempt.externalId,
     prior: attempt.prior,
   };
 };
@@ -135,20 +137,26 @@ const withAttempt = (w: World, index: number, over: Partial<Attempt>): World => 
 interface Step {
   readonly name: string;
   readonly world: World;
+  /** The provider the decision behind the step names. */
+  readonly provider?: string | undefined;
 }
+
+const providerOf = (decision: Decision) => (decision.kind === "change" ? decision.change.provider : undefined);
 
 /** What can happen next. Each command reads Financial afresh, as the use cases do. */
 function steps(w: World): Step[] {
   const found: Step[] = [];
-  const add = (name: string, world: World) => found.push({ name, world });
+  const add = (name: string, world: World, decision?: Decision) =>
+    found.push({ name, world, provider: decision && providerOf(decision) });
   const fresh: World = { ...w, stored: w.record };
   const command = (name: string, trigger: Trigger) => {
     const decision = decide(facts(w), trigger);
-    if (decision.kind === "change") add(name, applied(w, decision));
+    if (decision.kind === "change") add(name, applied(w, decision), decision);
   };
 
   for (const record of ["10", "11", "void"] as const) if (record !== w.record) add(`record ${record}`, { ...w, record });
-  add("sweep", applied(fresh, decide(facts(fresh), { type: "sweep", previous: value(w.stored) })));
+  const sweep = decide(facts(fresh), { type: "sweep", previous: value(w.stored) });
+  add("sweep", applied(fresh, sweep), sweep);
 
   if (w.attempts.length < MOST_ATTEMPTS) {
     const decision = decide(facts(fresh), {
@@ -168,55 +176,76 @@ function steps(w: World): Step[] {
               ...next,
               attempts: [
                 ...w.attempts,
-                { operation, sent: value(w.record), prior: w.held, outcome: null, late: null, settledAs: null },
+                {
+                  operation,
+                  sent: value(w.record),
+                  prior: w.held,
+                  outcome: null,
+                  late: null,
+                  settledAs: null,
+                  externalId: null,
+                },
               ],
             },
+        decision,
       );
     }
   }
 
-  const recorded = (index: number, outcome: Outcome) => ({
+  // An accepted send comes with an id or without one.
+  const answers = (index: number, ...outcomes: Outcome[]) =>
+    outcomes.flatMap((outcome) => [
+      { outcome, externalId: null },
+      ...(outcome === "accepted" ? [{ outcome, externalId: `e${index}` }] : []),
+    ]);
+  const recorded = (index: number, outcome: Outcome, externalId: string | null) => ({
     outcome,
     errorCode: "no",
     sent: w.attempts[index]!.sent,
-    heldIfAccepted: heldFromAccepted(sentAttempt(w, index), w.held),
+    heldIfAccepted: heldFromAccepted({ ...sentAttempt(w, index), externalId }, w.held),
     retryEnabled: true,
   });
   if (w.status === "syncing") {
-    for (const outcome of ["accepted", "refused", "unknown", "not_made"] as const) {
-      const decision = recordOutcome(facts(fresh), recorded(current(w), outcome));
-      const next = withAttempt(applied(fresh, decision), current(w), { outcome });
-      add(outcome, outcome === "accepted" ? { ...next, held: recorded(current(w), outcome).heldIfAccepted } : next);
+    const index = current(w);
+    for (const { outcome, externalId } of answers(index, "accepted", "refused", "not_reached", "unknown", "not_made")) {
+      const answered = recorded(index, outcome, externalId);
+      const decision = recordOutcome(facts(fresh), answered);
+      const next = withAttempt(applied(fresh, decision), index, { outcome, externalId });
+      add(outcome, outcome === "accepted" ? { ...next, held: answered.heldIfAccepted } : next, decision);
     }
   }
   // A call that was made and lost can still answer.
   w.attempts.forEach((attempt, index) => {
     if (attempt.outcome !== "unknown" || attempt.late !== null) return;
-    for (const outcome of ["accepted", "refused"] as const) {
+    for (const { outcome, externalId } of answers(index, "accepted", "refused", "not_reached")) {
+      if (outcome === "unknown" || outcome === "not_made") continue;
+      const answered = recorded(index, outcome, externalId);
       const toUnsettledAttempt = index === current(w) && unsettled(w);
       const decision = lateAnswer(facts(fresh), {
-        ...recorded(index, outcome),
+        ...answered,
         outcome,
         toUnsettledAttempt,
         settledAs: attempt.settledAs,
         newerAttempt: index < current(w),
       });
       // A late answer that changes nothing writes only itself: a new value is the sweep's to store.
-      let next = withAttempt(decision.kind === "keep" ? w : applied(fresh, decision), index, { late: outcome });
+      const written = decision.kind === "keep" ? w : applied(fresh, decision);
+      let next = withAttempt(written, index, { late: outcome, externalId });
       if (decision.kind === "change" && decision.change.checkAttempt === "this") next = { ...next, checkAttempt: index };
       if (toUnsettledAttempt && outcome === "accepted") {
-        next = { ...next, held: recorded(index, outcome).heldIfAccepted };
+        next = { ...next, held: answered.heldIfAccepted };
       }
-      add(`late ${outcome}`, next);
+      add(`late ${outcome}`, next, decision);
     }
   });
 
-  const answer = (name: string, held: HeldRecord, trigger: Trigger, named: number | null) => {
+  const answer = (name: SettledAs, held: HeldRecord, trigger: Trigger, named: number | null) => {
     const decision = decide(facts(fresh), trigger);
     if (decision.kind === "refused" || decision.kind === "not_applicable") return;
     let next: World = { ...applied(fresh, decision), held: decision.kind === "keep" ? w.held : held };
-    if (unsettled(w)) next = withAttempt(next, current(w), { settledAs: named === current(w) ? "attempt" : "current" });
-    add(name, next);
+    const settledAs = named === null || named === current(w) ? name : "another";
+    if (unsettled(w)) next = withAttempt(next, current(w), { settledAs });
+    add(name, next, decision);
   };
   const currentHeld = heldAfterAnswer(
     { answer: "current", current: value(w.record), sequence: 0, externalId: null },
@@ -237,7 +266,9 @@ function steps(w: World): Step[] {
         given === "attempt" ? { answer: given, attempt, externalId: null } : { answer: given, attempt },
         w.held,
       );
-      const trigger = { type: "answer", answer: given, held, operation: attempt.operation, laterAccepted } as const;
+      const refusedSend = wasRefused(w.attempts[index]!.outcome, w.attempts[index]!.late);
+      const { operation } = attempt;
+      const trigger = { type: "answer", answer: given, held, operation, laterAccepted, refusedSend } as const;
       answer(given, held, trigger, index);
     }
   }
@@ -255,6 +286,33 @@ function steps(w: World): Step[] {
 }
 
 const shutOut = (w: World) => w.attempts.length === 0 && w.held.state === "nothing" && APPROVED < w.sendFrom;
+
+const acceptedBy = (attempt: Attempt) => attempt.outcome === "accepted" || attempt.late === "accepted";
+const RECORDED = ["accepted", "refused", "not_reached", "unknown", "not_made"];
+const ANSWERED = ["current", "nothing", "attempt", "unchanged"];
+
+/** The rules on ids, acceptances and the provider a decision names. */
+function brokenBooks(w: World, { name, world: next, provider }: Step): string[] {
+  const found: string[] = [];
+  const index = next.held.attemptId === null ? -1 : Number(next.held.attemptId.slice(1));
+  const from = next.attempts[index];
+  if (next.held !== w.held && from && ["accepted", "late accepted", "attempt"].includes(name)) {
+    const known = from.operation === "create" ? null : from.prior.externalId;
+    if (next.held.externalId !== (from.externalId ?? known)) found.push("another entry's id");
+  }
+  if (name === "current" && ![null, w.held.externalId].includes(next.held.externalId)) found.push("an id from nowhere");
+  if (next.held.confirmedHow === "provider" && !(from && acceptedBy(from))) found.push("sent without an acceptance");
+  if (name === "late accepted") {
+    const late = next.attempts.findIndex((attempt, i) => attempt.late !== w.attempts[i]!.late);
+    const known = next.needsCheck || index === late || next.attempts[late]!.settledAs === "attempt";
+    if (!known) found.push("a late acceptance forgotten");
+  }
+  const free = next.held.state === "nothing" && next.status !== "syncing" && !next.needsCheck && !unsettled(next);
+  if (provider === "default" && !free) found.push("moved although it may not");
+  if (provider === "attempt" && next.held.state === "nothing") found.push("back to a provider that holds nothing");
+  if (provider === "kept" && free && [...RECORDED, ...ANSWERED, "sweep"].includes(name)) found.push("left behind");
+  return found;
+}
 
 /** The rules broken by taking `step` from `w`. */
 function broken(w: World, { name, world: next }: Step): string[] {
@@ -288,19 +346,23 @@ function wayOut(w: World): boolean {
   );
 }
 
-const DEPTH = 7;
+const DEPTH = 6;
 
 describe("every history of one row", () => {
   it(`keeps the rules to ${DEPTH} steps`, { timeout: 60_000 }, () => {
-    const seen = new Set<string>([JSON.stringify(start)]);
+    // A second start, a row already sent: what takes a second entry to show is then within reach.
+    const claimed = steps(start).find((step) => step.name === "claim")!.world;
+    const sent = steps(claimed).find((step) => step.name === "accepted" && step.world.held.externalId !== null)!.world;
+    const roots = [start, sent];
+    const seen = new Set<string>(roots.map((world) => JSON.stringify(world)));
     const failures = new Map<string, string>();
-    let level: { world: World; history: string }[] = [{ world: start, history: "" }];
+    let level = roots.map((world, i) => ({ world, history: i === 0 ? "" : " > claim > accepted" }));
     for (let depth = 0; depth < DEPTH; depth += 1) {
       const next: typeof level = [];
       for (const { world, history } of level) {
         for (const step of steps(world)) {
           const path = `${history} > ${step.name}`;
-          const rules = broken(world, step);
+          const rules = [...broken(world, step), ...brokenBooks(world, step)];
           if (!wayOut(step.world)) rules.push("no way out");
           for (const rule of rules) if (!failures.has(rule)) failures.set(rule, path);
           const key = JSON.stringify(step.world);
