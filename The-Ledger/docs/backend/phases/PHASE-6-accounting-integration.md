@@ -1,6 +1,6 @@
 # THE LEDGER — PHASE 6 SPECIFICATION: ACCOUNTING INTEGRATION MODULE
 
-Version: 1.0 — December 31, 2026
+Version: 1.0.1 — December 31, 2026
 Status: APPROVED by the owner on December 31, 2026 with every recommendation of §12 (D-52, D-53). Parts 6.1 to 6.3 are built now; part 6.4 later
 Author: backend architect
 Branch: `agent/backend-architect/phase-6-spec`, cut from `backend` at `6d4180f1`
@@ -10,6 +10,7 @@ Depends on: Phases 0 to 5, built and tested. Next free migration: 0066.
 |---|---|
 | 0.1 | First draft |
 | 0.2 | PM rulings on three reviews. An unknown send goes to a person; one command records what the other books hold; only expenses are sent; the worker reads two views and no table; comparison, exceptions and controls are a part that can come later (appendix) |
+| 1.0.1 | PM, while building: a late `unknown` says nothing, so it is not stored and changes nothing; who changes which old test |
 | 1.0 | Approved. Answers recorded as D-52 and D-53 |
 | 0.4 | PM: `unchanged` refused once a later send was accepted; `prior` keeps how it was confirmed; a flag shows before an exclusion |
 | 0.3 | PM rulings on the recheck: the state rules as tables; a fourth answer `unchanged`; a late answer to an unsettled send is its answer; view timings measured |
@@ -158,7 +159,7 @@ As Phase 5 §3.1. Every table has `company_id uuid not null` with a key to `tena
 | `late_outcome`, `late_external_id`, `late_at` | An answer arriving after `outcome` |
 | `settled_as` (`attempt`, `current`, `nothing`, `unchanged`, `another`), `settled_by`, `settled_at` | A person's answer to an unknown one; written once. `another`: they named a different attempt |
 
-A row is **unsettled** (`needs_attention`, `outcome_unknown`) while `attempt_id` points at an attempt with outcome `unknown`, no `settled_as` and no `late_outcome` other than `unknown`.
+A row is **unsettled** (`needs_attention`, `outcome_unknown`) while `attempt_id` points at an attempt with outcome `unknown`, no `settled_as` and no `late_outcome`.
 
 **T6-5 `accounting.send_requests`**: `request_id` (caller's), `provider`, `requested_by`, `scope` (`all`, `records`), `cutoff`, `record_count`, `created_at`, `ended_at`, `ended_how` (`lapsed`, `withdrawn`, `provider_off`).
 
@@ -305,9 +306,9 @@ A person's answer clears `needs_check` and follows only from **differs or not**:
 | `unknown` | U, `outcome_unknown`; request and `queued_at` kept | U |
 | `not_made` | P; request, `queued_at`, count kept; next attempt cleared; audit `_queue_changed` | C |
 
-**A late answer** is one for an attempt that already has an `outcome`.
+**A late answer** is `accepted`, `refused` or `not_reached` for an attempt that already has an `outcome`. A late `unknown` says nothing: it is neither stored nor audited, flags nothing, and leaves room for the real answer.
 
-- **To the attempt the row is unsettled on:** it **is** the answer. Write `late_outcome`, then apply the table above (`unknown` changes nothing). No person is needed.
+- **To the attempt the row is unsettled on:** it **is** the answer. Write `late_outcome`, then apply the table above. No person is needed.
 - **Otherwise** (a person answered, or a newer attempt exists): write `late_outcome`. If it contradicts the person (`accepted` where they did not answer `attempt`, `refused` or `not_reached` where they did) or a newer attempt exists: set `needs_check`, `check_attempt_id`. P, Y, F, M, K, X then become C (request and next attempt cleared); S and U keep their status. Else it is only shown.
 
 The unit that stores a new sent value while the books hold something and it differs, or that sets `held_*` and leaves a difference, writes `accounting_sync_correction_required` if the correction is not `correction_required_for`. So each new correction that changes sent values has its entry, one that lands during `syncing` included.
@@ -518,7 +519,7 @@ As Phase 5 §9.1; rows in `server/tests/gate/phase-6-accounting/`. Tasks are ste
 | G6-35 | (b) Correct before the first sweep; deliver events late or never | One `create` of the corrected value | R |
 | G6-36 | (c) Refuse the first correction; approve a second, also while the first is `syncing` with retries off or at 4 | One send from the original to the latest; the new value is tried | G, R |
 | G6-37 | (d, e) Stop after the provider accepted a `create` and a `void`; stop between claim and call; pass the lease; run the task again and again | `unknown`, `needs_attention`, **nothing is ever sent**, retry `409 SETTLE_FIRST`; the uncalled one `not_made`, its move audited, sent once, no failure written | A, R |
-| G6-38 | A late answer: to the unsettled attempt, each outcome; contradicting `nothing`; agreeing with `attempt`; with a newer attempt, then let that one finish, each outcome | Recorded as the answer; flagged; only kept (a late `unknown` too); flagged, and the newer one is recorded and ends C or U, never `syncing`; the flag survives a sweep. A flag raised between claim and step 2: `not_made`, no second `create`. `attempt` on C after the row moved: back on the old provider | R |
+| G6-38 | A late answer: to the unsettled attempt, each outcome; contradicting `nothing`; agreeing with `attempt`; with a newer attempt, then let that one finish, each outcome | Recorded as the answer; flagged; only kept; flagged, and the newer one is recorded and ends C or U, never `syncing`; the flag survives a sweep. A late `unknown` anywhere: nothing changes, and a real answer after it is still taken. A flag raised between claim and step 2: `not_made`, no second `create`. `attempt` on C after the row moved: back on the old provider | R |
 | G6-39 | (f) Two tasks, one row, lock held; retry while `syncing`; retry, `held` and a provider switch each against a claim | One attempt; `409`; one outcome each, no deadlock | R |
 | G6-40 | (g) Disable or replace the provider, withdraw the request, or demote the asker, between claim and step 2 and with a call out and rows waiting | Before the call: `not_made`. After: recorded; open requests ended; held rows stay | R |
 | G6-41 | (h) Void before the sweep; `pending`; after a refused send; `syncing`; unsettled | No row; `not_needed`; `not_needed`; as (a); answered first | A, R |
@@ -603,16 +604,17 @@ Screens to design for Track F: not available yet; needs attention with "what do 
 
 ### 11.2 Existing tests that pin old behaviour
 
+As found while building:
+
 | Test | Pins | Change | By |
 |---|---|---|---|
-| `server/platform/process/worker-pool.test.ts` | `max: 2` | 3 | P1 |
-| `wiring.test.ts`, `entry-points.db.test.ts`, G0-36 | What the worker starts | The task loop, where listed | P1 |
-| `migrate.db.test.ts` | Declared schemas | `accounting` | P1 |
-| G5-01 (column list counts views), G5-02 (`g5-01-schema.test.ts`: worker has no `USAGE`) | The `financial` surface | The two views; `USAGE` and `SELECT` on them alone. Written as "at most these" before M2 | T0 |
-| `server/tests/support/unit-helpers.ts` (`assertGrantsIntact`), G0-21, G2-05 and other lists of the worker's grants | Worker grants | Allow the views | T0 |
-| G5-88; lists of exports of `financial_normalization/index.ts` | Registration only | The three reads | T0 |
-| G3-10 and lists of modules, audit or event types | Exact lists | "At least" or own module | T0 |
-| G1-76 | A `company_id` key on each table | Custom SQL | M1 |
+| `server/platform/process/worker-pool.test.ts`; `server/tests/support/harness.ts` (the test worker's pool) | `max: 2` | 3 | P1; T0 |
+| `wiring.test.ts`, `entry-points.db.test.ts` | What the worker starts | The task loop | P1 |
+| G5-01, G5-02 | The `financial` surface and its grants | Nothing, or exactly the two views with `USAGE` and `SELECT` for the worker; a control shows each excess red | T0 |
+| `financial_normalization/infrastructure/schema.db.test.ts` | The worker has no right in `financial` | The two views | M2 |
+| G5-22 | The module exports its factory only | The three reads | T0 |
+
+`migrate.db.test.ts`, G0-21, G0-36, G2-05, G3-10 and `assertGrantsIntact` needed no change.
 
 ---
 

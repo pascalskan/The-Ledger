@@ -191,6 +191,8 @@ describe("one pass of a task", () => {
     ]).runOnce("probe.send");
     // Vitest fails the run on an unhandled rejection, which is reported a turn later.
     await sleep(20);
+    // Nobody saw the errors, so the log has them: the failed unit and the refused one.
+    expect(w.messages().filter((m) => m === "A worker task's unit failed or was refused")).toHaveLength(2);
   });
 
   it("logs a run that throws and goes on to the next company", async () => {

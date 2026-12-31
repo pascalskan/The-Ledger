@@ -107,8 +107,11 @@ export function createTaskLoop(deps: TaskLoopDeps): TaskLoop {
     const runInTransaction: RunInTransaction = <T>(given: ExecutionContext, work: (uow: UnitOfWork) => Promise<T>) => {
       const unit = openUnit(given, work);
       // A task that does not await a unit must not take the process down when it fails or is
-      // refused (an unhandled rejection ends it, the outbox with it). Who awaits still gets the error.
-      unit.catch(() => undefined);
+      // refused (an unhandled rejection ends it, the outbox with it). Who awaits still gets the error;
+      // the line here is for one nobody awaits.
+      unit.catch((error: unknown) => {
+        logger.warn({ err: error, task: task.name, companyId, runId }, "A worker task's unit failed or was refused");
+      });
       return unit;
     };
     inHand = context;
