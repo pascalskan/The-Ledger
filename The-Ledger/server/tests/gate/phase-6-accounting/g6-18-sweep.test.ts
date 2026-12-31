@@ -13,6 +13,7 @@ import { seedBooks } from '../../support/phase5/books.ts';
 import { correctedByRoute, type Values } from '../../support/phase5/corrections.ts';
 import { acct, company6, enable, footprint6, gate6, good, putSettings, sweeper, syncRow, syncRows } from '../../support/phase6/app.ts';
 import { seedAttempt, seedRecord } from '../../support/phase6/seeds.ts';
+import { setOthersAside } from '../../support/phase6/tasks.ts';
 import { at, cost, day, expenseIds, manyCosts, voidCost } from '../../support/phase6/expenses.ts';
 
 let h: Harness;
@@ -241,6 +242,8 @@ describe('G6-21 twice is once', () => {
   });
 
   it('G6-21: two sweeps that both find a new record, the first paused while it makes the row: one row, one entry', async () => {
+    // no other company on the second's way: it must come while the first waits
+    await setOthersAside(h);
     const { b, ceo } = await books();
     const company = b.w.companyId;
     await enable(g, ceo, day(-1));
@@ -255,9 +258,12 @@ describe('G6-21 twice is once', () => {
       WHEN (NEW.record_id = '${fresh}') EXECUTE FUNCTION accounting.gate_pause()`);
     try {
       const held = await holdRowLock(h, `SELECT pg_advisory_xact_lock(${KEY})`);
-      // both at once: a unit waits 5 s at most (4.1), so the second must not start late
-      const both = [sweep(), other()];
+      // The second starts once the first is paused: started together, one may find the state saved by the other after it
+      // read it, and rightly ends its run before the record. A unit waits 5 s at most (4.1).
+      const both = [sweep()];
       try {
+        await waitForLockWaiters(h, 1, { timeoutMs: 4_000 });
+        both.push(other());
         await waitForLockWaiters(h, 2, { timeoutMs: 4_000 });
       } finally {
         await held.release();
