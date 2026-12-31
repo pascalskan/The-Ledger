@@ -1,0 +1,299 @@
+import { sql, type SQL } from "drizzle-orm";
+import {
+  boolean,
+  check,
+  date,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  numeric,
+  pgSchema,
+  primaryKey,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+// The accounting schema (Phase 6 spec §3.2 to §3.5): T6-1 to 6. Every constraint is named, and every key
+// holds company_id. The keys into other schemas, the keys from a row to its attempts and requests, the
+// triggers and the grants are in custom migrations. A CHECK passes on null, so each rule that could meet
+// one says IS NULL or IS NOT DISTINCT FROM.
+
+export const accountingSchema = pgSchema("accounting");
+
+const forbiddenCharacters = sql`'[\\u0001-\\u001f\\u007f-\\u009f\\u2028\\u2029]'`;
+const forbiddenInLines = sql`'[\\u0001-\\u0009\\u000b-\\u001f\\u007f-\\u009f\\u2028\\u2029]'`;
+
+// `max` is a fragment such as sql`200`: module code may not use sql.raw.
+const textRule = (column: SQL, min: SQL, max: SQL, forbidden: SQL = forbiddenCharacters): SQL =>
+  sql`length(${column}) BETWEEN ${min} AND ${max} AND ${column} = btrim(${column}) AND ${column} !~ ${forbidden}`;
+/** A provider's id or code, or one of the module's codes: one line of at most 100. */
+const code = (column: SQL) => textRule(column, sql`1`, sql`100`);
+const note = (column: SQL, max: SQL) => textRule(column, sql`10`, max, forbiddenInLines);
+
+const at = (name: string) => timestamp(name, { withTimezone: true });
+const stamped = (name: string) => at(name).notNull().default(sql`clock_timestamp()`);
+const companyId = () => uuid("company_id").notNull();
+const money = (name: string) => numeric(name, { precision: 30, scale: 2 });
+
+const providerList = sql`('quickbooks','xero','freshbooks','zoho','simulated')`;
+
+/** T6-1: one row per company, made at the first save. With no row the settings are the defaults. */
+export const settings = accountingSchema.table(
+  "settings",
+  {
+    companyId: companyId(),
+    defaultProvider: text("default_provider"),
+    syncMode: text("sync_mode").notNull().default("manual"),
+    retryEnabled: boolean("retry_enabled").notNull().default(true),
+    retryMinutes: integer("retry_minutes").notNull().default(60),
+    sendFrom: date("send_from"),
+    version: integer("version").notNull(),
+    updatedBy: uuid("updated_by").notNull(),
+    updatedAt: stamped("updated_at"),
+  },
+  (table) => [
+    primaryKey({ name: "settings_pkey", columns: [table.companyId] }),
+    check("settings_default_provider_check", sql`default_provider IN ${providerList}`),
+    check("settings_sync_mode_check", sql`sync_mode IN ('manual','automatic')`),
+    check("settings_retry_minutes_check", sql`retry_minutes IN (15,30,60,240,1440)`),
+    check("settings_version_check", sql`version >= 1`),
+  ],
+);
+
+/** T6-2. */
+export const providers = accountingSchema.table(
+  "providers",
+  {
+    companyId: companyId(),
+    provider: text("provider").notNull(),
+    enabled: boolean("enabled").notNull(),
+    changedBy: uuid("changed_by").notNull(),
+    changedAt: stamped("changed_at"),
+  },
+  (table) => [
+    primaryKey({ name: "providers_pkey", columns: [table.companyId, table.provider] }),
+    check("providers_provider_check", sql`provider IN ${providerList}`),
+  ],
+);
+
+/** T6-3: one row per expense entry. It owns the status, and its waiting rows are the queue. */
+export const syncRecords = accountingSchema.table(
+  "sync_records",
+  {
+    syncId: uuid("sync_id").notNull(),
+    companyId: companyId(),
+    recordId: uuid("record_id").notNull(),
+    jobId: uuid("job_id").notNull(),
+    approvedOn: date("approved_on").notNull(),
+    reference: text("reference").notNull(),
+    provider: text("provider").notNull(),
+    status: text("status").notNull().default("pending"),
+    currentSequence: integer("current_sequence").notNull(),
+    currentCorrectionId: uuid("current_correction_id"),
+    currentAmount: money("current_amount").notNull(),
+    currency: text("currency").notNull(),
+    currentVoided: boolean("current_voided").notNull(),
+    currentEntryDate: date("current_entry_date").notNull(),
+    currentCategory: text("current_category").notNull(),
+    heldState: text("held_state").notNull().default("nothing"),
+    heldAmount: money("held_amount"),
+    heldEntryDate: date("held_entry_date"),
+    heldCategory: text("held_category"),
+    heldSequence: integer("held_sequence"),
+    heldAttemptId: uuid("held_attempt_id"),
+    answerNote: text("answer_note"),
+    externalId: text("external_id"),
+    confirmedHow: text("confirmed_how"),
+    confirmedBy: uuid("confirmed_by"),
+    confirmedAt: at("confirmed_at"),
+    queuedAt: stamped("queued_at"),
+    sendRequestId: uuid("send_request_id"),
+    attemptId: uuid("attempt_id"),
+    leasedUntil: at("leased_until"),
+    attemptCount: integer("attempt_count").notNull().default(0),
+    firstAttemptAt: at("first_attempt_at"),
+    nextAttemptAt: at("next_attempt_at"),
+    failureCode: text("failure_code"),
+    needsCheck: boolean("needs_check").notNull().default(false),
+    checkAttemptId: uuid("check_attempt_id"),
+    excludedAt: at("excluded_at"),
+    excludedBy: uuid("excluded_by"),
+    excludeReason: text("exclude_reason"),
+    correctionRequiredFor: uuid("correction_required_for"),
+    createdAt: stamped("created_at"),
+    updatedAt: stamped("updated_at"),
+  },
+  (table) => [
+    primaryKey({ name: "sync_records_pkey", columns: [table.companyId, table.syncId] }),
+    unique("sync_records_record_key").on(table.companyId, table.recordId),
+    check("sync_records_reference_check", sql`reference = 'ledger:' || record_id::text`),
+    check("sync_records_provider_check", sql`provider IN ${providerList}`),
+    check(
+      "sync_records_status_value_check",
+      sql`status IN ('pending','syncing','synced','failed','needs_attention','not_needed')`,
+    ),
+    check(
+      "sync_records_status_check",
+      sql`(status <> 'synced' OR held_state <> 'nothing') AND (status <> 'syncing' OR (attempt_id IS NOT NULL AND leased_until IS NOT NULL)) AND (NOT needs_check OR status IN ('syncing','needs_attention'))`,
+    ),
+    check(
+      "sync_records_current_check",
+      sql`current_sequence >= 0 AND current_amount >= 0 AND current_amount <> 'NaN' AND currency ~ '^[A-Z]{3}$'`,
+    ),
+    check(
+      "sync_records_held_check",
+      sql`held_state IN ('nothing','present','removed') AND (held_amount IS NULL) = (held_state = 'nothing') AND (held_entry_date IS NULL) = (held_state = 'nothing') AND (held_category IS NULL) = (held_state = 'nothing') AND (held_sequence IS NULL) = (held_state = 'nothing') AND (held_amount IS NULL OR (held_amount >= 0 AND held_amount <> 'NaN')) AND (held_state <> 'removed' OR held_amount = 0) AND (held_state <> 'nothing' OR (held_attempt_id IS NULL AND external_id IS NULL))`,
+    ),
+    check(
+      "sync_records_confirmed_check",
+      sql`confirmed_how IN ('provider','by_hand') AND (confirmed_by IS NOT NULL) = (confirmed_how IS NOT DISTINCT FROM 'by_hand') AND (confirmed_at IS NOT NULL) = (confirmed_how IS NOT NULL) AND (held_state = 'nothing' OR confirmed_how IS NOT NULL)`,
+    ),
+    check("sync_records_external_id_check", code(sql`external_id`)),
+    check("sync_records_failure_code_check", code(sql`failure_code`)),
+    check("sync_records_attempt_count_check", sql`attempt_count >= 0`),
+    check(
+      "sync_records_excluded_check",
+      sql`(excluded_at IS NULL) = (excluded_by IS NULL) AND (excluded_at IS NULL) = (exclude_reason IS NULL)`,
+    ),
+    check("sync_records_exclude_reason_check", note(sql`exclude_reason`, sql`1000`)),
+    check("sync_records_answer_note_check", note(sql`answer_note`, sql`500`)),
+    index("sync_records_queue_idx").on(table.companyId, table.provider, table.status, table.queuedAt, table.syncId),
+    index("sync_records_send_request_idx")
+      .on(table.companyId, table.sendRequestId)
+      .where(sql`send_request_id IS NOT NULL AND status IN ('pending','failed')`),
+    index("sync_records_leased_idx")
+      .on(table.companyId, table.leasedUntil)
+      .where(sql`status = 'syncing'`),
+    index("sync_records_company_id_created_at_idx").on(table.companyId, table.createdAt, table.syncId),
+    index("sync_records_company_id_job_id_created_at_idx").on(
+      table.companyId,
+      table.jobId,
+      table.createdAt,
+      table.syncId,
+    ),
+  ],
+);
+
+/** T6-4: history. The payload is frozen; each outcome and answer is written once. */
+export const syncAttempts = accountingSchema.table(
+  "sync_attempts",
+  {
+    attemptId: uuid("attempt_id").notNull(),
+    companyId: companyId(),
+    syncId: uuid("sync_id").notNull(),
+    attemptNo: integer("attempt_no").notNull(),
+    provider: text("provider").notNull(),
+    reference: text("reference").notNull(),
+    operation: text("operation").notNull(),
+    sendKey: uuid("send_key").notNull(),
+    amount: money("amount").notNull(),
+    currency: text("currency").notNull(),
+    entryDate: date("entry_date").notNull(),
+    category: text("category").notNull(),
+    jobId: uuid("job_id").notNull(),
+    sequence: integer("sequence").notNull(),
+    correctionId: uuid("correction_id"),
+    followsCorrection: boolean("follows_correction").notNull(),
+    simulated: boolean("simulated").notNull(),
+    requestId: uuid("request_id"),
+    requestedBy: uuid("requested_by"),
+    createdAt: stamped("created_at"),
+    // What the row held before this send, keyed by the row's column names.
+    prior: jsonb("prior").notNull(),
+    calledAt: at("called_at"),
+    outcome: text("outcome"),
+    errorCode: text("error_code"),
+    externalId: text("external_id"),
+    finishedAt: at("finished_at"),
+    lateOutcome: text("late_outcome"),
+    lateExternalId: text("late_external_id"),
+    lateAt: at("late_at"),
+    settledAs: text("settled_as"),
+    settledBy: uuid("settled_by"),
+    settledAt: at("settled_at"),
+  },
+  (table) => [
+    primaryKey({ name: "sync_attempts_pkey", columns: [table.companyId, table.attemptId] }),
+    unique("sync_attempts_number_key").on(table.companyId, table.syncId, table.attemptNo),
+    foreignKey({
+      name: "sync_attempts_sync_id_fkey",
+      columns: [table.companyId, table.syncId],
+      foreignColumns: [syncRecords.companyId, syncRecords.syncId],
+    }).onDelete("restrict"),
+    check("sync_attempts_number_check", sql`attempt_no >= 1 AND sequence >= 0`),
+    check("sync_attempts_provider_check", sql`provider IN ${providerList}`),
+    check("sync_attempts_operation_check", sql`operation IN ('create','update','void')`),
+    check("sync_attempts_amount_check", sql`amount >= 0 AND amount <> 'NaN' AND currency ~ '^[A-Z]{3}$'`),
+    check("sync_attempts_request_check", sql`(request_id IS NULL) = (requested_by IS NULL)`),
+    check("sync_attempts_prior_check", sql`jsonb_typeof(prior) = 'object'`),
+    check(
+      "sync_attempts_outcome_check",
+      sql`outcome IN ('accepted','refused','not_reached','unknown','not_made') AND (outcome IS NULL) = (finished_at IS NULL) AND (outcome IS NOT NULL OR (error_code IS NULL AND external_id IS NULL))`,
+    ),
+    check(
+      "sync_attempts_late_check",
+      sql`late_outcome IN ('accepted','refused','not_reached','unknown') AND (late_outcome IS NULL) = (late_at IS NULL) AND (late_outcome IS NOT NULL OR late_external_id IS NULL)`,
+    ),
+    check(
+      "sync_attempts_settled_check",
+      sql`settled_as IN ('attempt','unchanged','current','nothing','another') AND (settled_as IS NULL) = (settled_by IS NULL) AND (settled_as IS NULL) = (settled_at IS NULL)`,
+    ),
+    check("sync_attempts_error_code_check", code(sql`error_code`)),
+    check("sync_attempts_external_id_check", code(sql`external_id`)),
+    check("sync_attempts_late_external_id_check", code(sql`late_external_id`)),
+  ],
+);
+
+/** T6-5: a person's request to send. */
+export const sendRequests = accountingSchema.table(
+  "send_requests",
+  {
+    requestId: uuid("request_id").notNull(),
+    companyId: companyId(),
+    provider: text("provider").notNull(),
+    requestedBy: uuid("requested_by").notNull(),
+    scope: text("scope").notNull(),
+    cutoff: stamped("cutoff"),
+    recordCount: integer("record_count").notNull(),
+    createdAt: stamped("created_at"),
+    endedAt: at("ended_at"),
+    endedHow: text("ended_how"),
+  },
+  (table) => [
+    primaryKey({ name: "send_requests_pkey", columns: [table.companyId, table.requestId] }),
+    check("send_requests_provider_check", sql`provider IN ${providerList}`),
+    check("send_requests_scope_check", sql`scope IN ('all','records')`),
+    check("send_requests_record_count_check", sql`record_count >= 0 AND (scope <> 'records' OR record_count BETWEEN 1 AND 200)`),
+    check(
+      "send_requests_ended_check",
+      sql`ended_how IN ('lapsed','withdrawn','provider_off') AND (ended_at IS NULL) = (ended_how IS NULL)`,
+    ),
+  ],
+);
+
+/** T6-6: where the sweep is. A cursor is the sort key of the last row taken; null when a pass has ended. */
+export const sweepState = accountingSchema.table(
+  "sweep_state",
+  {
+    companyId: companyId(),
+    recordWatermark: at("record_watermark").notNull(),
+    recordCursorAt: at("record_cursor_at"),
+    recordCursorId: uuid("record_cursor_id"),
+    correctionWatermark: at("correction_watermark").notNull(),
+    correctionCursorAt: at("correction_cursor_at"),
+    correctionCursorId: uuid("correction_cursor_id"),
+    // The pass that goes round every expense entry.
+    fullCursorAt: at("full_cursor_at"),
+    fullCursorId: uuid("full_cursor_id"),
+  },
+  (table) => [
+    primaryKey({ name: "sweep_state_pkey", columns: [table.companyId] }),
+    check(
+      "sweep_state_cursor_check",
+      sql`(record_cursor_at IS NULL) = (record_cursor_id IS NULL) AND (correction_cursor_at IS NULL) = (correction_cursor_id IS NULL) AND (full_cursor_at IS NULL) = (full_cursor_id IS NULL)`,
+    ),
+  ],
+);
