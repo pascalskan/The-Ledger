@@ -29,6 +29,8 @@ const logger = createLogger({ service: "worker", level: "fatal", destination: { 
 /** What the task does for this file's companies; others in the database are left alone. */
 let body: (job: WorkerTaskJob) => Promise<void> = async () => undefined;
 const delivered: string[] = [];
+/** What a delivery waits for before it finishes. */
+let subscriberHold: (() => Promise<void>) | undefined;
 
 const module_: ModuleRegistration = {
   name: "probe",
@@ -39,7 +41,10 @@ const module_: ModuleRegistration = {
       name: "probe.listener",
       eventTypes: ["TaskProbed"],
       tenantStatusPolicy: "any",
-      handle: async (event) => void delivered.push(event.eventId),
+      handle: async (event) => {
+        await subscriberHold?.();
+        delivered.push(event.eventId);
+      },
     },
   ],
   workerTasks: () => [
@@ -53,10 +58,10 @@ const module_: ModuleRegistration = {
   ],
 };
 
-async function start(extra: { taskStopTimeoutMs?: number } = {}): Promise<RunningWorker> {
+async function start(extra: { taskStopTimeoutMs?: number; startLoop?: boolean } = {}): Promise<RunningWorker> {
   const worker = await startWorker({
     modules: [module_, stubTenantModule()],
-    env: { NODE_ENV: "development", LEDGER_WORKER_DATABASE_URL: process.env.LEDGER_WORKER_DATABASE_URL_TEST ?? workerUrl(), APP_ORIGIN: "http://localhost:5000" },
+    env: { NODE_ENV: "development", LEDGER_WORKER_DATABASE_URL: process.env.LEDGER_WORKER_DATABASE_URL_TEST ?? workerUrl(), APP_ORIGIN: "http://localhost:5000", OUTBOX_POLL_INTERVAL_MS: "20" },
     loadOptions: { appDir: os.tmpdir() },
     exit: vi.fn(),
     logger,
@@ -111,6 +116,52 @@ afterAll(async () => {
 });
 
 describe("periodic tasks on the database", { timeout: 60_000 }, () => {
+  it("starts the task loop with the worker: a task runs with nobody stepping it", async () => {
+    let ran = false;
+    body = async (job) => void (ran ||= job.companyId === first);
+    const worker = await start({ startLoop: true });
+    try {
+      await expect.poll(() => ran, { timeout: 20_000 }).toBe(true);
+    } finally {
+      await worker.stop();
+    }
+  });
+
+  it("raises the task's stop signal while the outbox is still finishing its event", async () => {
+    await clearOutbox(pools);
+    let releaseSubscriber!: () => void;
+    let releaseTask!: () => void;
+    const heldSubscriber = new Promise<void>((done) => (releaseSubscriber = done));
+    const heldTask = new Promise<void>((done) => (releaseTask = done));
+    let delivering = false;
+    subscriberHold = async () => {
+      delivering = true;
+      await heldSubscriber;
+    };
+    let signal: AbortSignal | undefined;
+    body = async (job) => {
+      if (job.companyId !== first) return;
+      await job.runInTransaction(job.context, async (uow) => {
+        await uow.events.record({ eventType: "TaskProbed", sourceObjectType: "company", sourceObjectId: job.companyId, payload: {} });
+      });
+      signal = job.stopSignal;
+      await heldTask;
+    };
+    const worker = await start({ startLoop: true });
+    let stopping: Promise<void> | undefined;
+    try {
+      await expect.poll(() => delivering && signal !== undefined, { timeout: 20_000 }).toBe(true);
+      expect(signal!.aborted).toBe(false);
+      stopping = worker.stop();
+      await expect.poll(() => signal!.aborted).toBe(true);
+    } finally {
+      releaseSubscriber();
+      releaseTask();
+      await (stopping ?? worker.stop());
+      subscriberHold = undefined;
+    }
+  });
+
   it("runs outside a transaction; its units are the company's, with a 5 s lock timeout, and audit as the system", async () => {
     const worker = await start();
     const seen: unknown[] = [];
