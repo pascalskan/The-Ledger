@@ -54,11 +54,13 @@ async function world() {
   const live = await w.job(c, { title: "Live", scheduledDate: on(2), description: hidden.description });
   const draft = await w.job(c, { title: "Draft", siteId: second, scheduledDate: on(3) });
   for (const workerId of [c.worker.userId, c.worker2.userId]) await w.assign(c.ceo, live, workerId);
-  await w.force(done, "scheduled", "active", "pending_closure", "closed");
+  await w.force(done, "scheduled", "active", "pending_closure");
+  // A closed job takes no later change, so the notes are written by the statement that closes it.
+  await h.owner(
+    "UPDATE operational.jobs SET status = 'closed', closed_at = now(), closed_by = assigned_pm_id, closure_notes = $2 WHERE job_id = $1",
+    [done, hidden.notes],
+  );
   await w.force(live, "scheduled", "active");
-  await h.owner("UPDATE operational.jobs SET closure_notes = $2 WHERE job_id = $1 AND status = 'active'", [
-    done, hidden.notes,
-  ]);
 
   const otherClient = uuid();
   await h.owner("INSERT INTO operational.clients (company_id, client_id, name, created_by) VALUES ($1, $2, 'Other', $3)", [
@@ -101,14 +103,19 @@ describe("the portal's reads", () => {
         );
       }
     }
+    // The colleague is also on another job of the client, and their open shift is there, not on this one.
+    const elsewhere = await w.job(s, { title: "Elsewhere", scheduledDate: on(4) });
+    await w.assign(s.ceo, elsewhere, s.worker2.userId);
+    await w.force(elsewhere, "scheduled", "active");
     await openShift(s, s.live, s.worker.userId);
-    // The other client's job has its own open shift, of the same worker's colleague: not ours.
+    await openShift(s, elsewhere, s.worker2.userId);
     const read = await inUnit(s.ceo, async (uow) => ({
       client: await getClientSummary(uow, s.clientId),
       sites: await listClientSites(uow, { clientId: s.clientId, siteIds: [s.siteId], statuses: ALL_SITES }, FIRST),
       refs: await listClientSiteRefs(uow, s.clientId, "all"),
       job: await getClientJob(uow, jobsOf(s), s.live),
       crew: await listClientJobCrew(uow, s.clientId, [s.live, s.done, s.otherJob]),
+      all: await listClientJobs(uow, jobsOf(s), FIRST),
       milestones: await listClientJobMilestones(uow, s.clientId, s.live),
       deliverables: await listClientJobDeliverables(uow, s.clientId, s.live),
     }));
@@ -136,6 +143,22 @@ describe("the portal's reads", () => {
     ]);
     expect(read.milestones).toStrictEqual([{ title: "First fix", status: "upcoming", targetDate: null, completedDate: null }]);
     expect(read.deliverables).toStrictEqual([{ title: "Certificate", status: "pending", issuedDate: null }]);
+    expect((await inUnit(s.ceo, (uow) => listClientJobCrew(uow, s.clientId, [elsewhere]))).map((m) => m.onSite)).toEqual([true]);
+    const [stored] = await h.owner<{ closure_notes: string }>("SELECT closure_notes FROM operational.jobs WHERE job_id = $1", [s.done]);
+    expect(stored!.closure_notes).toBe(s.hidden.notes);
+    // Items of this job, which are there, asked for under another client and from another company.
+    const stranger = await w.company();
+    for (const [who, clientId] of [[s.ceo, s.otherClient], [stranger.ceo, s.clientId]] as const) {
+      await inUnit(who, async (uow) => {
+        expect(await listClientJobMilestones(uow, clientId, s.live)).toEqual([]);
+        expect(await listClientJobDeliverables(uow, clientId, s.live)).toEqual([]);
+        expect(await listClientJobCrew(uow, clientId, [s.live])).toEqual([]);
+      });
+    }
+    await h.owner("UPDATE operational.clients SET status = 'inactive' WHERE client_id = $1", [s.clientId]);
+    expect(await inUnit(s.ceo, (uow) => getClientSummary(uow, s.clientId))).toStrictEqual({
+      clientId: s.clientId, name: "Acme", status: "inactive", switchOffs: 1,
+    });
     const sent = JSON.stringify(read);
     for (const text of [...Object.values(s.hidden), "7391.17", "employee"]) expect(sent).not.toContain(text);
 
