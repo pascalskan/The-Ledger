@@ -148,6 +148,17 @@ describe('G6-40 (g) the provider or the request goes mid-way', () => {
     expect(await ended(c)).toEqual(['provider_off']);
   });
 
+  it('G6-40: replaced between claim and call: `not_made`; the row moves to the new one and is sent to neither', async () => {
+    const c = await s.company();
+    await s.ask(c);
+    await s.commandBetweenClaimAndCall(c, providerOff(c));
+    await s.rows(`INSERT INTO accounting.providers (company_id, provider, enabled, changed_by, changed_at) VALUES ($1, 'xero', true, $2, now())`, [c.id, c.w.ceo.userId]);
+    expect((await s.post('/providers/xero/default', c.t.c1)).status).toBe(200);
+    await s.a.send();
+    expect((await s.row(c)).provider).toBe('xero');
+    await notMade(c);
+  });
+
   it('G6-40: the request withdrawn between claim and call: `not_made`', async () => {
     const c = await s.company();
     const request = await s.ask(c);
