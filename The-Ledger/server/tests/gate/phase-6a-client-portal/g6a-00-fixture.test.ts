@@ -1,7 +1,7 @@
 /** A smoke test of the §9 fixture (`support/phase6a/fixture.ts`); not a spec row. It works, and it can fail. */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
-import { JOB_STATUSES, mayNotSee, seedPortalFixture, type Fixture } from '../../support/phase6a/fixture.ts';
+import { JOB_STATUSES, VISIBLE_STATUSES, mayNotSee, seedPortalFixture, type Fixture } from '../../support/phase6a/fixture.ts';
 
 let h: Harness;
 let f: Fixture;
@@ -28,7 +28,9 @@ const stored = async (companyId: string): Promise<string> =>
        (SELECT string_agg(w::text, ' ') FROM operational.worker_profiles w WHERE company_id = $1),
        (SELECT string_agg(r::text, ' ') FROM operational.worker_rates r WHERE company_id = $1),
        (SELECT string_agg(concat_ws(' ', u.display_name, a.email, u.user_id), ' ')
-          FROM identity.users u JOIN identity.sign_in_addresses a USING (company_id, user_id) WHERE u.company_id = $1)) AS text`,
+          FROM identity.users u JOIN identity.sign_in_addresses a USING (company_id, user_id) WHERE u.company_id = $1),
+       (SELECT string_agg(concat_ws(' ', c.name, f.contact_email, f.contact_phone), ' ')
+          FROM tenant.companies c JOIN tenant.configurations f USING (company_id) WHERE c.company_id = $1)) AS text`,
     [companyId],
   )).rows[0]!.text;
 
@@ -49,7 +51,7 @@ describe('§9 fixture', () => {
     const text = { x: await stored(f.x.companyId), other: await stored(f.other.companyId) };
     for (const [c, where] of [[f.x, text.x], [f.y, text.x], [f.other, text.other]] as const) {
       expect(c.never.length).toBeGreaterThan(20);
-      expect([...c.never, ...c.shown].map((m, i) => (where.includes(m) ? -1 : i)).filter((i) => i >= 0)).toEqual([]);
+      expect([...c.never, ...c.shown, ...c.ids, ...Object.values(c.company)].map((m, i) => (where.includes(m) ? -1 : i)).filter((i) => i >= 0)).toEqual([]);
       expect(c.never.filter((m) => c.shown.includes(m))).toEqual([]);
     }
     const shared = new Set([...f.x.never].filter((m) => f.y.never.includes(m)));
@@ -58,5 +60,19 @@ describe('§9 fixture', () => {
     expect(mayNotSee(f, 'x')).toEqual(expect.arrayContaining([...f.x.never, ...f.y.shown, ...f.other.shown]));
     expect(mayNotSee(f, 'x').filter((m) => f.x.shown.includes(m))).toEqual([]);
     expect(f.sharedAddress).toBe(f.users.pm2.email);
+  });
+
+  it('G6a-00: what X may not see holds Y, the other company and X\'s own draft and cancelled jobs, and nothing X is shown', () => {
+    const forbidden = mayNotSee(f, 'x');
+    const itemsOfY = f.y.jobs.active.items;
+    expect(itemsOfY).toHaveLength(2);
+    expect(forbidden).toEqual(expect.arrayContaining([
+      ...itemsOfY.flatMap((i) => [i.id, i.title]),
+      ...f.y.sites.map((s) => s.street),
+      f.x.jobs.draft.title, f.x.jobs.draft.jobId, f.x.jobs.cancelled.title, f.x.jobs.cancelled.jobId,
+      ...Object.values(f.other.company),
+    ]));
+    const own = [...VISIBLE_STATUSES.map((s) => f.x.jobs[s].title), ...f.x.jobs.active.items.map((i) => i.title), ...f.x.sites.map((s) => s.street), f.x.archived.street, ...Object.values(f.x.company)];
+    expect(own.filter((m) => forbidden.includes(m))).toEqual([]);
   });
 });

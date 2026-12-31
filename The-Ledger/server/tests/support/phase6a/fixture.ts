@@ -23,6 +23,14 @@ export const VISIBLE_STATUSES: readonly JobStatus[] = ['scheduled', 'active', 'p
 export interface FixtureSite {
   readonly siteId: string;
   readonly name: string;
+  readonly street: string;
+}
+
+/** What `tenant` shows a portal user about their company (§4.4): to that company's clients, and to nobody else's. */
+export interface FixtureCompany {
+  readonly name: string;
+  readonly contactEmail: string;
+  readonly contactPhone: string;
 }
 
 export interface FixtureClient {
@@ -31,12 +39,18 @@ export interface FixtureClient {
   readonly name: string;
   readonly sites: readonly [FixtureSite, FixtureSite];
   /** One job of each status, spread over the two sites. */
-  readonly jobs: Readonly<Record<JobStatus, { readonly jobId: string; readonly siteId: string; readonly title: string }>>;
+  readonly jobs: Readonly<Record<JobStatus, {
+    readonly jobId: string;
+    readonly siteId: string;
+    readonly title: string;
+    readonly items: ReadonlyArray<{ readonly id: string; readonly title: string }>;
+  }>>;
+  readonly company: FixtureCompany;
   /** Ids of this client's rows (client, sites, jobs, items). */
   readonly ids: readonly string[];
-  /** What the client itself may be shown (§4.4): names, titles. Nobody else may see them. */
+  /** What the client itself may be shown (§4.4): names, streets, titles. No other client may see them. */
   readonly shown: readonly string[];
-  /** What no portal answer may hold, its own client's included. */
+  /** What no portal answer may hold, its own client's included: draft and cancelled jobs among it. */
   readonly never: readonly string[];
 }
 
@@ -82,6 +96,7 @@ interface Staff {
 async function seedSiteOf(h: Harness, s: Staff, clientId: string, tag: string, never: string[], coordinate: number): Promise<FixtureSite> {
   const siteId = randomUUID();
   const name = marker(`${tag}-site`);
+  const street = marker(`${tag}-street`);
   const accessNotes = secret(`${tag}-access`);
   // Seven decimals: no timestamp or amount of an answer can hold them by chance.
   const latitude = (coordinate + 0.0000907).toFixed(7);
@@ -91,7 +106,7 @@ async function seedSiteOf(h: Harness, s: Staff, clientId: string, tag: string, n
     `INSERT INTO operational.sites (company_id, site_id, client_id, name, address_street, address_city, address_postcode, address_country,
                                     site_type, assigned_pm_id, access_notes, latitude, longitude, created_by)
      VALUES ($1, $2, $3, $4, $5, 'Gateford', 'GA1 1TE', 'GB', 'office', $6, $7, $8, $9, $10)`,
-    [s.companyId, siteId, clientId, name, `${tag} Gate Street`, s.pm.userId, accessNotes, latitude, longitude, s.ceo.userId],
+    [s.companyId, siteId, clientId, name, street, s.pm.userId, accessNotes, latitude, longitude, s.ceo.userId],
   );
   await h.ownerQuery(
     `INSERT INTO operational.site_contacts (company_id, contact_id, site_id, kind, name, role, phone, email, created_by)
@@ -99,7 +114,7 @@ async function seedSiteOf(h: Harness, s: Staff, clientId: string, tag: string, n
     [s.companyId, randomUUID(), siteId, contact.name, contact.role, contact.phone, contact.email, s.ceo.userId],
   );
   never.push(accessNotes, contact.name, contact.role, contact.phone, contact.email, latitude, longitude);
-  return { siteId, name };
+  return { siteId, name, street };
 }
 
 /** A job inserted `draft` with a description of its own, then moved one allowed step at a time to `status`. */
@@ -112,7 +127,8 @@ async function seedJobOf(
   tag: string,
   dayOffset: number,
   never: string[],
-): Promise<{ jobId: string; siteId: string; title: string }> {
+): Promise<{ jobId: string; siteId: string; title: string; items: Array<{ id: string; title: string }> }> {
+  const items: Array<{ id: string; title: string }> = [];
   const jobId = randomUUID();
   const title = marker(`${tag}-job`);
   const description = secret(`${tag}-desc`);
@@ -128,7 +144,9 @@ async function seedJobOf(
   if (status === 'active') {
     for (const list of [MILESTONES, DELIVERABLES]) {
       const itemDescription = secret(`${tag}-item`);
-      await seedItem(h, list, s.companyId, jobId, s.ceo.userId, { title: marker(`${tag}-title`), description: itemDescription });
+      const itemTitle = marker(`${tag}-title`);
+      const id = await seedItem(h, list, s.companyId, jobId, s.ceo.userId, { title: itemTitle, description: itemDescription });
+      items.push({ id, title: itemTitle });
       never.push(itemDescription);
     }
   }
@@ -153,10 +171,10 @@ async function seedJobOf(
   } else if (status !== 'draft') {
     await walkJob(h, s.companyId, jobId, status, s.ceo.userId);
   }
-  return { jobId, siteId, title };
+  return { jobId, siteId, title, items };
 }
 
-async function seedClientOf(h: Harness, s: Staff, tag: string, coordinate: number): Promise<FixtureClient> {
+async function seedClientOf(h: Harness, s: Staff, company: FixtureCompany, tag: string, coordinate: number): Promise<FixtureClient> {
   const clientId = randomUUID();
   const name = marker(`${tag}-client`);
   const commercial = { email: mail(`${tag}-bill-mail`), phone: phone(), billing: secret(`${tag}-billing`) };
@@ -170,18 +188,24 @@ async function seedClientOf(h: Harness, s: Staff, tag: string, coordinate: numbe
     await seedSiteOf(h, s, clientId, `${tag}-1`, never, coordinate + 0.111),
     await seedSiteOf(h, s, clientId, `${tag}-2`, never, coordinate + 0.222),
   ] as const;
-  const jobs = {} as Record<JobStatus, { jobId: string; siteId: string; title: string }>;
+  const jobs = {} as Record<JobStatus, Awaited<ReturnType<typeof seedJobOf>>>;
   for (const [i, status] of JOB_STATUSES.entries()) {
     jobs[status] = await seedJobOf(h, s, clientId, sites[i % 2]!.siteId, status, `${tag}-${status.replace('_', '-')}`, 10 + 3 * (i + Math.round(coordinate)), never);
   }
+  const all = Object.values(jobs);
+  const visible = VISIBLE_STATUSES.map((status) => jobs[status]);
+  const unseen = [jobs.draft, jobs.cancelled];
+  const items = all.flatMap((j) => j.items);
+  never.push(...unseen.flatMap((j) => [j.title, j.jobId]));
   return {
     companyId: s.companyId,
+    company,
     clientId,
     name,
     sites,
     jobs,
-    ids: [clientId, ...sites.map((x) => x.siteId), ...Object.values(jobs).map((j) => j.jobId)],
-    shown: [name, ...sites.map((x) => x.name), ...Object.values(jobs).map((j) => j.title)],
+    ids: [clientId, ...sites.map((x) => x.siteId), ...all.map((j) => j.jobId), ...items.map((i) => i.id)],
+    shown: [name, ...sites.flatMap((x) => [x.name, x.street]), ...visible.map((j) => j.title), ...items.map((i) => i.title)],
     never,
   };
 }
@@ -204,12 +228,22 @@ async function staffOf(h: Harness, tag: string): Promise<{ users: OperationalUse
   return { users, staff: { companyId: users.companyId, ceo: users.ceo, pm: users.pm1, crew }, hidden: [displayName, address, label, rate, crew.userId] };
 }
 
+async function companyOf(h: Harness, companyId: string, tag: string): Promise<FixtureCompany> {
+  // A company's name cannot be changed; `freshCompany` gave each one of its own.
+  const { name } = (await h.ownerQuery<{ name: string }>('SELECT name FROM tenant.companies WHERE company_id = $1', [companyId])).rows[0]!;
+  const company = { name, contactEmail: mail(`${tag}-co-mail`), contactPhone: phone() };
+  await h.ownerQuery('UPDATE tenant.configurations SET contact_email = $2, contact_phone = $3 WHERE company_id = $1', [companyId, company.contactEmail, company.contactPhone]);
+  return company;
+}
+
 export async function seedPortalFixture(h: Harness): Promise<Fixture> {
   const a = await staffOf(h, 'a');
   const b = await staffOf(h, 'b');
-  const x = await seedClientOf(h, a.staff, 'x', 11);
-  const y = await seedClientOf(h, a.staff, 'y', 22);
-  const other = await seedClientOf(h, b.staff, 'other', 33);
+  const companyA = await companyOf(h, a.staff.companyId, 'a');
+  const companyB = await companyOf(h, b.staff.companyId, 'b');
+  const x = await seedClientOf(h, a.staff, companyA, 'x', 11);
+  const y = await seedClientOf(h, a.staff, companyA, 'y', 22);
+  const other = await seedClientOf(h, b.staff, companyB, 'other', 33);
 
   // X's archived site, with a closed job made before the site was archived.
   const never: string[] = [];
@@ -227,7 +261,7 @@ export async function seedPortalFixture(h: Harness): Promise<Fixture> {
       ...x,
       archived: { ...archived, jobId: job.jobId },
       ids: [...x.ids, archived.siteId, job.jobId],
-      shown: [...x.shown, archived.name, job.title],
+      shown: [...x.shown, archived.name, archived.street, job.title],
       never: [...x.never, ...never, ...a.hidden],
     },
     y: { ...y, never: [...y.never, ...a.hidden] },
@@ -236,8 +270,12 @@ export async function seedPortalFixture(h: Harness): Promise<Fixture> {
   };
 }
 
-/** Every string no answer to `client`'s portal user may hold: its own hidden columns, and all of everyone else's. */
+/** Every string no answer to `client`'s portal user may hold: its own hidden ones, all of every other client's, and another company's. */
 export function mayNotSee(f: Fixture, client: 'x' | 'y' | 'other'): string[] {
   const all = { x: f.x, y: f.y, other: f.other };
-  return Object.entries(all).flatMap(([key, c]) => (key === client ? [...c.never] : [...c.never, ...c.shown, ...c.ids]));
+  return Object.entries(all).flatMap(([key, c]) => {
+    if (key === client) return [...c.never];
+    const company = c.companyId === all[client].companyId ? [] : [c.companyId, ...Object.values(c.company)];
+    return [...c.never, ...c.shown, ...c.ids, ...company];
+  });
 }
