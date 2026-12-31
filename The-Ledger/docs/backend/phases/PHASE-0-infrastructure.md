@@ -81,6 +81,7 @@ Source of every row: the merge-log entries named above. "Code" cites the file th
 | 34 | **A full connection pool is `503 SERVICE_BUSY`.** Every connection in use for the 5 seconds a unit waits for one: that unit ran nothing. Also when it happens in the tenant-status or authority lookup, where the request is still refused. A database that cannot be reached stays `500`, except while every connection is still held by work that waits for its answer: the pool cannot tell the two apart | Phase 4, G2-203's `500` under load; the PM's ruling, to be reported to the owner with Phase 4 | §4.11, §5 (PS-07), §6.3 | platform-pool-busy |
 | 35 | **D-55:** an access token whose `iat` is at most 5 seconds ahead of the server's clock is accepted, platform and portal alike; `maxTokenAge` is gone; the expiry stays exact | A small step back of the clock refused a person who had just signed in | §4.3, G0-32 | D-55 |
 | 36 | **D-57:** the e-mail transport is Resend, over `fetch`, configured by `RESEND_API_KEY` and `EMAIL_FROM`; the link messages have a subject and a text | The owner chose the service; nothing could be sent | §4.6, §4.11.3 | D-57 |
+| 37 | **D-59:** the client portal’s platform amendments (Phase 6a §4.1): the `portal_auth` capability for `portal` only; `sid` in portal tokens; the optional `platform.portalAuthority` port and its check on every portal request; the portal refresh cookie; the origin rule under `/auth` on both surfaces, and no public portal route elsewhere; the e-mail kinds `portal_invitation` and `portal_reset`, each module sending only its own; the portal’s share of the password queue; a request limit per portal account, with `429 RATE_LIMITED` | Client sign-in needs them | §4.3, §4.11.1, §4.11.3 to §4.11.5, PS-11, §6.3 | D-59 |
 
 ---
 
@@ -785,7 +786,7 @@ Source: BACKEND_AUTH_ARCHITECTURE.md, Access Token Claims, Portal Token Claims, 
 | `email` | string | — |
 | `iat`, `exp` | set by `jose` | set by `jose` |
 
-The platform token also gains a session id claim, `sid`. *(v0.8, Phase 2: §4.11.1.)*
+The platform token also gains a session id claim, `sid`. *(v0.8, Phase 2: §4.11.1.)* So does the portal token, which is refused without it. *(D-59, Phase 6a.)*
 
 The algorithms follow the two sources as written: D-14 gives ES256 keys to the platform token and "a separate key" to the portal token, and the environment variable list names that key `PORTAL_JWT_SECRET`, a shared secret. The owner approved HS256 with `PORTAL_JWT_SECRET` for the portal token (OQ-02).
 
@@ -1354,7 +1355,7 @@ Source: `PHASE-2-identity.md` §1.5, §4, §5, §6 (its additions PA2-01 to PA2-
 
 #### 4.11.1 The `sid` claim
 
-The platform access token carries `sid`, the session's id (a UUID). The portal token is unchanged. The claims schema of §4.3 is not strict, so today an unknown claim is **silently dropped**, and the signer writes only the claims it names: both must add `sid`. At commit P2 it is optional in the schema and the signer. From P5 it is required, and a token without it is `401 UNAUTHENTICATED`.
+The platform access token carries `sid`, the session's id (a UUID). The portal token carries it too and is refused without it (D-59). The claims schema of §4.3 is not strict, so today an unknown claim is **silently dropped**, and the signer writes only the claims it names: both must add `sid`. At commit P2 it is optional in the schema and the signer. From P5 it is required, and a token without it is `401 UNAUTHENTICATED`.
 
 #### 4.11.2 `APP_ORIGIN`
 
@@ -1371,7 +1372,7 @@ Every existing full-mode environment stops at start-up until it is set: the Repl
 
 #### 4.11.3 Capabilities
 
-A registration may declare `capabilities: ('auth' | 'email')[]`. The platform holds the list of module names allowed each; both lists are `identity` only. A module outside the list that declares one is a `RegistryError` at start-up. A member is set on `ModuleDeps` only for a module that declared it, and no other module sees one.
+A registration may declare `capabilities: ('auth' | 'email' | 'portal_auth')[]`. The platform holds the list of module names allowed each: `auth` is `identity` only, `portal_auth` is `portal` only, and `email` is `identity` and `portal` (D-59). A module outside the list that declares one is a `RegistryError` at start-up. A member is set on `ModuleDeps` only for a module that declared it, and no other module sees one.
 
 `buildRegistries` today receives no keys, origin or e-mail transport, and the gate harness calls it directly. It takes them as **optional** inputs; a required one that is missing stops start-up with one `FATAL` line. A script runtime checks the declaration (the scripts open `identityModule`) and builds **no** member.
 
@@ -1381,6 +1382,7 @@ A registration may declare `capabilities: ('auth' | 'email')[]`. The platform ho
 |---|---|---|---|
 | Token keys (`auth`) | required if declared | not needed | not needed |
 | Two-factor keys (`auth`) | required if declared | not needed | not needed |
+| Portal token key (`portal_auth`) | required if declared | not needed | not needed |
 | Origin and transport (`email`) | required if declared | required if declared | not needed |
 | Origin for a route's `origin` | required if declared | not needed | not needed |
 
@@ -1389,9 +1391,12 @@ Two checks run in all three, because they read only the registration: the allowl
 | | API | Worker | Script |
 |---|---|---|---|
 | `deps.auth` | built | absent | absent |
+| `deps.portalAuth` | built | absent | absent |
 | `deps.email` | built | built | absent |
 
 **`deps.auth`** does seven things and nothing else: (a) runs a unit with no company; (b) creates a context for a company id, as a system actor; (c) creates a context for a user whose password or token the module has just verified; (d) signs a platform access token; (e) encrypts and decrypts two-factor secrets (§4.11.8), without ever giving the module the key; (f) `runForSend`, below; (g) `passwords`, below (commit P3d). A context from (b) or (c) is genuine but is **not** a script-runtime context (`isScriptRuntimeContext` is false), and dies as §4.1 requires.
+
+**`deps.portalAuth`** (D-59) is the portal's own, and holds nothing of the staff's: it runs a unit with no company; creates a system context for a company (component `platform.portalAuth`); creates a `portal_user` context for a verified portal account; signs a portal access token; and gives `passwords`, the queue of (g) limited to **5 places** for the portal, waiting or working, held as long as the turn is (above that, `SERVICE_BUSY`). No member of it signs a platform token, makes a staff user's context or opens a two-factor secret, and `deps.auth` has none that does the portal's. Its contexts end as (b) and (c) do.
 
 **When those contexts end.** (b) and (c) take the request. They copy its `requestId`, which the audit entries of sign-in, sign-out, password set and token reuse need, and the context expires when the response finishes or closes, as PS-10's does. The system context of PS-10's `check` (§4.11.5) expires when its unit closes. A platform test beside the source proves each (P3a and P5).
 
@@ -1404,7 +1409,7 @@ Two checks run in all three, because they read only the registration: the allowl
 - before `COMMIT`, one statement checks that it is the same transaction and the same role, and that `app.company_id` is unset (`NULL` or `''`);
 - a `COMMIT` that reports `ROLLBACK`, and the `25P02` of that check, are errors. Without this, a failed attempt count that the module catches ends in a silent rollback and a password guess goes uncounted.
 
-**`deps.email`** is `isConfigured(): boolean` and `send({ kind: 'invitation' | 'reset' | 'two_factor', to, token }): Promise<void>`. It is not a port. Inside the platform it is a link builder over a **transport**, `send({ kind, to, link })`, which the entry points and tests can inject. The link is `<APP_ORIGIN>/set-password#token=<token>`, or `<APP_ORIGIN>/two-factor#token=<token>` for `two_factor`, built from configuration and never from a request. `send` gives up after **30 seconds**. **Every failure leaves it as one fixed error, `EmailDeliveryError`, "E-mail delivery failed"**: a transport's throw, rejection or timeout, and a failure to build the link. It has no `cause` and copies no `name`, `code`, message or property, because a generic error's message reaches the log and `event_outbox.last_error`. A transport promise abandoned at the timeout has its later rejection caught. Nothing logs the address, the token or the link. **The provider is Resend (D-57).** It is switched on by `RESEND_API_KEY` and `EMAIL_FROM` (§4.6); without them, and on a database whose name ends in `_test`, the transport is the no-provider one and `isConfigured()` is false. **A database name ending in `_test` is reserved for tests:** a real installation must not be named so, because it would send nothing.
+**`deps.email`** is `isConfigured(): boolean` and `send({ kind: 'invitation' | 'reset' | 'two_factor' | 'portal_invitation' | 'portal_reset', to, token }): Promise<void>`. A module sends only its own kinds (Identity the first three and the sign-in code, the portal the last two); any other is refused and nothing is handed over (D-59). A portal link is `<APP_ORIGIN>/portal/set-password#token=<token>`. It is not a port. Inside the platform it is a link builder over a **transport**, `send({ kind, to, link })`, which the entry points and tests can inject. The link is `<APP_ORIGIN>/set-password#token=<token>`, or `<APP_ORIGIN>/two-factor#token=<token>` for `two_factor`, built from configuration and never from a request. `send` gives up after **30 seconds**. **Every failure leaves it as one fixed error, `EmailDeliveryError`, "E-mail delivery failed"**: a transport's throw, rejection or timeout, and a failure to build the link. It has no `cause` and copies no `name`, `code`, message or property, because a generic error's message reaches the log and `event_outbox.last_error`. A transport promise abandoned at the timeout has its later rejection caught. Nothing logs the address, the token or the link. **The provider is Resend (D-57).** It is switched on by `RESEND_API_KEY` and `EMAIL_FROM` (§4.6); without them, and on a database whose name ends in `_test`, the transport is the no-provider one and `isConfigured()` is false. **A database name ending in `_test` is reserved for tests:** a real installation must not be named so, because it would send nothing.
 
 **The Resend transport** (`server/platform/email/resend-transport.ts`) uses Node's `fetch`, no package: `POST https://api.resend.com/emails`, `Authorization: Bearer <key>`, JSON `from`, `to` (one address), `subject`, `text`; no HTML; redirects are an error. A recipient that is not one plain address, by the same rule as `EMAIL_FROM`'s, is refused before the transport is called. The address is a constant that no variable changes, and under Vitest a request to it is refused before it is made. It aborts its own request after 9 s for a code and 28 s for a link. **Refused:** 400, 401, 403, 404, 405, 422, 429, and a failure that is surely from before the request left (name not found, connection refused). **Unknown:** every other status, a time-out, a broken connection. A 2xx is a success, whatever its body. No idempotency key: each retry of a link carries a new token, and a code is sent once. A failed send writes one `WARN` line with a code of the platform's own, and the HTTP status where the service answered (a time-out or a failed connection has none) (`daily_limit`, `monthly_limit`, `rate_limit`, `quota`, `key_rejected`, `not_allowed`, `limit`, `rejected`, `service_error`, `timeout`, `unreachable`, `connection`, `test_run`), never a word of the service's answer.
 
@@ -1415,6 +1420,8 @@ Two checks run in all three, because they read only the registration: the allowl
 | `invitation` | Set your password for The Ledger | You have been invited to The Ledger. Open this link to set your password: | 72 hours | If you did not expect this, ignore this message. |
 | `reset` | Reset your password for The Ledger | Open this link to set a new password for The Ledger: | 1 hour | If you did not ask for this, ignore this message. Your password has not changed. |
 | `two_factor` | Set up two-step sign-in for The Ledger | Open this link to set up two-step sign-in for The Ledger: | 1 hour | If you did not expect this, do not open the link. Use Forgot password on the sign-in page. |
+| `portal_invitation` | Set your password for The Ledger client portal | You have been invited to The Ledger client portal. Open this link to set your password: | 72 hours | If you did not expect this, ignore this message. |
+| `portal_reset` | Reset your password for The Ledger client portal | Open this link to set a new password for The Ledger client portal: | 1 hour | If you did not ask for this, ignore this message. Your password has not changed. |
 
 The lifetimes are Phase 2's (§4.7); a change there changes these words.
 
@@ -1437,12 +1444,12 @@ A turn does **one** `compare` or `hash`. A second call, or one after the turn en
 - **The thread file** is a plain CommonJS file, `password-worker.cjs`, beside the module that starts it, found by `typeof __dirname === "string" ? __dirname : dirname(fileURLToPath(import.meta.url))`; `script/build.ts` gains a second esbuild entry, `dist/password-worker.cjs`, with `bcryptjs` bundled in. It requires `node:worker_threads` and `bcryptjs` and nothing else. `npm run check` does not type-check it, so it stays tiny and has its own test, which also reads its `require`s.
 - **Threads start with `env: {}`**, so no secret is copied into them, and their output is discarded. A password goes to a thread in the message and nowhere else: never a log line or an error. A thread answers a job id and a result, or that it failed, with no text.
 - **Failure.** A job has 10 seconds. A thread that hangs, errors or exits fails its job, is ended and is replaced (at most one attempt a second while that fails); one `WARN password_thread_failed` line, with no detail. The request answers `503`. **Only the boolean `true` for that job is a match.**
-- **Start-up.** The API starts the threads before it listens, when a registered module declares `auth`, and refuses to start (`FATAL`) if none starts or hashes. An idle thread is `unref`ed, a busy one `ref`ed. There is no shutdown hook: idle threads end with the process. Ending busy ones belongs to Phase 9's graceful shutdown. The worker process and scripts start none.
+- **Start-up.** The API starts the threads before it listens, when a registered module declares `auth` or `portal_auth`, and refuses to start (`FATAL`) if none starts or hashes. An idle thread is `unref`ed, a busy one `ref`ed. There is no shutdown hook: idle threads end with the process. Ending busy ones belongs to Phase 9's graceful shutdown. The worker process and scripts start none.
 - **Test seam.** `buildRegistries` takes an optional `passwordEngine`: `{ hash, compare, threads, hashMs }`, run in-process in place of the threads, with the same queue. The API entry point passes none. The platform engineer chooses how the pool is started; a test that gives no engine and starts nothing gets the threads at first use.
 
 #### 4.11.4 The cookie and `Origin` rules
 
-For public routes at or under `/api/v1/auth` (Phase 2 §6). Both rules are the platform's: `APP_ORIGIN` never reaches a module.
+For public routes at or under `/api/v1/auth` (Phase 2 §6) and `/portal/v1/auth` (Phase 6a). Both rules are the platform's: `APP_ORIGIN` never reaches a module.
 
 **`Origin` is declared on the route.** `PublicRoute` (§4.8) gains an optional field, `origin: 'required' | 'same_if_sent'`, which the platform enforces **before the handler runs and after the body parse** (which already precedes every public route). The value is compared exactly with `APP_ORIGIN`.
 
@@ -1450,11 +1457,11 @@ For public routes at or under `/api/v1/auth` (Phase 2 §6). Both rules are the p
 |---|---|---|---|
 | `required` | refused | refused | login, `login/code`, `login/code/resend`, `two-factor/setup`, `two-factor/setup/confirm`, refresh, logout |
 | `same_if_sent` | accepted | refused | the two password-reset routes |
-| not declared | no check | no check | none at or under `/api/v1/auth` |
+| not declared | no check | no check | none at or under `/api/v1/auth` or `/portal/v1/auth` |
 
-A refusal is `403 FORBIDDEN`; the handler never runs, so nothing is written or counted. **`buildRegistries` refuses (`RegistryError`) an `api` public route whose path is `/auth` or is under `/auth/` and declares no `origin`.** Like the inputs of §4.11.3, the origin is an optional input of `buildRegistries`: in the API, a route that declares the field without it stops start-up with one `FATAL` line (the table of §4.11.3). After the check comes the handler's shape and length validation.
+A refusal is `403 FORBIDDEN`; the handler never runs, so nothing is written or counted. **`buildRegistries` refuses (`RegistryError`) a public route on either surface whose path is `/auth` or is under `/auth/` and declares no `origin`** (D-59). It also refuses a public portal route anywhere else: it would have neither an account check nor an origin rule. Like the inputs of §4.11.3, the origin is an optional input of `buildRegistries`: in the API, a route that declares the field without it stops start-up with one `FATAL` line (the table of §4.11.3). After the check comes the handler's shape and length validation.
 
-**The refresh cookie is read, written and cleared by three platform functions**, exported from the platform index; the platform engineer names them. The name `ledger_refresh`, the attributes and the duplicate rule are inside them, so a module cannot vary them.
+**Each surface has its refresh cookie, read, written and cleared by three platform functions**, exported from the platform index; the platform engineer names them. The portal's (D-59) is `ledger_portal_refresh` with `Path=/portal/v1/auth/refresh`, otherwise as below; its functions are named `...PortalRefreshCookie`. The staff's: The name `ledger_refresh`, the attributes and the duplicate rule are inside them, so a module cannot vary them.
 
 - **Reading:** a request carrying **more than one** cookie of that name is treated as carrying none.
 - **Writing:** `HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth/refresh`, `Max-Age` to the token's expiry, **no** `Domain`. `Secure` is explicit (§6.2).
@@ -1481,9 +1488,11 @@ Defined by the platform (`registry/platform-ports.ts`, exported from the platfor
 4. A session version **lower** than the company's is `401 UNAUTHENTICATED` (a higher one is not: the cache may be behind).
 5. A role that differs from the token's is `401 TOKEN_EXPIRED`, so the client refreshes.
 
-Each `401` carries the `WWW-Authenticate` value of any refused token. On a refusal no user context is built and no handler runs. Portal requests get no such check (Phase 6a).
+Each `401` carries the `WWW-Authenticate` value of any refused token. On a refusal no user context is built and no handler runs.
 
-**The session id.** PS-10 also makes the checked `sid` available to the route handler, beside the user context (`deps.sessionIdOf(req)`, which throws on a public or portal route). The execution context does not carry it, and no module reads it from the token.
+**Portal requests (D-59).** The port `platform.portalAuthority`, implemented by the portal, has one method, `check(uow, accountId, sessionId)`, answering the account's `clientId` and the session's liveness and `lifecycle_version`, or `null` for no account. PS-11 calls it on every request as above (system context, component `platform.portalAuthority`, 2 seconds, no cache) and fails closed: no provider or a failed read is `500` (`503` for a full pool); another client than the token's, or a session that is unknown, not live or older than the company's version, is the same `401` as an ended staff session. The port is optional: **an API with portal routers and no provider does not start**. A request that passes then counts against its account's limit, held in the process: 60 in a minute, above that `429 RATE_LIMITED` with `Retry-After`. A refused request is not counted. An account already over its limit is answered `429` before the check is made, so that a looping client opens no unit on the pool it shares with staff.
+
+**The session id.** PS-10 also makes the checked `sid` available to the route handler, beside the user context (`deps.sessionIdOf(req)`, which throws on a public route; PS-11 gives the portal's the same way). The execution context does not carry it, and no module reads it from the token.
 
 **The company's version** comes from the status port, which gains `getStatusAndVersion(uow)`, answering `{ status, lifecycleVersion }` from one row, or `null` for no company. The API's status lookup and cache (PA-02) call it and keep both, so the check costs no further query; `CheckTenant` hands the version to PS-10. The worker's subscriber status policy keeps `getStatus`.
 
@@ -1715,7 +1724,7 @@ The error handler tests the rows in this order; the first match wins (`server/pl
 
 ### PS-11 — Portal-token middleware
 
-The same as PS-10, but for `/portal/v1` and using `verifyPortalToken`.
+The same as PS-10, but for `/portal/v1` and using `verifyPortalToken`, with the portal's authority check and request limit (§4.11.5) in place of the user's.
 - On success the actor is `{ kind: 'portal_user', portalAccountId: claims.sub, clientId: claims.client_id, role: 'client' }`.
 - A platform token on `/portal/v1`, or a portal token on `/api/v1`, fails verification and gets `401`, because the two token types use different algorithms, keys and audiences. This is part of roadmap Phase 6a's gate; the platform makes it true from Phase 0.
 
@@ -1982,13 +1991,14 @@ Every error response under `/api/` and `/portal/v1/` uses this envelope (BACKEND
 | `BUSINESS_RULE_VIOLATION` | 422 | A business rule refused the request (`BusinessRuleError`; modules use specific codes such as those in BACKEND_API_ARCHITECTURE.md, Error Codes) | modules |
 | `INTERNAL_ERROR` | 500 | Anything unexpected, including every platform programming and infrastructure error listed in §4.7 (a lock timeout is `SERVICE_BUSY`, below) | PS-07 |
 | `BACKEND_NOT_CONFIGURED` | 503 | Frontend-only mode (§4.6) | PS-04 |
+| `RATE_LIMITED` | 429 | A portal account over 60 requests in a minute, with `Retry-After` (D-59) | PS-11 |
 | `SERVICE_BUSY` | 503 | "The service is busy. Please try again." A lock wait reached the platform-set `lock_timeout` (`55P03`, on the error or in its cause chain), or every connection stayed in use for 5 seconds; nothing was written by that unit (Phase 1 §5.7). An earlier unit of the same request may have committed (a counted sign-in, a used code), so only a request that is safe to repeat is repeated by itself | PS-07 |
 
 A failed tenant-status lookup is `500 INTERNAL_ERROR` whatever its cause, except a full connection pool (row 34), even when its cause is a lock timeout (Phase 1 §5.6).
 
 Modules define their own codes as `AppError`s (for example `SUBMISSION_ALREADY_APPROVED`). Codes are `UPPER_SNAKE_CASE`. Messages are British English, written for the user, and contain no input values.
 
-Statuses 413, 415, 503 for `BACKEND_NOT_CONFIGURED`, and the codes `BAD_REQUEST` and `CLIENT_ERROR`, are not in BACKEND_API_ARCHITECTURE.md's status table; this specification adds them (§10.3). Status 429 (rate limiting) arrives in Phase 9.
+Statuses 413, 415, 503 for `BACKEND_NOT_CONFIGURED`, and the codes `BAD_REQUEST` and `CLIENT_ERROR`, are not in BACKEND_API_ARCHITECTURE.md's status table; this specification adds them (§10.3). Status 429 is, so far, the portal account's limit (D-59); other rate limiting arrives in Phase 9.
 
 ### 6.4 Validation
 

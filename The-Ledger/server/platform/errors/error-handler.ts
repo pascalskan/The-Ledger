@@ -8,6 +8,7 @@ import { sendErrorEnvelope } from "./error-envelope";
 import {
   ClientGoneError,
   PoolBusyError,
+  RateLimitedError,
   ServiceBusyError,
   TenantStatusLookupError,
   UserAuthorityCheckError,
@@ -26,7 +27,7 @@ interface Described {
   details: Record<string, unknown>;
   /** Log level for the error line; 4xx are DEBUG, 5xx are ERROR. */
   level: "debug" | "error";
-  /** Set for SERVICE_BUSY raised by the platform: the Retry-After header. */
+  /** Set for SERVICE_BUSY and RATE_LIMITED raised by the platform: the Retry-After header. */
   retryAfterSeconds?: number;
 }
 
@@ -68,7 +69,9 @@ function describe(error: unknown): Described {
       message: error.safeMessage,
       details: { ...(error.details ?? {}) },
       level: error.status >= 500 ? "error" : "debug",
-      ...(error instanceof ServiceBusyError ? { retryAfterSeconds: error.retryAfterSeconds } : {}),
+      ...(error instanceof ServiceBusyError || error instanceof RateLimitedError
+        ? { retryAfterSeconds: error.retryAfterSeconds }
+        : {}),
     };
   }
   if (error instanceof ZodError) {

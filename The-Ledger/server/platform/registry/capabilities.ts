@@ -1,13 +1,13 @@
 import type { Request } from "express";
-import type { PlatformTokenClaims } from "../auth/jwt";
+import type { PlatformTokenClaims, PortalTokenClaims } from "../auth/jwt";
 import type { ExecutionContext, PlatformRole } from "../context/execution-context";
 import type { DbTransaction } from "../db/unit-of-work";
 
-// PA2-01 and PA2-05, Phase 0 spec §4.11.3: the two members of ModuleDeps that only a module the
-// platform lists here may declare. It holds their types, the list of modules allowed each and the one
+// PA2-01, PA2-05 and PA6a-01, Phase 0 spec §4.11.3: the members of ModuleDeps that only a module
+// the platform lists here may declare. It holds their types, the list of modules allowed each and the one
 // error a failed send leaves as. The members are built by commits P3a and P3b.
 
-export type Capability = "auth" | "email";
+export type Capability = "auth" | "email" | "portal_auth";
 
 /** The message kinds each module may send: its own, and no other (PA6a-06). */
 export const EMAIL_KINDS: Readonly<Record<string, readonly EmailMessage["kind"][]>> = Object.freeze({
@@ -18,6 +18,8 @@ export const EMAIL_KINDS: Readonly<Record<string, readonly EmailMessage["kind"][
 export const CAPABILITY_MODULES: Readonly<Record<Capability, readonly string[]>> = Object.freeze({
   auth: Object.freeze(["identity"]),
   email: Object.freeze(Object.keys(EMAIL_KINDS)),
+  // Staff and portal never share one: `auth` is Identity's alone, this one the portal's alone.
+  portal_auth: Object.freeze(["portal"]),
 });
 
 /** A user whose password or token the module has just verified. */
@@ -55,6 +57,32 @@ export interface AuthCapability {
    */
   runForSend<T>(req: Request, user: VerifiedUser, work: (context: ExecutionContext) => Promise<T>): Promise<T>;
   /** Password hashing and comparing, in the platform's threads behind its queue. */
+  readonly passwords: Passwords;
+}
+
+/** A portal account whose password or token the module has just verified. */
+export interface VerifiedPortalAccount {
+  readonly companyId: string;
+  readonly accountId: string;
+  readonly clientId: string;
+}
+
+/** A portal access token's claims: it always names its session (PA6a-02). */
+export type PortalAccessTokenClaims = PortalTokenClaims;
+
+/**
+ * `deps.portalAuth`, the portal's own (PA6a-01). Nothing here signs a staff token, makes a staff
+ * user's context or opens a two-factor secret.
+ */
+export interface PortalAuthCapability {
+  /** A unit with no company, for the sign-in lookup and the portal's attempt counter. */
+  runWithoutCompany<T>(work: (tx: DbTransaction) => Promise<T>): Promise<T>;
+  /** A system actor's context for a company. It ends with the request's response. */
+  systemContext(req: Request, companyId: string): ExecutionContext;
+  /** The verified portal account's context. It ends with the request's response. */
+  accountContext(req: Request, account: VerifiedPortalAccount): ExecutionContext;
+  signPortalToken(claims: PortalAccessTokenClaims): Promise<string>;
+  /** Password hashing and comparing, in the portal's share of the platform's queue (PA6a-08). */
   readonly passwords: Passwords;
 }
 

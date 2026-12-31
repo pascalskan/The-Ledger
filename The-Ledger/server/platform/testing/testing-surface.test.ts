@@ -4,7 +4,13 @@ import os from "node:os";
 import path from "node:path";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
-import { stubTenantModule, TEST_SESSION_IDS, withoutStatusLookup } from "./stub-tenant-module";
+import {
+  stubTenantModule,
+  TEST_PORTAL_CLIENT_ID,
+  TEST_PORTAL_SESSION_ID,
+  TEST_SESSION_IDS,
+  withoutStatusLookup,
+} from "./stub-tenant-module";
 import {
   buildRegistries,
   createApiApp,
@@ -48,7 +54,7 @@ describe("the testing surface builds a full-mode app by itself", () => {
     const token = await signPlatformToken(claims, auth.platform);
     expect(await verifyPlatformToken(token, auth.platform)).toEqual(claims);
     const portal = await signPortalToken(
-      { sub: randomUUID(), company_id: claims.company_id, client_id: randomUUID(), role: "client" },
+      { sub: randomUUID(), company_id: claims.company_id, client_id: TEST_PORTAL_CLIENT_ID, role: "client", sid: TEST_PORTAL_SESSION_ID },
       auth.portal,
     );
 

@@ -6,7 +6,7 @@ import type { ExecutionContext } from "../context/execution-context";
 import type { RunInTransaction, UnitOfWork } from "../db/unit-of-work";
 import type { Subscriber } from "../events/subscriber-registry";
 import type { WorkerTask } from "../tasks/types";
-import type { AuthCapability, Capability, EmailCapability } from "./capabilities";
+import type { AuthCapability, Capability, EmailCapability, PortalAuthCapability } from "./capabilities";
 import type { PortBinding, PortToken, Ports } from "./ports";
 
 export type { Subscriber };
@@ -26,8 +26,8 @@ export interface PublicRoute {
   handler: (deps: ModuleDeps) => RequestHandler;
   /**
    * The Origin rule the platform enforces before the handler (Phase 0 §4.11.4). `required` refuses a
-   * request with no Origin or another one; `same_if_sent` refuses another one. An api route at or
-   * under /auth must declare one.
+   * request with no Origin or another one; `same_if_sent` refuses another one. A route at or under
+   * /auth, on either surface, must declare one.
    */
   origin?: "required" | "same_if_sent";
 }
@@ -79,8 +79,8 @@ export interface ModuleDeps {
   /** The authenticated request's context. Throws MissingRequestContextError where there is none. */
   readonly contextOf: (req: Request) => ExecutionContext;
   /**
-   * The session id of the authenticated `/api/v1` request, after it passed the user authority check
-   * (Phase 0 §4.11.5). Throws MissingRequestContextError on a public or portal route.
+   * The session id of the authenticated request, after it passed the authority check of its surface
+   * (Phase 0 §4.11.5). Throws MissingRequestContextError on a public route.
    */
   readonly sessionIdOf: (req: Request) => string;
   readonly logger: Logger;
@@ -90,6 +90,8 @@ export interface ModuleDeps {
   readonly fileStorage: FileStorage;
   /** Set only for a module that declared `auth`, in the API. Built from commit P3a. */
   readonly auth?: AuthCapability;
+  /** Set only for a module that declared `portal_auth` (the portal), in the API. */
+  readonly portalAuth?: PortalAuthCapability;
   /** Set only for a module that declared `email`, in the API and the worker. Built from commit P3b. */
   readonly email?: EmailCapability;
 }
