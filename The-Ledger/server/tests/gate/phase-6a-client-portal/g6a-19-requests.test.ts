@@ -467,7 +467,7 @@ describe('G6a-26: linking a job', () => {
     expectCode(await link(request.requestId, taken, ceo), 409, 'ALREADY_LINKED');
     expectCode(await link(wrongType.requestId, mine, ceo), 409, 'STEP_NOT_ALLOWED');
     // Routed to pm1 by the site, but the job is pm2's.
-    expect([403, 404]).toContain((await link(request.requestId, othersManager, pm1)).status);
+    expectCode(await link(request.requestId, othersManager, pm1), 404, 'NOT_FOUND');
     // Manages the job, but the request is not routed to them.
     expectCode(await link(request.requestId, othersManager, pm2), 404, 'NOT_FOUND');
     expectCode(await link(request.requestId, mine, worker), 403, 'FORBIDDEN');
