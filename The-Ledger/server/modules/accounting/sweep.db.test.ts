@@ -430,28 +430,35 @@ describe("a run", () => {
   it("ends quietly at the first record that times out on a lock, and the next run does it", async () => {
     const own = await company();
     const all = [await entry(own), await entry(own), await entry(own)].sort();
+    let release: () => void = () => {};
+    let switching = Promise.resolve();
     let asked = 0;
-    const counting: SweepRepository<UnitOfWork> = {
+    /** A switch of providers begins once the run has read the state: the first record's unit meets it. */
+    const switched: SweepRepository<UnitOfWork> = {
       ...sweepRepository,
       async lockProvidersShared(uow) {
         asked += 1;
+        if (asked === 2) {
+          await new Promise<void>((held) => {
+            switching = pools.owner.inTransaction(async (client) => {
+              await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`accounting.provider:${own.id}`]);
+              held();
+              await new Promise<void>((resolve) => (release = resolve));
+            });
+          });
+        }
         return sweepRepository.lockProvidersShared(uow);
       },
     };
-    let release!: () => void;
-    let held!: () => void;
-    const locked = new Promise<void>((resolve) => (held = resolve));
-    const switching = pools.owner.inTransaction(async (client) => {
-      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`accounting.provider:${own.id}`]);
-      held();
-      await new Promise<void>((resolve) => (release = resolve));
-    });
-    await locked;
-    expect(await sweep(own, { store: counting, lockTimeoutMs: 200 })).toEqual([]);
-    expect(asked).toBe(1);
-    expect(await state(own)).toMatchObject({ records_recent_watermark: new Date("2026-01-01T00:00:00Z") });
-    release();
-    await switching;
+    try {
+      expect(await sweep(own, { store: switched, lockTimeoutMs: 200 })).toEqual([]);
+      // The state's unit and the first record's.
+      expect(asked).toBe(2);
+      expect(await state(own)).toMatchObject({ records_recent_watermark: new Date("2026-01-01T00:00:00Z") });
+    } finally {
+      release();
+      await switching;
+    }
     await sweep(own);
     expect(await queued(own)).toEqual(all);
   });
@@ -476,30 +483,6 @@ describe("a run", () => {
       own.id,
       own.userId,
     ]);
-    expect(await sweep(own)).toEqual([]);
-    expect(await queued(own)).toEqual([id]);
-    expect(await rows("SELECT provider FROM accounting.sync_records WHERE company_id = $1", [own.id])).toEqual([
-      { provider: "simulated" },
-    ]);
-  });
-
-  it("keeps the provider of a row with a send called and not yet answered, without failing", async () => {
-    const own = await company();
-    const id = await entry(own);
-    await sweep(own);
-    await seeded(
-      `INSERT INTO accounting.sync_attempts (company_id, attempt_id, sync_id, attempt_no, provider, reference, operation,
-         send_key, amount, currency, entry_date, category, job_id, sequence, follows_correction, simulated, prior, called_at)
-       SELECT company_id, gen_random_uuid(), sync_id, 1, provider, reference, 'create', gen_random_uuid(), 12, 'GBP',
-         '2026-02-01', 'travel', job_id, 0, false, true, '{}', now() FROM accounting.sync_records
-       WHERE company_id = $1`,
-      [own.id],
-    );
-    await seeded("INSERT INTO accounting.providers (company_id, provider, enabled, changed_by) VALUES ($1, 'xero', true, $2)", [
-      own.id,
-      own.userId,
-    ]);
-    await rows("UPDATE accounting.settings SET default_provider = 'xero' WHERE company_id = $1", [own.id]);
     expect(await sweep(own)).toEqual([]);
     expect(await queued(own)).toEqual([id]);
     expect(await rows("SELECT provider FROM accounting.sync_records WHERE company_id = $1", [own.id])).toEqual([
@@ -546,6 +529,41 @@ describe("a run", () => {
       stopSignal: new AbortController().signal,
     });
     expect(await queued(own)).toEqual([id]);
+  });
+
+  it("reads the start date of its first run after a change that was under way", async () => {
+    const own = await company("simulated", "2026-06-01");
+    let release!: () => void;
+    let held!: () => void;
+    const locked = new Promise<void>((resolve) => (held = resolve));
+    const changing = pools.owner.inTransaction(async (client) => {
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`accounting.provider:${own.id}`]);
+      await client.query("UPDATE accounting.settings SET send_from = '2026-02-01' WHERE company_id = $1", [own.id]);
+      held();
+      await new Promise<void>((resolve) => (release = resolve));
+    });
+    await locked;
+    const running = sweep(own);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    release();
+    await changing;
+    await running;
+    expect(await state(own)).toMatchObject({ records_recent_watermark: new Date("2026-02-01T00:00:00Z") });
+  });
+
+  it("moves the watermark when a resumed pass finds nothing more", async () => {
+    const own = await company();
+    await sweep(own);
+    await rows(
+      `UPDATE accounting.sweep_state SET records_recent_cursor_at = '2026-05-01T00:00:00Z',
+         records_recent_cursor_id = gen_random_uuid() WHERE company_id = $1`,
+      [own.id],
+    );
+    await sweep(own);
+    expect(await state(own)).toMatchObject({
+      records_recent_watermark: new Date("2026-05-01T00:00:00Z"),
+      records_recent_cursor_id: null,
+    });
   });
 
   it("waits while the providers are switched, and takes the new default", async () => {

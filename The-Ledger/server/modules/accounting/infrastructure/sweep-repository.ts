@@ -6,6 +6,7 @@ import type { Provider } from "../domain/providers";
 import type { StoredValues, SweepRow } from "../domain/sweep";
 import type { Feed, SweepRepository } from "../domain/sweep-store";
 import type { HeldState, LateOutcome, Outcome, SettledAs, SyncStatus } from "../domain/values";
+import { settingsRepository } from "./settings-repository";
 import { providers, settings, sweepState, syncAttempts, syncRecords } from "./schema";
 
 /** How far behind its watermark a recent pass reads (§4.4). */
@@ -51,7 +52,6 @@ async function rowsWhere(uow: UnitOfWork, condition: SQL): Promise<SweepRow[]> {
       outcome: syncAttempts.outcome,
       settledAs: syncAttempts.settledAs,
       lateOutcome: syncAttempts.lateOutcome,
-      calledAt: syncAttempts.calledAt,
     })
     .from(syncAttempts)
     .where(
@@ -73,9 +73,6 @@ async function rowsWhere(uow: UnitOfWork, condition: SQL): Promise<SweepRow[]> {
       .map((send) => send.syncId),
   );
   const attempted = new Set(sends.map((send) => send.syncId));
-  const callOut = new Set(
-    sends.filter((send) => send.calledAt !== null && send.outcome === null).map((send) => send.syncId),
-  );
   return found.map((row) => ({
     syncId: row.syncId,
     recordId: row.recordId,
@@ -86,7 +83,6 @@ async function rowsWhere(uow: UnitOfWork, condition: SQL): Promise<SweepRow[]> {
     needsCheck: row.needsCheck,
     unsettled: unsettled.has(row.syncId),
     neverAttempted: !attempted.has(row.syncId),
-    callOut: callOut.has(row.syncId),
     excluded: row.excludedAt !== null,
     attemptCount: row.attemptCount,
     heldState: row.heldState as HeldState,
@@ -118,10 +114,7 @@ const current = (values: StoredValues) => ({
 const oneRow = (uow: UnitOfWork, syncId: string) => tenantWhere(syncRecords, uow.context, eq(syncRecords.syncId, syncId));
 
 export const sweepRepository: SweepRepository<UnitOfWork> = {
-  async lockProvidersShared(uow) {
-    const key = `accounting.provider:${uow.context.companyId}`;
-    await uow.tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtextextended(${key}, 0))`);
-  },
+  lockProvidersShared: (uow) => settingsRepository.lockProvidersShared(uow),
 
   async settings(uow) {
     const [row] = await uow.tx

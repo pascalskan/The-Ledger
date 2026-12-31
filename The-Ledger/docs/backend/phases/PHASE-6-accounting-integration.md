@@ -167,7 +167,7 @@ A row is **unsettled** (`needs_attention`, `outcome_unknown`) while `attempt_id`
 
 **T6-5 `accounting.send_requests`**: `request_id` (caller's), `provider`, `requested_by`, `scope` (`all`, `records`), `cutoff`, `record_count`, `created_at`, `ended_at`, `ended_how` (`done`, `lapsed`, `withdrawn`, `provider_off`).
 
-**T6-6 `accounting.sweep_state`** (one row per company): `recent_watermark`, `recent_cursor` (null when a recent pass is finished), `full_cursor`, for records and for corrections.
+**T6-6 `accounting.sweep_state`** (one row per company): `recent_watermark`, `recent_cursor` (null when a recent pass is finished), each for records and for corrections; `full_cursor`, for records only (the entries show their corrections).
 
 ### 3.3 Triggers and checks
 
