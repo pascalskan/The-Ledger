@@ -230,8 +230,8 @@ function checkPublicRoutes(modules: readonly ModuleRegistration[]): void {
       if (route.origin !== undefined && route.origin !== "required" && route.origin !== "same_if_sent") {
         throw new RegistryError(`Module "${module.name}" declares the public route ${label} with an unknown origin rule`);
       }
-      // case aside, as the router matches it
-      if (route.surface === "api" && route.origin === undefined && /^\/auth(\/|$)/i.test(route.path)) {
+      // case aside, as the router matches it; both surfaces (PA6a-05)
+      if (route.origin === undefined && /^\/auth(\/|$)/i.test(route.path)) {
         throw new RegistryError(
           `Module "${module.name}" declares the public route ${label}, which is under /auth and declares no origin`,
         );

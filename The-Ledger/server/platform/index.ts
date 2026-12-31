@@ -106,5 +106,12 @@ export type { Logger } from "pino";
 export { ServiceBusyError } from "./errors/platform-errors";
 export type { Passwords, PasswordTurn } from "./registry/capabilities";
 
-// PA2-04: the refresh cookie (Phase 0 §4.11.4).
-export { clearRefreshCookie, readRefreshCookie, setRefreshCookie } from "./http/refresh-cookie";
+// PA2-04 and PA6a-04: the two refresh cookies, staff and portal (Phase 0 §4.11.4).
+export {
+  clearPortalRefreshCookie,
+  clearRefreshCookie,
+  readPortalRefreshCookie,
+  readRefreshCookie,
+  setPortalRefreshCookie,
+  setRefreshCookie,
+} from "./http/refresh-cookie";
