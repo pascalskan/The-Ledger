@@ -5,6 +5,8 @@ import {
   countClientJobs,
   countClientSites,
   getClientJob,
+  getJobOwner,
+  getSiteOwner,
   getClientSummary,
   listClientJobCrew,
   listClientJobDeliverables,
@@ -244,6 +246,27 @@ describe("the portal's reads", () => {
       expect(await listManagedSiteIds(uow, "nonsense")).toEqual([]);
       await expect(listClientSites(uow, sites, { after: null, limit: 202 })).rejects.toThrow("1 to 201");
       await expect(listClientJobCrew(uow, s.clientId, Array.from({ length: 201 }, uuid))).rejects.toThrow("at most 200");
+    });
+  });
+
+  it("say whose a job and a site are, and nothing of another company's", async () => {
+    const s = await world();
+    const stranger = await w.company();
+    await inUnit(s.ceo, async (uow) => {
+      expect(await getJobOwner(uow, s.live)).toStrictEqual({
+        jobId: s.live, siteId: s.siteId, clientId: s.clientId, status: "active", internalManagerUserId: s.pm.userId,
+      });
+      expect(await getSiteOwner(uow, s.siteId)).toStrictEqual({
+        siteId: s.siteId, clientId: s.clientId, status: "active", internalManagerUserId: s.pm.userId,
+      });
+      for (const id of [uuid(), "nonsense"]) {
+        expect(await getJobOwner(uow, id)).toBeNull();
+        expect(await getSiteOwner(uow, id)).toBeNull();
+      }
+    });
+    await inUnit(stranger.ceo, async (uow) => {
+      expect(await getJobOwner(uow, s.live)).toBeNull();
+      expect(await getSiteOwner(uow, s.siteId)).toBeNull();
     });
   });
 

@@ -67,7 +67,9 @@ export type {
   ClientSiteRef,
   ClientSummary,
   JobCrewMember,
+  JobOwner,
   JobPosition,
+  SiteOwner,
   SiteSelection,
 } from "./domain/portal-reads";
 export type { ClientPage } from "./application/portal-reads";
@@ -125,6 +127,8 @@ export const listUpcomingClientJobs = (uow: UnitOfWork, filter: Omit<ClientJobFi
   portalReads.listUpcomingClientJobs(portal, uow, filter, limit);
 export const listManagedSiteIds = (uow: UnitOfWork, userId: string) =>
   portalReads.listManagedSiteIds(portal, uow, userId);
+export const getJobOwner = (uow: UnitOfWork, jobId: string) => portalReads.getJobOwner(portal, uow, jobId);
+export const getSiteOwner = (uow: UnitOfWork, siteId: string) => portalReads.getSiteOwner(portal, uow, siteId);
 export const listClientJobCrew = (uow: UnitOfWork, clientId: string, jobIds: readonly string[]) =>
   portalReads.listClientJobCrew(portal, uow, clientId, jobIds);
 export const listClientJobMilestones = (uow: UnitOfWork, clientId: string, jobId: string) =>

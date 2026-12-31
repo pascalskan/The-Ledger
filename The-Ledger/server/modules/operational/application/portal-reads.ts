@@ -13,8 +13,10 @@ import type {
   ClientSiteRef,
   ClientSummary,
   JobCrewMember,
+  JobOwner,
   JobPosition,
   PortalReadRepository,
+  SiteOwner,
   SiteSelection,
 } from "../domain/portal-reads";
 import { parseSiteStatus } from "../domain/site";
@@ -72,6 +74,14 @@ function jobFilter({ clientId, siteIds, statuses, jobIds }: ClientJobFilter): Cl
 
 export async function getClientSummary(deps: Reads, uow: UnitOfWork, clientId: string): Promise<ClientSummary | null> {
   return isUuid(clientId) ? deps.portal.readClient(uow, clientId) : null;
+}
+
+export async function getJobOwner(deps: Reads, uow: UnitOfWork, jobId: string): Promise<JobOwner | null> {
+  return isUuid(jobId) ? deps.portal.readJobOwner(uow, jobId) : null;
+}
+
+export async function getSiteOwner(deps: Reads, uow: UnitOfWork, siteId: string): Promise<SiteOwner | null> {
+  return isUuid(siteId) ? deps.portal.readSiteOwner(uow, siteId) : null;
 }
 
 export async function listClientSites(

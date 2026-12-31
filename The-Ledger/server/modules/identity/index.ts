@@ -29,6 +29,26 @@ export type { ActiveUser, NamedUser, UserContextRecord } from "./domain/records"
 export type { DoctrineRole, UserStatus } from "./domain/user";
 export { InvalidValueError } from "./domain/errors";
 
+// For another module's application code only (Phase 6a §4.1, job I1): plain rules and types that
+// the portal shares with staff sign-in. A module's domain/ imports none of this (import rule 3).
+export { Password, NO_PASSWORD } from "./domain/password";
+export { EmailAddress } from "./domain/email-address";
+export { SecretToken } from "./domain/secret-token";
+export { Sensitive } from "./domain/sensitive";
+export { isLinkLive, linkExpiry } from "./domain/password-link";
+export { countLinkRequest, type LinkCounter, type LinkDecision } from "./domain/link-limits";
+export { createResetBucket, type ResetBucketGate } from "./application/reset-bucket";
+export { ATTEMPT_BLOCK_MS, ATTEMPT_LIMIT, ATTEMPT_WINDOW_MS } from "./domain/attempt-throttle";
+export {
+  judgeRefresh,
+  refreshTokenExpiry,
+  sessionEndedByCap,
+  sessionExpiry,
+  MAX_LIVE_SESSIONS,
+  type RefreshFacts,
+  type RefreshVerdict,
+} from "./domain/session";
+
 const dependencies = { users: userRepository };
 
 // For any module's unit of work. Each answers for the company of the unit's context only.

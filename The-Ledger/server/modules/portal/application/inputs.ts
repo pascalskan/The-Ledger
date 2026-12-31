@@ -1,0 +1,53 @@
+import { z } from "zod";
+import { ValidationError } from "../../../platform";
+import { SITES_MAX, type SiteScope } from "../domain/account";
+
+// The bodies of the account commands (§6.2). Every schema refuses unknown fields; the rules of a
+// value are the domain's. A refusal never repeats what was sent.
+
+const id = z.string().uuid().transform((value) => value.toLowerCase());
+const name = z.string().max(400);
+const email = z.string().max(254);
+const scope = { allSites: z.boolean(), siteIds: z.array(id).max(SITES_MAX).optional() };
+
+export const provisionFields = z.strictObject({ clientId: id, email, contactName: name, ...scope });
+export const changeFields = z.strictObject({ email: email.optional(), contactName: name.optional() });
+export const scopeFields = z.strictObject(scope);
+export const reactivateFields = z.strictObject({ email });
+
+const SEND_JSON = "Send the request details as JSON.";
+
+const SENTENCES: Readonly<Record<string, string>> = {
+  clientId: "Choose a client.",
+  email: "Enter a valid email address.",
+  contactName: "Enter text.",
+  allSites: "Say whether the account sees all the client's sites.",
+  siteIds: "Choose up to 200 sites.",
+};
+
+export function fieldsOf<S extends z.ZodTypeAny>(schema: S, input: unknown): z.output<S> {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new ValidationError(undefined, { body: [SEND_JSON] });
+  }
+  const parsed = schema.safeParse(input);
+  if (parsed.success) return parsed.data;
+  const details: Record<string, string[]> = {};
+  for (const issue of parsed.error.issues) {
+    const [field] = issue.path;
+    if (typeof field === "string") details[field] = [SENTENCES[field] ?? SEND_JSON];
+    else details.body = [issue.code === z.ZodIssueCode.unrecognized_keys ? "The request contains a field that is not allowed." : SEND_JSON];
+  }
+  throw new ValidationError(undefined, details);
+}
+
+/** `allSites` true takes no list, false needs one: neither is assumed. */
+export function scopeOf(input: { readonly allSites: boolean; readonly siteIds?: readonly string[] }): SiteScope {
+  if (input.allSites) {
+    if (input.siteIds !== undefined) {
+      throw new ValidationError(undefined, { siteIds: ["Leave the sites out when the account sees them all."] });
+    }
+    return { allSites: true };
+  }
+  if (input.siteIds === undefined) throw new ValidationError(undefined, { siteIds: [SENTENCES.siteIds] });
+  return { allSites: false, siteIds: [...new Set(input.siteIds)] };
+}
