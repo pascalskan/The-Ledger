@@ -1,7 +1,8 @@
 -- Phase 6 specification section 3.4. Custom migration: the two views the worker reads in financial, and no
 -- right on any table. They run with the owner's rights, so the reader needs none on the tables. Without
 -- app.company_id they show nothing; security_barrier keeps a reader's condition from seeing other rows.
--- The latest correction is written once, in the first view.
+-- The latest correction is written once, in the first view. Its ORDER BY is for the plan alone, so that a
+-- page looks up the corrections of its own rows only: every read states its own order.
 CREATE VIEW financial.accounting_expenses WITH (security_barrier = true) AS
 SELECT r.company_id, r.record_id, r.job_id, r.currency,
        coalesce(c.corrected_amount, r.amount) AS amount,
@@ -19,7 +20,8 @@ SELECT r.company_id, r.record_id, r.job_id, r.currency,
      WHERE x.company_id = r.company_id AND x.record_id = r.record_id
      ORDER BY x.sequence DESC LIMIT 1) AS c ON true
  WHERE r.record_type = 'expense_entry'
-   AND r.company_id = nullif(current_setting('app.company_id', true), '')::uuid;
+   AND r.company_id = nullif(current_setting('app.company_id', true), '')::uuid
+ ORDER BY r.approved_at, r.record_id;
 --> statement-breakpoint
 CREATE VIEW financial.accounting_expense_changes WITH (security_barrier = true) AS
 SELECT c.company_id, c.record_id, c.correction_id, c.approved_at

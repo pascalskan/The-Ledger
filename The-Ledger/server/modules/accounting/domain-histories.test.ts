@@ -259,6 +259,10 @@ const shutOut = (w: World) => w.attempts.length === 0 && w.held.state === "nothi
 /** The rules broken by taking `step` from `w`. */
 function broken(w: World, { name, world: next }: Step): string[] {
   const found: string[] = [];
+  // The database lets only a person clear it.
+  if (w.needsCheck && !next.needsCheck && !["current", "nothing", "attempt", "unchanged"].includes(name)) {
+    found.push("a flag cleared without an answer");
+  }
   if (name === "claim") {
     const state = stateName(facts(w));
     if (state === "U" || state === "C") found.push("a claim from U or C");

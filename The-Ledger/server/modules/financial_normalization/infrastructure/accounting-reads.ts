@@ -61,11 +61,15 @@ export async function listExpensesApprovedAfter(
   after: ApprovedAfter | null,
   limit: number,
 ): Promise<ExpenseApproved[]> {
+  // The time is written as text for the page's rows alone, outside the limit.
   const result = await uow.tx.execute(sql`
-    SELECT v.record_id, ${micros(sql`v.approved_at`)} AS approved_at
-      FROM financial.accounting_expenses AS v
-     WHERE v.company_id = ${uow.context.companyId} ${following(sql`v.record_id`, after)}
-     ORDER BY v.approved_at, v.record_id LIMIT ${bounded(limit)}`);
+    SELECT p.record_id, ${micros(sql`p.approved_at`)} AS approved_at
+      FROM (
+        SELECT v.record_id, v.approved_at
+          FROM financial.accounting_expenses AS v
+         WHERE v.company_id = ${uow.context.companyId} ${following(sql`v.record_id`, after)}
+         ORDER BY v.approved_at, v.record_id LIMIT ${bounded(limit)}) AS p
+     ORDER BY p.approved_at, p.record_id`);
   return (result.rows as Row[]).map((row) => ({
     recordId: String(row.record_id),
     approvedAt: String(row.approved_at),

@@ -59,13 +59,13 @@ ALTER TABLE accounting.sync_attempts ADD CONSTRAINT sync_attempts_correction_id_
   FOREIGN KEY (company_id, correction_id) REFERENCES financial.correction_records(company_id, correction_id) ON DELETE RESTRICT;
 --> statement-breakpoint
 ALTER TABLE accounting.sync_records ADD CONSTRAINT sync_records_attempt_id_fkey
-  FOREIGN KEY (company_id, attempt_id) REFERENCES accounting.sync_attempts(company_id, attempt_id) ON DELETE RESTRICT;
+  FOREIGN KEY (company_id, sync_id, attempt_id) REFERENCES accounting.sync_attempts(company_id, sync_id, attempt_id) ON DELETE RESTRICT;
 --> statement-breakpoint
 ALTER TABLE accounting.sync_records ADD CONSTRAINT sync_records_held_attempt_id_fkey
-  FOREIGN KEY (company_id, held_attempt_id) REFERENCES accounting.sync_attempts(company_id, attempt_id) ON DELETE RESTRICT;
+  FOREIGN KEY (company_id, sync_id, held_attempt_id) REFERENCES accounting.sync_attempts(company_id, sync_id, attempt_id) ON DELETE RESTRICT;
 --> statement-breakpoint
 ALTER TABLE accounting.sync_records ADD CONSTRAINT sync_records_check_attempt_id_fkey
-  FOREIGN KEY (company_id, check_attempt_id) REFERENCES accounting.sync_attempts(company_id, attempt_id) ON DELETE RESTRICT;
+  FOREIGN KEY (company_id, sync_id, check_attempt_id) REFERENCES accounting.sync_attempts(company_id, sync_id, attempt_id) ON DELETE RESTRICT;
 --> statement-breakpoint
 ALTER TABLE accounting.sync_records ADD CONSTRAINT sync_records_send_request_id_fkey
   FOREIGN KEY (company_id, send_request_id) REFERENCES accounting.send_requests(company_id, request_id) ON DELETE RESTRICT;

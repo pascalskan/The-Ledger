@@ -73,7 +73,8 @@ export interface Change {
   readonly excluded: boolean;
   /**
    * Where the row goes: `attempt`, back to the named attempt's provider, whose books the answer describes;
-   * `default`, to the default provider, or nowhere if there is none. A write of its own, after the others.
+   * `default`, to the default provider, or nowhere if there is none. Two statements, in this order: the
+   * `held_*` columns with `status` and `needs_check`, then `provider`.
    */
   readonly provider: "kept" | "attempt" | "default";
   /** `this`: `check_attempt_id` becomes the attempt that answered late. */
