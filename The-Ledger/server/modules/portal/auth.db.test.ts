@@ -748,3 +748,133 @@ it("writes no address, password or token in a log line, an audit entry or an eve
   const text = logged.join("") + JSON.stringify(writers);
   for (const secret of [own.email, PASSWORD, NEXT_PASSWORD, cookie.split("=")[1]!]) expect(text).not.toContain(secret);
 });
+
+describe("the counter and the clocks of a session", () => {
+  const wrong = (email: string) => login(email, "wrong guess here");
+  const counter = async (email: string) =>
+    (
+      await owner<{ failure_count: number }>(
+        "SELECT failure_count FROM portal.sign_in_attempts WHERE address_hash = $1 AND purpose = 'sign_in'",
+        [createHash("sha256").update(email).digest()],
+      )
+    )[0]!.failure_count;
+
+  it("counts the normalised address", async () => {
+    const own = await account();
+    const forms = [own.email, own.email.toUpperCase(), ` ${own.email}`, `${own.email} `, ` ${own.email.toUpperCase()} `];
+    for (const form of forms) expect((await wrong(form)).status).toBe(401);
+    expect((await login(own.email)).status).toBe(429);
+  });
+
+  it("counts and blocks an unknown address as a known one", async () => {
+    const own = await account();
+    const answers = async (email: string) => {
+      const all = [];
+      for (let guess = 0; guess < 6; guess += 1) {
+        const res = await wrong(email);
+        all.push([res.status, res.body.error.code, res.body.error.message, res.headers["retry-after"]]);
+      }
+      return all;
+    };
+    expect(await answers(address())).toEqual(await answers(own.email));
+  });
+
+  it("takes one back for a success and keeps the rest of the count", async () => {
+    const own = await account();
+    for (let guess = 0; guess < 4; guess += 1) await wrong(own.email);
+    await signedIn(own);
+    expect((await wrong(own.email)).status).toBe(401);
+    expect((await login(own.email)).status).toBe(429);
+  });
+
+  it("takes nothing back from a window that started during the comparison", async () => {
+    const own = await account();
+    await wrong(own.email);
+    during = () =>
+      owner(
+        "UPDATE portal.sign_in_attempts SET failure_count = 3, window_started_at = now() - interval '1 second' WHERE address_hash = $1",
+        [createHash("sha256").update(own.email).digest()],
+      );
+    await signedIn(own);
+    expect(await counter(own.email)).toBe(3);
+  });
+
+  it("compares once when several guesses arrive with four counted", async () => {
+    const own = await account();
+    for (let guess = 0; guess < 4; guess += 1) await wrong(own.email);
+    const before = compared.length;
+    const answers = await Promise.all(Array.from({ length: 5 }, () => wrong(own.email)));
+    expect(answers.map((res) => res.status).sort()).toEqual([401, 429, 429, 429, 429]);
+    expect(compared.length - before).toBe(1);
+  });
+
+  it("gives a session 30 days", async () => {
+    const own = await account();
+    await signedIn(own);
+    const [row] = await owner<{ days: string }>(
+      "SELECT extract(epoch FROM absolute_expires_at - clock_timestamp()) / 86400 AS days FROM portal.sessions WHERE account_id = $1",
+      [own.accountId],
+    );
+    expect(Number(row!.days)).toBeGreaterThan(29.99);
+    expect(Number(row!.days)).toBeLessThanOrEqual(30);
+  });
+
+  it("refuses a refresh token past its own expiry in a session that lives", async () => {
+    const own = await account();
+    const { cookie } = await signedIn(own);
+    await seeded(
+      "UPDATE portal.refresh_tokens SET issued_at = now() - interval '8 days', expires_at = now() - interval '1 second' WHERE company_id = $1",
+      [own.companyId],
+    );
+    expect(await liveSessions(own)).toBe(1);
+    expect(code(await refresh(cookie))).toEqual([401, "UNAUTHENTICATED"]);
+  });
+
+  it("signs out with a cookie already rotated", async () => {
+    const own = await account();
+    const first = await signedIn(own);
+    const second = await refresh(first.cookie);
+    expect(second.status).toBe(200);
+    expect((await post("/refresh/logout", undefined, first.cookie)).status).toBe(204);
+    expect(await liveSessions(own)).toBe(0);
+    expect((await refresh(cookieOf(second))).status).toBe(401);
+  });
+});
+
+describe("a reset over the link limit", () => {
+  it("ends the access, asks for no link and says so", async () => {
+    const own = await account({ invited: true });
+    await seeded("UPDATE portal.accounts SET status = 'active' WHERE account_id = $1", [own.accountId]);
+    await seeded("UPDATE portal.credentials SET password_hash = $2 WHERE account_id = $1", [own.accountId, fakeHash(PASSWORD)]);
+    const { token } = await signedIn(own);
+    const links = () => written(own.companyId).filter((type) => type === "PortalPasswordLinkRequested").length;
+    const before = links();
+    // The invitation of a moment ago has used the address's link for five minutes.
+    const ceo = await staff(own.companyId);
+    const res = await supertest(app)
+      .post(`/api/v1/client-portal/accounts/${own.accountId}/reset-password`)
+      .set("Authorization", `Bearer ${ceo.token}`);
+    expect(code(res)).toEqual([429, "TOO_MANY_ATTEMPTS"]);
+    expect(res.body.error.message).toContain("password was cleared");
+    expect(Number(res.headers["retry-after"])).toBeGreaterThan(0);
+    expect(links()).toBe(before);
+    expect(await liveSessions(own)).toBe(0);
+    expect(await probe(token)).toBe(401);
+    expect((await login(own.email)).status).toBe(401);
+    const [row] = await owner(
+      "SELECT a.status, c.password_hash FROM portal.accounts a JOIN portal.credentials c USING (account_id) WHERE account_id = $1",
+      [own.accountId],
+    );
+    expect(row).toEqual({ status: "invited", password_hash: null });
+    expect(sent.some((values) => values.includes(own.accountId) && JSON.stringify(values).includes('linkRequested\\":false'))).toBe(true);
+  });
+});
+
+it("writes the account when a password is set, so a link being sent is not kept", async () => {
+  const own = await account();
+  const stamp = async () =>
+    (await owner<{ at: string }>("SELECT updated_at::text AS at FROM portal.accounts WHERE account_id = $1", [own.accountId]))[0]!.at;
+  const before = await stamp();
+  expect((await setPassword(await link(own, "reset"))).status).toBe(204);
+  expect(await stamp()).not.toBe(before);
+});

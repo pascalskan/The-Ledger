@@ -159,7 +159,9 @@ describe("accounts and what hangs on them", () => {
     const accountId = await account(company, clientId);
     expect(await attempt(NEW_LINK, link(accountId), "worker")).toBe("accepted");
     expect(await attempt(NEW_LINK, link(accountId, "reset"), "worker")).toBe("23505 password_tokens_live_link_key");
-    expect(await attempt(NEW_LINK, link(accountId, "two_factor"))).toBe("23514 password_tokens_purpose_check");
+    expect(await attempt(NEW_LINK, link(accountId, "two_factor"), "worker")).toBe("23514 password_tokens_purpose_check");
+    // Only the worker writes a link.
+    expect(await attempt(NEW_LINK, link(accountId), "app")).toBe("42501");
     const end = "UPDATE portal.password_tokens SET superseded_at = now() WHERE account_id = $1";
     expect(await attempt(end, [accountId], "worker")).toBe("accepted");
     expect(await attempt(end, [accountId], "worker")).toBe("23514 portal_column_once");

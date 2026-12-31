@@ -165,3 +165,34 @@ export interface SignInCounterRepository<Tx> {
   /** A new password ends the block. */
   clear(tx: Tx, addressHash: Buffer, now: Date): Promise<void>;
 }
+
+export interface JobSummaryRecord {
+  readonly jobId: string;
+  readonly summary: string;
+  readonly updatedAt: Date;
+}
+
+export interface JobSummaryRepository<Uow> {
+  find(uow: Uow, jobIds: readonly string[]): Promise<JobSummaryRecord[]>;
+  /** False when the job already had this text. */
+  write(uow: Uow, jobId: string, summary: string, writtenBy: string): Promise<boolean>;
+}
+
+export interface CrewNameRecord {
+  readonly userId: string;
+  readonly firstName: string;
+  readonly roleLabel: string;
+  readonly updatedAt: Date;
+}
+
+export interface CrewNameRepository<Uow> {
+  find(uow: Uow, userIds: readonly string[]): Promise<CrewNameRecord[]>;
+  /** By `userId`, after the one given; only those named in `userIds`, when given. */
+  list(uow: Uow, after: string | null, limit: number, userIds: readonly string[] | null): Promise<CrewNameRecord[]>;
+  /** The names of the fields that changed. */
+  write(
+    uow: Uow,
+    entry: { userId: string; firstName: string; roleLabel: string },
+    setBy: string,
+  ): Promise<("firstName" | "roleLabel")[]>;
+}
