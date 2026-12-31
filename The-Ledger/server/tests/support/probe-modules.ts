@@ -21,8 +21,8 @@ import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { probeState, uniqueProbe } from './gate-tables.ts';
 import { bind, definePort } from '../../platform/testing/index.ts';
-import { ForbiddenError, tenantStatusPort, userAuthorityPort } from '../../platform/index.ts';
-import { GATE_SESSION_IDS } from './ids.ts';
+import { ForbiddenError, portalAuthorityPort, tenantStatusPort, userAuthorityPort } from '../../platform/index.ts';
+import { GATE_PORTAL_SESSION_ID, GATE_SESSION_IDS, seededClientId } from './ids.ts';
 import type { EventEnvelope, ExecutionContext, ModuleDeps, ModuleRegistration, UnitOfWork } from '../../platform/testing/index.ts';
 
 /** The name of the stand-in module that binds `platform.tenantStatus` when nothing else does. */
@@ -64,13 +64,34 @@ export const userAuthorityStub: ModuleRegistration = Object.freeze({
   ],
 });
 
+/** The name of the stand-in module that binds `platform.portalAuthority` when nothing else does. */
+export const PORTAL_AUTHORITY_STUB_MODULE = 'gate_portal_stub';
+
+/**
+ * `platform.portalAuthority` (PA6a-03). It keeps no state: every account is of `seededClientId(accountId)`, and only
+ * the fixed portal session is live, at a lifecycle version higher than any company's. Any other session is unknown.
+ */
+export const portalAuthorityStub: ModuleRegistration = Object.freeze({
+  name: PORTAL_AUTHORITY_STUB_MODULE,
+  providesPorts: [
+    bind(portalAuthorityPort, () => ({
+      async check(_uow, accountId, sessionId) {
+        return {
+          clientId: seededClientId(accountId),
+          session: sessionId === GATE_PORTAL_SESSION_ID ? { live: true, tenantLifecycleVersion: Number.MAX_SAFE_INTEGER } : null,
+        };
+      },
+    })),
+  ],
+});
+
 /**
  * The platform-owned stand-ins every registry the gate builds must include. It is the single hook for later phases:
  * when the platform requires a port or a module that the probe modules do not provide, its stub is added HERE and
  * every call site that builds registries or starts an entry point picks it up.
  *
  * Phase 1: `platform.tenantStatus` is answered `active` for any company. Phase 2: `platform.userAuthority` is
- * answered by `userAuthorityStub`. Each stub is added on its own, only when no module in the list provides a port of
+ * answered by `userAuthorityStub`. Phase 6a: `platform.portalAuthority` is answered by `portalAuthorityStub`. Each stub is added on its own, only when no module in the list provides a port of
  * that name (two providers, or two tokens of one name, is a RegistryError), so a test that registers the real module,
  * or its own binding, replaces it.
  */
@@ -80,6 +101,7 @@ export function withPlatformStubs(modules: readonly ModuleRegistration[]): Modul
     ...modules,
     ...(provides(tenantStatusPort) ? [] : [tenantStatusStub]),
     ...(provides(userAuthorityPort) ? [] : [userAuthorityStub]),
+    ...(provides(portalAuthorityPort) ? [] : [portalAuthorityStub]),
   ];
 }
 

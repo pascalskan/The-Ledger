@@ -13,7 +13,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, recordStatements, type Harness } from '../../support/harness.ts';
 import { platformToken } from '../../support/keys.ts';
-import { PROBE_AUDIT_TYPES, PROBE_EVENT_TYPES, PROBE_MODULES, PROBE_SUBSCRIBERS, userAuthorityStub, withPlatformStubs } from '../../support/probe-modules.ts';
+import { PROBE_AUDIT_TYPES, PROBE_EVENT_TYPES, PROBE_MODULES, PROBE_SUBSCRIBERS, portalAuthorityStub, userAuthorityStub, withPlatformStubs } from '../../support/probe-modules.ts';
 import { tenantStatusPort, userAuthorityPort } from '../../../platform/index.ts';
 import { bind, type ModuleRegistration } from '../../../platform/testing/index.ts';
 import { PROBE_PATHS } from '../../support/token-cases.ts';
@@ -208,8 +208,8 @@ describe('harness smoke: the platform.tenantStatus stub', () => {
         })),
       ],
     };
-    // No status stub beside its own binding; the authority stub is still added.
-    expect(withPlatformStubs([own])).toEqual([own, userAuthorityStub]);
+    // No status stub beside its own binding; the two authority stubs are still added.
+    expect(withPlatformStubs([own])).toEqual([own, userAuthorityStub, portalAuthorityStub]);
     const built = await h.buildApp({ modules: [own] });
     const port = built.registries!.platformPorts.tenantStatus()!;
     await expect(h.run(PROBE_MODULES.probe, h.userContext(), (uow) => port.getStatus(uow))).resolves.toBe('suspended');
@@ -224,8 +224,9 @@ describe('harness smoke: the platform.userAuthority stub', () => {
 
   it('HARNESS(user-authority): each stub is added only when its own port has no provider', () => {
     const statusStubOnly = withPlatformStubs([ownAuthority]);
-    expect(statusStubOnly).toHaveLength(2);
+    expect(statusStubOnly).toHaveLength(3);
     expect(statusStubOnly[1]!.providesPorts!.map((b) => b.token.name)).toEqual([tenantStatusPort.name]);
+    expect(statusStubOnly[2]).toBe(portalAuthorityStub);
     const both = [...statusStubOnly];
     expect(withPlatformStubs(both)).toEqual(both);
   });

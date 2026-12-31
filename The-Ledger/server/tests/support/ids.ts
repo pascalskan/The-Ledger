@@ -21,6 +21,21 @@ export const GATE_SESSION_IDS = Object.freeze({
 });
 
 /**
+ * The session every portal test token names (PA6a-02: `sid` is required). The portal authority stub knows this one
+ * and no other.
+ */
+export const GATE_PORTAL_SESSION_ID = '5e550000-0000-4000-8000-0000000000d1';
+
+/**
+ * The client of a portal test account. The portal authority stub sees the account and not the token (PA6a-03), so the
+ * token factories take the client from here too, and a token that names another client is refused as it would be.
+ */
+export function seededClientId(portalAccountId: string): string {
+  const hex = createHash('sha256').update(`ledger gate portal client|${portalAccountId.toLowerCase()}`).digest('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/**
  * The id of the seeded user of one company and role (Phase 2 §11.2). A user belongs to one company, so each company
  * has its own; derived, so that a token factory needs no database. `seedCompanyUsers` writes the rows.
  */
@@ -63,14 +78,15 @@ export function issuedGateIds(): readonly GateIds[] {
  * `freshCompany`.
  */
 export function gateIds(): GateIds {
+  const portalAccount = randomUUID();
   const ids: GateIds = Object.freeze({
     companyA: randomUUID(),
     companyB: randomUUID(),
     companyD: randomUUID(),
     userU1: randomUUID(),
     userU2: randomUUID(),
-    portalAccount: randomUUID(),
-    clientId: randomUUID(),
+    portalAccount,
+    clientId: seededClientId(portalAccount),
     jobJ: randomUUID(),
   });
   issued.push(ids);
