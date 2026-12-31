@@ -40,7 +40,7 @@ export type RetryMinutes = (typeof RETRY_MINUTES)[number];
 export const REQUEST_SCOPES = ["all", "records"] as const;
 export type RequestScope = (typeof REQUEST_SCOPES)[number];
 
-export const REQUEST_ENDINGS = ["lapsed", "withdrawn", "provider_off"] as const;
+export const REQUEST_ENDINGS = ["done", "lapsed", "withdrawn", "provider_off"] as const;
 export type RequestEnding = (typeof REQUEST_ENDINGS)[number];
 
 /** The codes of this module; any other `failure_code` is a provider's own (§3.2). */

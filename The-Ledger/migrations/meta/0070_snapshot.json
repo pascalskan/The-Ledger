@@ -706,7 +706,7 @@
         },
         "send_requests_ended_check": {
           "name": "send_requests_ended_check",
-          "value": "ended_how IN ('lapsed','withdrawn','provider_off') AND (ended_at IS NULL) = (ended_how IS NULL)"
+          "value": "ended_how IN ('done','lapsed','withdrawn','provider_off') AND (ended_at IS NULL) = (ended_how IS NULL)"
         }
       },
       "isRLSEnabled": false

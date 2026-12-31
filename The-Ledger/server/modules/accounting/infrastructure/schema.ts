@@ -277,7 +277,7 @@ export const sendRequests = accountingSchema.table(
     check("send_requests_record_count_check", sql`record_count >= 0`),
     check(
       "send_requests_ended_check",
-      sql`ended_how IN ('lapsed','withdrawn','provider_off') AND (ended_at IS NULL) = (ended_how IS NULL)`,
+      sql`ended_how IN ('done','lapsed','withdrawn','provider_off') AND (ended_at IS NULL) = (ended_how IS NULL)`,
     ),
   ],
 );

@@ -25,7 +25,7 @@ CREATE TABLE "accounting"."send_requests" (
 	CONSTRAINT "send_requests_provider_check" CHECK (provider IN ('quickbooks','xero','freshbooks','zoho','simulated')),
 	CONSTRAINT "send_requests_scope_check" CHECK (scope IN ('all','records')),
 	CONSTRAINT "send_requests_record_count_check" CHECK (record_count >= 0),
-	CONSTRAINT "send_requests_ended_check" CHECK (ended_how IN ('lapsed','withdrawn','provider_off') AND (ended_at IS NULL) = (ended_how IS NULL))
+	CONSTRAINT "send_requests_ended_check" CHECK (ended_how IN ('done','lapsed','withdrawn','provider_off') AND (ended_at IS NULL) = (ended_how IS NULL))
 );
 --> statement-breakpoint
 CREATE TABLE "accounting"."settings" (
