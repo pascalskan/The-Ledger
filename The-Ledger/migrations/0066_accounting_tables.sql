@@ -55,10 +55,8 @@ CREATE TABLE "accounting"."sweep_state" (
 	"corrections_recent_watermark" timestamp with time zone NOT NULL,
 	"corrections_recent_cursor_at" timestamp with time zone,
 	"corrections_recent_cursor_id" uuid,
-	"corrections_full_cursor_at" timestamp with time zone,
-	"corrections_full_cursor_id" uuid,
 	CONSTRAINT "sweep_state_pkey" PRIMARY KEY("company_id"),
-	CONSTRAINT "sweep_state_cursor_check" CHECK ((records_recent_cursor_at IS NULL) = (records_recent_cursor_id IS NULL) AND (records_full_cursor_at IS NULL) = (records_full_cursor_id IS NULL) AND (corrections_recent_cursor_at IS NULL) = (corrections_recent_cursor_id IS NULL) AND (corrections_full_cursor_at IS NULL) = (corrections_full_cursor_id IS NULL))
+	CONSTRAINT "sweep_state_cursor_check" CHECK ((records_recent_cursor_at IS NULL) = (records_recent_cursor_id IS NULL) AND (records_full_cursor_at IS NULL) = (records_full_cursor_id IS NULL) AND (corrections_recent_cursor_at IS NULL) = (corrections_recent_cursor_id IS NULL))
 );
 --> statement-breakpoint
 CREATE TABLE "accounting"."sync_attempts" (

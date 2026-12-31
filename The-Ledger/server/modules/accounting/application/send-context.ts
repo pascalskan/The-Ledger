@@ -4,6 +4,7 @@ import { AUDIT_CATALOGUE } from "../domain/catalogue";
 import type { SettingsRepository } from "../domain/change-store";
 import { correctionNotice, type Held } from "../domain/differs";
 import type { Provider } from "../domain/providers";
+import { rowFacts } from "../domain/row-change";
 import type { Attempt, SendRepository, SendRow, StoredValues } from "../domain/send-store";
 import { isUnsettled, type RowFacts } from "../domain/state-machine";
 import type { RetryMinutes, SyncMode } from "../domain/values";
@@ -49,19 +50,23 @@ export const factsOf = (
   attempts: readonly Attempt[],
   sendFrom: string | null,
   current: StoredValues,
-): RowFacts => ({
-  status: row.status,
-  failureCode: row.failureCode,
-  needsCheck: row.needsCheck,
-  unsettled: attempts.some(isUnsettled),
-  excluded: row.excluded,
-  attemptCount: row.attemptCount,
-  held: row.held,
-  current,
-  neverAttempted: attempts.length === 0,
-  approvedOn: row.approvedOn,
-  sendFrom,
-});
+): RowFacts =>
+  rowFacts(
+    {
+      ...row,
+      heldState: row.held.state,
+      heldAmount: row.held.amount,
+      heldEntryDate: row.held.entryDate,
+      heldCategory: row.held.category,
+      currentVoided: current.voided,
+      currentAmount: current.amount,
+      currentEntryDate: current.entryDate,
+      currentCategory: current.category,
+    },
+    // Any send of the row, whichever it names: while one is unsettled the row stays as it is.
+    { unsettled: attempts.some(isUnsettled), neverAttempted: attempts.length === 0 },
+    sendFrom,
+  );
 
 /** The object of every entry about a row: its record, its job. */
 export const about = (row: Pick<SendRow, "recordId" | "jobId">) => ({

@@ -22,7 +22,7 @@ import {
 // one says IS NULL or IS NOT DISTINCT FROM.
 //
 // Writes of one unit, in this order: the attempt's outcome, late_outcome or settled_as; then held_*, with
-// status and needs_check in the same statement; then provider, in a statement of its own.
+// status and needs_check in the same statement; then provider, in a statement of its own if held or flag columns changed.
 
 export const accountingSchema = pgSchema("accounting");
 
@@ -301,14 +301,12 @@ export const sweepState = accountingSchema.table(
     correctionsRecentWatermark: at("corrections_recent_watermark").notNull(),
     correctionsRecentCursorAt: cursorAt("corrections_recent"),
     correctionsRecentCursorId: cursorId("corrections_recent"),
-    correctionsFullCursorAt: cursorAt("corrections_full"),
-    correctionsFullCursorId: cursorId("corrections_full"),
   },
   (table) => [
     primaryKey({ name: "sweep_state_pkey", columns: [table.companyId] }),
     check(
       "sweep_state_cursor_check",
-      sql`(records_recent_cursor_at IS NULL) = (records_recent_cursor_id IS NULL) AND (records_full_cursor_at IS NULL) = (records_full_cursor_id IS NULL) AND (corrections_recent_cursor_at IS NULL) = (corrections_recent_cursor_id IS NULL) AND (corrections_full_cursor_at IS NULL) = (corrections_full_cursor_id IS NULL)`,
+      sql`(records_recent_cursor_at IS NULL) = (records_recent_cursor_id IS NULL) AND (records_full_cursor_at IS NULL) = (records_full_cursor_id IS NULL) AND (corrections_recent_cursor_at IS NULL) = (corrections_recent_cursor_id IS NULL)`,
     ),
   ],
 );

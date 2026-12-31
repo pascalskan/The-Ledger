@@ -1,8 +1,10 @@
 import { tenantStatusPort, userAuthorityPort, type ModuleRegistration } from "../../platform";
+import { createRecordRouter } from "./api/record-router";
 import { createRouter } from "./api/router";
 import { createProviderUseCases } from "./application/providers";
+import { createRecordUseCases } from "./application/records";
 import { createSettingsUseCases } from "./application/settings";
-import { createDependencies, createTasks } from "./dependencies";
+import { createDependencies, createRecordDependencies, createTasks } from "./dependencies";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 import type { AccountingAdapter } from "./domain/providers";
 
@@ -32,7 +34,9 @@ export function createAccountingModule(options: AccountingModuleOptions = {}): M
     apiRouters: {
       "/accounting": (deps) => {
         const given = createDependencies(deps, simulatedProvider);
-        return createRouter(deps, createSettingsUseCases(given), createProviderUseCases(given));
+        const router = createRouter(deps, createSettingsUseCases(given), createProviderUseCases(given));
+        router.use(createRecordRouter(deps, createRecordUseCases(createRecordDependencies(deps))));
+        return router;
       },
     },
   };

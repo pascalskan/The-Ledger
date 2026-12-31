@@ -16,11 +16,13 @@ import type { AuditEntryInput, DomainEventInput, UnitOfWork } from "../../platfo
 import { getUserContexts, createIdentityModule } from "../identity";
 import { tenantModule } from "../tenant";
 import { createSendTask, type SendLimits } from "./application/send";
+import { createSweepTask } from "./application/sweep";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 import type { SendResult } from "./domain/providers";
 import { createAccountingModule, type AccountingAdapter } from "./index";
 import { sendRepository } from "./infrastructure/send-repository";
 import { settingsRepository } from "./infrastructure/settings-repository";
+import { sweepRepository } from "./infrastructure/sweep-repository";
 
 // The task `accounting.send` on the database, as the worker's role (Phase 6 spec §4.5). Each test has a
 // company of its own. Rows are made with triggers off, as the sweep would have made them.
@@ -300,6 +302,28 @@ function worker(adapter: AccountingAdapter | undefined, limits: Partial<SendLimi
     await task.run(job);
   };
   return { run, warned };
+}
+
+/** The sweep, as it runs beside the sending. */
+async function sweep(of: Company): Promise<void> {
+  const runner = createUnitOfWorkRunner({ pool: pools.worker, auditCatalogue });
+  const context = createSystemContext(of.id, "accounting.sweep");
+  await createSweepTask({ rows: sweepRepository, logger: { warn: () => undefined }, elapsed: () => 0 }).run({
+    companyId: context.companyId,
+    context,
+    runInTransaction: async (unit, work) => {
+      const entries: AuditEntryInput[] = [];
+      const result = await runner.run(
+        "accounting",
+        unit,
+        (uow) => work({ ...uow, audit: { append: (entry) => (entries.push(entry), uow.audit.append(entry)) } }),
+        { lockTimeoutMs: 5000 },
+      );
+      written.set(of.id, [...audits(of), ...entries]);
+      return result;
+    },
+    stopSignal: new AbortController().signal,
+  });
 }
 
 // The units of a run with one waiting row, automatic mode and no open request.
@@ -774,6 +798,44 @@ describe("what changes between the claim and the call", () => {
       destinationObjectType: "correction_record",
       destinationObjectId: correctionId,
     });
+  });
+
+  it("a correction the sweep stores during a first create is reported when the answer is recorded", async () => {
+    const own = await company();
+    const recordId = await waiting(own);
+    let correctionId = "";
+    const { adapter } = scripted([
+      async () => {
+        correctionId = await correct(own, recordId, 1, "15");
+        await sweep(own);
+        // Nothing is held yet, so the sweep stores the value and reports nothing.
+        expect(await rowOf(own, recordId)).toMatchObject({ current_amount: "15.00", correction_required_for: null });
+        return accepted("E1");
+      },
+    ]);
+    await worker(adapter, { maxSends: 1 }).run(own);
+    expect(await rowOf(own, recordId)).toMatchObject({ status: "pending", correction_required_for: correctionId });
+    expect(trail(own)).toEqual(["started", "succeeded", "correction_required"]);
+  });
+
+  it("an accepted send closes a correction nothing differs from any more", async () => {
+    const own = await company();
+    const recordId = await waiting(own);
+    const { adapter, steps } = scripted([accepted("E1")]);
+    const process = worker(adapter, { maxSends: 1 });
+    await process.run(own);
+    const first = await correct(own, recordId, 1, "15");
+    await sweep(own);
+    expect(await rowOf(own, recordId)).toMatchObject({ correction_required_for: first });
+    steps.push(async () => {
+      await correct(own, recordId, 2, "12");
+      await sweep(own);
+      return refused();
+    });
+    await process.run(own);
+    // Refused, and the books hold what the record says again.
+    expect(await rowOf(own, recordId)).toMatchObject({ status: "synced", correction_required_for: null });
+    expect(trail(own).at(-1)).toBe("correction_failed");
   });
 
   it("a correction and a refusal: the new value goes next, counted afresh", async () => {

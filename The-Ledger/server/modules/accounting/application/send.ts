@@ -13,7 +13,7 @@ import {
   type Provider,
   type SendResult,
 } from "../domain/providers";
-import { applied, columnsOf } from "../domain/row-changes";
+import { applied, columnsOf } from "../domain/send-columns";
 import type { Attempt, AttemptPayload, OpenRequest, SendRow, StoredValues } from "../domain/send-store";
 import { decide, leaseOutcome, type Decision } from "../domain/state-machine";
 import { FAILURE_CODES, type Operation, type RequestEnding } from "../domain/values";

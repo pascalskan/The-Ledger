@@ -1,6 +1,6 @@
 import type { HeldRecord } from "./held";
 import type { Provider } from "./providers";
-import type { RowColumns } from "./row-changes";
+import type { SendColumns } from "./send-columns";
 import type { SentValue } from "./differs";
 import type {
   LateOutcome,
@@ -77,7 +77,7 @@ export interface Attempt extends AttemptPayload {
 }
 
 /** One statement over a row; the provider moves in a statement of its own (§3.3). */
-export interface RowWrite extends Omit<RowColumns, "provider"> {
+export interface RowWrite extends Omit<SendColumns, "provider"> {
   readonly values?: StoredValues;
   /** The correction to report as required, or null to close the one reported. */
   readonly correctionRequiredFor?: string | null;

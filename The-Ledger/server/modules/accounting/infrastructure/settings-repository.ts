@@ -98,8 +98,6 @@ export const settingsRepository: SettingsRepository<UnitOfWork> = {
         correctionsRecentWatermark: start,
         correctionsRecentCursorAt: null,
         correctionsRecentCursorId: null,
-        correctionsFullCursorAt: null,
-        correctionsFullCursorId: null,
       })
       .where(tenantScope(sweepState, uow.context));
   },

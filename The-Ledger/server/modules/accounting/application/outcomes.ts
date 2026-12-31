@@ -3,7 +3,7 @@ import type { UnitOfWork } from "../../../platform";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "../domain/catalogue";
 import { sameSentValue, type SentValue } from "../domain/differs";
 import { heldFromAccepted, type HeldRecord } from "../domain/held";
-import { applied, columnsOf } from "../domain/row-changes";
+import { applied, columnsOf } from "../domain/send-columns";
 import type { Attempt, SendRow, StoredValues } from "../domain/send-store";
 import {
   decide,

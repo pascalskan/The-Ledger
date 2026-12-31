@@ -1,5 +1,5 @@
 import type { Provider } from "./providers";
-import type { RowColumns } from "./row-changes";
+import type { QueuePatch } from "./row-change";
 import type {
   HeldState,
   LateOutcome,
@@ -77,13 +77,10 @@ export interface AttemptFacts {
 }
 
 /**
- * Of a row's changes, what a settings or provider change makes. A new provider goes in the same statement:
+ * The queue's columns and, where the row takes another provider, that too: in the same statement, since
  * these rows hold nothing before and after (§3.3).
  */
-export type RowPatch = Pick<
-  RowColumns,
-  "status" | "attemptCount" | "failureCode" | "clearRequest" | "queuedNow" | "clearNextAttempt" | "provider"
->;
+export type RowPatch = QueuePatch & { readonly provider?: Provider };
 
 /**
  * The rows that may be touched; the state machine says which are. Both hold nothing, are not `syncing` and
