@@ -839,10 +839,11 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 
 **What that means.**
 - **At 100 e-mails in a day nothing more is sent** until midnight UTC: no worker can sign in and no link arrives. The limit counts for the whole Resend account, so for every company on it. The paid plan has no daily limit.
+- **A link that cannot be sent is lost, not kept for later** (existing rule of the event queue: five attempts, about 15 seconds). After a full day or a short outage somebody must ask for the link again. The Phase 6a plan proposes a slower retry, and a daily budget that keeps e-mails back for sign-in codes. Both should be in place before sign-in is opened.
 - Resend keeps the messages for 30 days, in the United States. Its agreement covers transfers from the UK. Whoever can open that account could read a code or link that still works: the account needs two-step sign-in, and the key may only send.
 - A web domain is needed, to send from. Without one Resend sends only to the account's own address.
 
-**Built switched off.** With no key and sender set, everything behaves as before: nothing is sent.
+**Built switched off** (December 31, 2026). `RESEND_API_KEY` and `EMAIL_FROM` switch it on, for the API and the worker, both or neither. Without them, and on a database whose name ends in `_test`, nothing is sent. It has never been tried with a real key.
 
 **Only the owner can do:** open the account, accept its terms, confirm the domain, and put the key and the sender's address in Replit's Secrets.
 
