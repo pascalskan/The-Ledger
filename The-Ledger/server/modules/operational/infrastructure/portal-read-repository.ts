@@ -1,4 +1,4 @@
-import { and, asc, count, eq, gte, gt, isNull, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, eq, gte, gt, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { tenantWhere, type UnitOfWork } from "../../../platform";
 import { addDays, JOB_RANGE_MAX_DAYS, type CalendarDate } from "../domain/calendar-date";
 import type { ClientStatus } from "../domain/client";
@@ -201,6 +201,29 @@ export const portalReadRepository: PortalReadRepository<UnitOfWork> = {
       .where(tenantWhere(sites, uow.context, eq(sites.assignedPmId, userId)))
       .orderBy(asc(sites.siteId));
     return rows.map((row) => row.siteId);
+  },
+
+  async listManagedCrew(uow, managerId, statuses, workerId, limit) {
+    return uow.tx
+      .select({
+        internalWorkerUserId: jobAssignments.workerId,
+        jobIds: sql<string[]>`array_agg(${jobAssignments.jobId} ORDER BY ${jobAssignments.jobId})`,
+      })
+      .from(jobAssignments)
+      .innerJoin(jobs, ofJob(jobAssignments.jobId, jobAssignments.companyId))
+      .where(
+        tenantWhere(
+          jobAssignments,
+          uow.context,
+          eq(jobs.assignedPmId, managerId),
+          inArray(jobs.status, [...statuses]),
+          workerId === null ? undefined : eq(jobAssignments.workerId, workerId),
+          isNull(jobAssignments.removedAt),
+        ),
+      )
+      .groupBy(jobAssignments.workerId)
+      .orderBy(asc(jobAssignments.workerId))
+      .limit(limit);
   },
 
   async listCrew(uow, clientId, jobIds) {

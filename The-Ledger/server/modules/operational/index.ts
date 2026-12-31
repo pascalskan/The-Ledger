@@ -134,6 +134,8 @@ export const getSiteNames = (uow: UnitOfWork, siteIds: readonly string[]) =>
   portalReads.getSiteNames(portal, uow, siteIds);
 export const getJobOwner = (uow: UnitOfWork, jobId: string) => portalReads.getJobOwner(portal, uow, jobId);
 export const getSiteOwner = (uow: UnitOfWork, siteId: string) => portalReads.getSiteOwner(portal, uow, siteId);
+export const listManagedJobCrew = (uow: UnitOfWork, managerId: string, statuses: readonly string[], workerId?: string) =>
+  portalReads.listManagedJobCrew(portal, uow, managerId, statuses, workerId);
 export const listClientJobCrew = (uow: UnitOfWork, clientId: string, jobIds: readonly string[]) =>
   portalReads.listClientJobCrew(portal, uow, clientId, jobIds);
 export const listClientJobMilestones = (uow: UnitOfWork, clientId: string, jobId: string) =>

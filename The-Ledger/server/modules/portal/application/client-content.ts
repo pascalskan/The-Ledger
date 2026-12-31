@@ -24,9 +24,6 @@ import type { Operational, People } from "./operations";
 // at that moment: the actor's row is locked, then the job (§5.4), and only then is it asked whose it
 // is. An audit entry names the fields that changed, never their text.
 
-/** The most ids one read of another module takes. */
-const AT_ONCE = 200;
-
 export interface ContentDependencies {
   readonly run: RunInTransaction;
   readonly authority: UserAuthorityPort;
@@ -45,12 +42,6 @@ export interface SummaryView {
 const nameCursor = z.strictObject({ userId: z.string().uuid() });
 const nameQuery = z.strictObject({ limit: z.unknown(), cursor: z.unknown() }).partial();
 
-function chunks<T>(all: readonly T[]): T[][] {
-  const out: T[][] = [];
-  for (let at = 0; at < all.length; at += AT_ONCE) out.push(all.slice(at, at + AT_ONCE));
-  return out;
-}
-
 export function createClientContent(deps: ContentDependencies) {
   const { operational } = deps;
 
@@ -65,43 +56,16 @@ export function createClientContent(deps: ContentDependencies) {
   }
 
   /** Who is assigned now to the unfinished jobs a manager runs, and on which of those jobs. */
-  async function crewOfManager(uow: UnitOfWork, managerId: string): Promise<Map<string, string[]>> {
-    const jobIds = await operational.listManagedJobIds(uow, managerId, UNFINISHED_JOB_STATUSES);
-    const jobsOfClient = new Map<string, string[]>();
-    const clientOfSite = new Map<string, string>();
-    for (const some of chunks(jobIds)) {
-      for (const job of await operational.getJobContexts(uow, some)) {
-        let clientId = clientOfSite.get(job.siteId);
-        if (clientId === undefined) {
-          const site = await operational.getSiteOwner(uow, job.siteId);
-          if (site === null) continue;
-          clientId = site.clientId;
-          clientOfSite.set(job.siteId, clientId);
-        }
-        jobsOfClient.set(clientId, [...(jobsOfClient.get(clientId) ?? []), job.jobId]);
-      }
-    }
-    const crew = new Map<string, string[]>();
-    for (const [clientId, ids] of jobsOfClient) {
-      for (const some of chunks(ids)) {
-        for (const member of await operational.listClientJobCrew(uow, clientId, some)) {
-          crew.set(member.internalWorkerUserId, [...(crew.get(member.internalWorkerUserId) ?? []), member.jobId]);
-        }
-      }
-    }
-    return crew;
-  }
+  const crewOfManager = (uow: UnitOfWork, managerId: string, workerId?: string) =>
+    operational.listManagedJobCrew(uow, managerId, UNFINISHED_JOB_STATUSES, workerId);
 
   /** A PM names only a worker now on a job of theirs, confirmed with that job locked. */
   async function assertOwnCrew(uow: UnitOfWork, managerId: string, workerId: string): Promise<void> {
-    const jobIds = (await crewOfManager(uow, managerId)).get(workerId) ?? [];
-    for (const jobId of [...jobIds].sort()) {
+    const jobIds = (await crewOfManager(uow, managerId, workerId))[0]?.jobIds ?? [];
+    for (const jobId of jobIds) {
       if ((await operational.lockJobForSubmission(uow, jobId)) === null) continue;
-      if (!(await operational.isJobManager(uow, jobId, managerId))) continue;
-      const owner = await operational.getJobOwner(uow, jobId);
-      if (owner === null) continue;
-      const crew = await operational.listClientJobCrew(uow, owner.clientId, [jobId]);
-      if (crew.some((member) => member.internalWorkerUserId === workerId)) return;
+      // Read again, in a new statement: the manager or the assignment may have changed.
+      if ((await crewOfManager(uow, managerId, workerId))[0]?.jobIds.includes(jobId)) return;
     }
     throw new ForbiddenError();
   }
@@ -155,7 +119,7 @@ export function createClientContent(deps: ContentDependencies) {
         const { actor } = context;
         const own =
           actor.kind === "user" && isLimitedToOwnJobs(actor.role)
-            ? [...(await crewOfManager(uow, actorId)).keys()]
+            ? (await crewOfManager(uow, actorId)).map((member) => member.internalWorkerUserId)
             : null;
         const rows = await deps.crewNames.list(uow, after, limit + 1, own);
         return buildPage(rows, limit, (row) => ({ userId: row.userId }));
