@@ -214,7 +214,7 @@ The worker reads `identity` and `tenant.companies`, which `ledger_runtime` alrea
 
 ### 3.5 Indexes
 
-`sync_records`: `(company_id, provider, status, queued_at, sync_id)`; `(company_id, send_request_id) WHERE send_request_id IS NOT NULL AND status IN ('pending','failed')`; `(company_id, leased_until) WHERE status = 'syncing'`; `(company_id, created_at, sync_id)`; `(company_id, job_id, created_at, sync_id)`. `sync_attempts`: the unique key. `financial` already has the `approved_at` indexes (`migrations/0059`).
+`sync_records`: `(company_id, provider, status, queued_at, sync_id)`; `(company_id, send_request_id) WHERE send_request_id IS NOT NULL AND status IN ('pending','syncing','failed','needs_attention')`; `(company_id, queued_at, sync_id) WHERE status IN ('pending','failed') AND excluded_at IS NULL AND NOT needs_check` (the claim); `(company_id, leased_until) WHERE status = 'syncing'`; `(company_id, created_at, sync_id)`; `(company_id, job_id, created_at, sync_id)`. `sync_attempts`: the unique key. `financial` already has the `approved_at` indexes (`migrations/0059`).
 
 ### 3.6 Personal data and erasure
 
