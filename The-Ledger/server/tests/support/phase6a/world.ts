@@ -23,6 +23,7 @@ import { drainOutbox } from '../outbox-helpers.ts';
 import { gateClock } from '../phase2/clock.ts';
 import { recordingEmail } from '../phase2/email.ts';
 import { passwordEngine } from '../phase2/password-engine.ts';
+import { DELIVERABLES, MILESTONES, seedItem } from '../phase3/items.ts';
 import { seedWorkerProfile, seedWorkerRate } from '../phase3/part-1.ts';
 import { seedAssignment } from '../phase3/part-2.ts';
 import { msIso, seedShift, shifted } from '../phase3/shifts.ts';
@@ -272,6 +273,18 @@ async function clientWorld(gate: WorldGate, f: Fixture, key: 'x' | 'y' | 'other'
   // What makes the dated fields of a job and its items not null.
   await h.ownerQuery('UPDATE operational.jobs SET scheduled_end_date = scheduled_date + 1, updated_at = now() WHERE job_id = $1', [active.jobId]);
 
+  // A finished milestone and an issued deliverable, so that their dates are filled.
+  const done: string[] = [];
+  for (const [list, status, dates] of [
+    [MILESTONES, 'completed', 'target_date = current_date - 3, completed_date = current_date - 2'],
+    [DELIVERABLES, 'approved', 'issued_date = current_date - 2'],
+  ] as const) {
+    const title = text(`${key}-done`);
+    const itemId = await seedItem(h, list, c.companyId, active.jobId, users.ceo.userId, { title });
+    await h.ownerQuery(`UPDATE operational.${list.table} SET status = '${status}', ${dates}, updated_at = now() WHERE ${list.column} = $1`, [itemId]);
+    done.push(title);
+  }
+
   const scheduled = c.jobs.scheduled;
   const one = await hand(h, c.companyId, scheduled.jobId, users.ceo.userId);
   const photoBytes = jpeg();
@@ -307,7 +320,7 @@ async function clientWorld(gate: WorldGate, f: Fixture, key: 'x' | 'y' | 'other'
     shown: [
       ...Object.values(summaries), crewName.firstName, crewName.roleLabel, titles.summary, titles.photo, report.summary, report.observations[0],
       ...Object.values(made).flatMap((r) => [r.requestId, r.subject, r.details]), made.resolved.note, made.declined.reason,
-      account.accountId, account.contactName, shares.summary, shares.photo,
+      account.accountId, account.contactName, shares.summary, shares.photo, ...done,
     ],
     hidden: [
       // Never, to anybody's client.
