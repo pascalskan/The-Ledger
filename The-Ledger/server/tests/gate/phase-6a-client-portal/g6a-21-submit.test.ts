@@ -70,7 +70,10 @@ describe('G6a-20 and G6a-21: every type is taken, and nothing outside the portal
     const phone = '+44 7700 900123';
     await companyPhone(phone);
     const before = await otherRows();
-    expect(Object.keys(before).length).toBeGreaterThan(20);
+    const schemas = new Set(Object.keys(before).map((name) => name.split('.')[0]));
+    expect([...schemas].filter((s) => s!.startsWith('review')).length).toBeGreaterThan(0);
+    expect([...schemas].filter((s) => s!.startsWith('financial')).length).toBeGreaterThan(0);
+    expect(schemas.has('operational')).toBe(true);
     for (const type of REQUEST_TYPES) {
       const sent = body({ type, siteId: account.siteId });
       const res = await send(token, sent);
@@ -173,10 +176,13 @@ describe('G6a-19: what a client is refused', () => {
 
 // Not yet in this branch: a list filter naming a job the account does not see answers as an unknown id does.
 it.fails('G6a-01: /requests?jobId= with another client\'s job, a hidden one or none at all is 404', async () => {
-  const { token } = await signedIn();
+  // X's own account: X's draft and cancelled jobs are hidden from it, not merely somebody else's.
+  const account = await activate(gate, { companyId: f.x.companyId, clientId: f.x.clientId, siteId: f.x.sites[0].siteId, ceo: f.users.ceo });
+  const { accessToken: token } = await signInPortal(gate, account);
+  expect((await portal(gate, 'get', `/requests?jobId=${f.x.jobs.scheduled.jobId}`, { token })).status).toBe(200);
   const answers = [];
-  for (const jobId of [f.y.jobs.scheduled.jobId, f.other.jobs.scheduled.jobId, f.x.jobs.draft.jobId, randomUUID()]) {
+  for (const jobId of [f.y.jobs.scheduled.jobId, f.other.jobs.scheduled.jobId, f.x.jobs.draft.jobId, f.x.jobs.cancelled.jobId, randomUUID()]) {
     answers.push((await portal(gate, 'get', `/requests?jobId=${jobId}`, { token })).status);
   }
-  expect(answers).toEqual([404, 404, 404, 404]);
+  expect(answers).toEqual([404, 404, 404, 404, 404]);
 });

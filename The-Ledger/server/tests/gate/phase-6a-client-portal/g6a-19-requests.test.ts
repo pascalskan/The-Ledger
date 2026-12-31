@@ -122,8 +122,6 @@ describe('G6a-19: the steps of a request', () => {
     const wrong: string[] = [];
     for (const [from, seed] of FROM) {
       for (const step of STEPS) {
-        // Resolving what already reads as closed after seven days is left open: see the report.
-        if (from === 'old' && step === 'resolve') continue;
         if (THERE[step].includes(from)) continue;
         const request = await made(seed);
         const before = await state();
@@ -137,6 +135,13 @@ describe('G6a-19: the steps of a request', () => {
     }
     expect(wrong).toEqual([]);
   }, 60_000);
+
+  it('closing what already reads as closed after seven days answers 200 and writes nothing', async () => {
+    const request = await made({ status: 'resolved', resolvedSecondsAgo: 8 * DAY });
+    const before = await state();
+    expect((await take('close', request.requestId, ceo)).status).toBe(200);
+    expect(await state()).toEqual(before);
+  });
 
   it('a step already taken answers 200 and writes nothing; another note or reason is refused', async () => {
     for (const step of STEPS) {
@@ -329,12 +334,12 @@ describe('G6a-23: each step leaves its entry and its event, with statuses and no
 });
 
 describe('G6a-22: two at once, one wins', () => {
-  /** Holds one row, starts the requests, waits for `n` backends stopped by a lock, runs `change` and commits. */
+  /** Holds what `lock` locks, starts the requests, waits for `n` backends stopped by a lock, runs `change` and commits. */
   async function across<T>(lock: string, id: string, n: number, requests: () => Array<PromiseLike<T>>, change?: string, values: unknown[] = []): Promise<T[]> {
     return h.pools.owner.withClient(async (holder) => {
       await holder.query('BEGIN');
       try {
-        await holder.query(lock, [id]);
+        await holder.query(lock, id === '' ? [] : [id]);
         const sent = requests();
         await pollUntil(
           async () => (await h.ownerQuery(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`)).rowCount! >= n,
@@ -361,12 +366,16 @@ describe('G6a-22: two at once, one wins', () => {
     expect(await entries(request.requestId)).toHaveLength(1);
   });
 
-  it('two provisions of one client: one account', async () => {
+  it('two provisions of one client, by two CEOs, held together at the insert: one account', async () => {
     const c = await newClient(h, company(), f.users.ceo);
-    const [a, b] = await Promise.all([provision(gate, ceo, c, freshAddress()), provision(gate, ceo, c, freshAddress())]);
-    expect([a.status, b.status].sort()).toEqual([201, 409]);
-    const loser = a.status === 409 ? a : b;
-    expect(loser.body.error.code).toBe('CLIENT_HAS_ACCOUNT');
+    const other = await ceoToken(h, await seedUser(h, { companyId: company(), role: 'ceo' }));
+    // Reads go by the lock and inserts wait for it, so both have checked before either writes.
+    const [a, b] = await across('LOCK TABLE portal.accounts IN EXCLUSIVE MODE', '', 2, () => [
+      start(provision(gate, ceo, c, freshAddress())),
+      start(provision(gate, other, c, freshAddress())),
+    ]);
+    expect([a!.status, b!.status].sort()).toEqual([201, 409]);
+    expect((a!.status === 409 ? a! : b!).body.error.code).toBe('CLIENT_HAS_ACCOUNT');
     expect((await h.ownerQuery('SELECT 1 FROM portal.accounts WHERE client_id = $1', [c.clientId])).rowCount).toBe(1);
   });
 

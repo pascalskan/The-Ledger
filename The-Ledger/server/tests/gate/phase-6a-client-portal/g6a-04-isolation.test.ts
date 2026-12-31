@@ -106,7 +106,10 @@ describe('G6a-04: a token of one surface is nothing on the other', () => {
 
   it('a portal token is 401 on every /api/v1 route behind a token, and nothing is written', async () => {
     const { session } = await signedIn();
-    expect(routes.api.length).toBeGreaterThan(80);
+    expect(routes.api.length).toBeGreaterThan(150);
+    for (const prefix of ['/api/v1/clients', '/api/v1/review', '/api/v1/financial', '/api/v1/stock', '/api/v1/assets', '/api/v1/client-']) {
+      expect(routes.api.some((r) => r.path.startsWith(prefix)), prefix).toBe(true);
+    }
     expect(routes.api.filter((r) => r.path.startsWith('/api/v1/client-'))).not.toEqual([]);
     const before = await portalState(h, company());
     const let_in: string[] = [];

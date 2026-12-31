@@ -36,6 +36,7 @@ import {
   type PortalSession,
 } from '../../support/phase6a/app.ts';
 import { seedPortalFixture, type Fixture } from '../../support/phase6a/fixture.ts';
+import { passwordEngine } from '../../support/phase2/password-engine.ts';
 import { secretToken } from '../../support/phase2/seed.ts';
 import { start } from '../../support/phase2/http.ts';
 import { FIXTURE_PASSWORD } from '../../support/users.ts';
@@ -49,7 +50,7 @@ beforeAll(async () => {
   await h.fixtures();
   await drainOutbox(h);
   f = await seedPortalFixture(h);
-  gate = await portalGate(h);
+  gate = await portalGate(h, { engine: passwordEngine({ threads: 6 }) });
 }, 60_000);
 afterAll(async () => {
   await h?.close();
@@ -311,12 +312,15 @@ describe('G6a-13: the portal cannot fill the password queue', () => {
   it('beyond five places the portal is told the service is busy, and a member of staff still signs in', async () => {
     const latch = gate.engine.hold();
     const flood = Array.from({ length: 5 }, () => start(login(gate, freshAddress('flood'), WRONG)));
-    await pollUntil(async () => gate.engine.compared.length >= gate.engine.threads, { label: 'the portal comparisons' });
+    // Six turns are running at once at most: the portal's five have theirs, and one is left.
+    await pollUntil(async () => gate.engine.compared.length === 5, { label: 'the five portal comparisons' });
     const extra = await Promise.all(Array.from({ length: 5 }, () => login(gate, freshAddress('flood'), WRONG)));
     expect(extra.map((r) => [r.status, r.body.error?.code])).toEqual(extra.map(() => [503, 'SERVICE_BUSY']));
     const signing = start(
       request(gate.app).post('/api/v1/auth/login').set('Origin', TEST_APP_ORIGIN).send({ email: f.users.pm1.email, password: FIXTURE_PASSWORD }),
     );
+    // While the flood is still held, the member of staff is at their comparison.
+    await pollUntil(async () => gate.engine.compared.length === 6, { label: 'the staff comparison' });
     latch.release();
     const res = await signing;
     expect([res.status, res.body.data?.next]).toEqual([200, 'code']);

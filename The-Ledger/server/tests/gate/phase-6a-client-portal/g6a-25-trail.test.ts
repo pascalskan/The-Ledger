@@ -18,7 +18,6 @@ import {
   freshAddress,
   invite,
   login,
-  newClient,
   portal,
   portalGate,
   portalMails,
@@ -52,7 +51,8 @@ beforeAll(async () => {
   gate = await portalGate(h);
   h.logs.clear();
   const company = f.users.companyId;
-  const c = await newClient(h, company, f.users.ceo, f.users.pm1.userId);
+  // X, whose site holds access notes and contacts and whose own record holds what must not leave.
+  const c = { companyId: company, clientId: f.x.clientId, siteId: f.x.sites[0].siteId, ceo: f.users.ceo };
   const ceo = await ceoToken(h, f.users.ceo);
   const run = () => deliver(h, gate.worker, company);
   const links = new Set<string>();
@@ -180,6 +180,10 @@ describe('G6a-25: what is left behind holds no name, address, token or typed tex
     const { audit, events, logs } = await left();
     const never = [...f.x.never, ...f.y.never];
     expect(never.length).toBeGreaterThan(20);
+    // The site the account was scoped to and the requests named is one that holds such things.
+    const site = await h.ownerQuery<{ access_notes: string }>('SELECT access_notes FROM operational.sites WHERE site_id = $1', [f.x.sites[0].siteId]);
+    expect(never).toContain(site.rows[0]!.access_notes);
+    expect((await left()).audit).toContain(f.x.sites[0].siteId);
     const found = [audit, events, logs].map((text) => never.filter((m) => text.includes(m)).length);
     expect(found).toEqual([0, 0, 0]);
   });

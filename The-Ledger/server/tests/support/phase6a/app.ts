@@ -24,6 +24,7 @@ import type { RecordingEmail } from '../phase2/email.ts';
 import { deliver } from '../phase2/users-api.ts';
 import { loadOperational, operationalApp, providesArchivedWork, requiresCeoReentry } from '../phase3/part-1.ts';
 import { portFakes } from '../phase3/ports.ts';
+import { appModules } from '../phase5/app.ts';
 import { seedUser, signInAs, type SeededUser } from '../users.ts';
 import type { Fixture, FixtureClient } from './fixture.ts';
 
@@ -330,7 +331,8 @@ function routesOf(stack: Layer[], out: Array<{ method: string; path: string }> =
 
 /** Every route the gate app's registry holds: those behind a token by surface, and the public ones. */
 export async function mountedRoutes(h: Harness): Promise<{ api: MountedRoute[]; portal: MountedRoute[]; public: Array<MountedRoute & { surface: string }> }> {
-  const { registries } = await h.buildApp({ modules: [...(await portalModules(() => new Date())), portalProbe] });
+  // Every module of the product, so that a row about every route means every route.
+  const { registries } = await h.buildApp({ modules: [...(await appModules()), createPortalModule(), portalProbe] });
   const found = registries as unknown as {
     apiRouters: Array<{ namespace: string; router: { stack: Layer[] } }>;
     portalRouters: Array<{ namespace: string; router: { stack: Layer[] } }>;
