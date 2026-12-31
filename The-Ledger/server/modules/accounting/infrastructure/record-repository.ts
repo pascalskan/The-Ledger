@@ -12,7 +12,8 @@ import type {
   SettledAs,
   SyncStatus,
 } from "../domain/values";
-import { providers, syncAttempts, syncRecords } from "./schema";
+import { syncAttempts, syncRecords } from "./schema";
+import { settingsRepository } from "./settings-repository";
 
 const micros = (time: SQL) => sql<string | null>`to_char(${time} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
@@ -173,11 +174,5 @@ export const recordRepository: RecordRepository<UnitOfWork> = {
     return { counts, correctionRequired, simulated };
   },
 
-  async enabledProviders(uow) {
-    const found = await uow.tx
-      .select({ provider: providers.provider })
-      .from(providers)
-      .where(tenantWhere(providers, uow.context, eq(providers.enabled, true)));
-    return found.map((row) => row.provider as Provider);
-  },
+  enabledProviders: (uow) => settingsRepository.enabledProviders(uow),
 };

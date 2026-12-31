@@ -128,7 +128,8 @@ function runFor(deps: SweepDependencies, job: WorkerTaskJob) {
   /** False once the state was reset under the run, or it ends on a lock. */
   async function recent(feed: Feed, read: Read, state: SweepState): Promise<boolean> {
     let cursor = state.recent[feed];
-    let reached: string | null = null;
+    // A resumed run that finds nothing more has still reached where it left off.
+    let reached: string | null = cursor.approvedAt;
     while (!over() && !spent()) {
       const done = await page(read, cursor, true);
       cursor = done.last ?? cursor;
@@ -153,6 +154,8 @@ function runFor(deps: SweepDependencies, job: WorkerTaskJob) {
 
   async function passes(): Promise<void> {
     const begun = await unit(async (uow) => {
+      // A change of the start date resets the state, which may not exist yet: it is read after the change.
+      await rows.lockProvidersShared(uow);
       const settings = await rows.settings(uow);
       // With no start date nothing was ever enabled: there is no row and none to make.
       if (settings.sendFrom === null) return null;

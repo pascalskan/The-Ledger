@@ -34,6 +34,8 @@ export interface SettingsRepository<Unit> {
   lockProvidersExclusively(uow: Unit): Promise<void>;
   /** The defaults at version 0 while nothing has been saved. */
   read(uow: Unit): Promise<Settings>;
+  /** Lock 10a of §4.8, shared: no switch of provider or settings while a row is being written. */
+  lockProvidersShared(uow: Unit): Promise<void>;
   write(uow: Unit, settings: Settings, updatedBy: string): Promise<void>;
   enabledProviders(uow: Unit): Promise<readonly Provider[]>;
   setEnabled(uow: Unit, provider: Provider, enabled: boolean, changedBy: string): Promise<void>;

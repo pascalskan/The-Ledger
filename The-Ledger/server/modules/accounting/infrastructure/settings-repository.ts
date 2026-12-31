@@ -14,6 +14,8 @@ const DEFAULTS: Settings = {
   sendFrom: null,
 };
 
+const providerLock = (uow: UnitOfWork) => `accounting.provider:${uow.context.companyId}`;
+
 export const settingsRepository: SettingsRepository<UnitOfWork> = {
   async databaseName(uow) {
     const result = await uow.tx.execute(sql`SELECT current_database() AS name`);
@@ -21,8 +23,11 @@ export const settingsRepository: SettingsRepository<UnitOfWork> = {
   },
 
   async lockProvidersExclusively(uow) {
-    const key = `accounting.provider:${uow.context.companyId}`;
-    await uow.tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
+    await uow.tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${providerLock(uow)}, 0))`);
+  },
+
+  async lockProvidersShared(uow) {
+    await uow.tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtextextended(${providerLock(uow)}, 0))`);
   },
 
   async read(uow) {
