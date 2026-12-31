@@ -1,15 +1,21 @@
-import { userAuthorityPort, type ModuleDeps } from "../../platform";
+import { userAuthorityPort, type ModuleDeps, type PortalAuthorityPort } from "../../platform";
+import { createResetBucket } from "../identity";
 import { getClientSummary, listClientSiteRefs } from "../operational";
+import { getTenantContext } from "../tenant";
+import type { AuthDependencies } from "./application/auth-context";
+import { createPortalAuthority } from "./application/authority";
 import type { Clients, Dependencies, WorkerDependencies } from "./application/context";
 import type { RequestDependencies } from "./application/request-context";
+import { createLimitedLog } from "./application/limited-log";
 import {
   credentialRepository,
   linkCounterRepository,
   linkRepository,
   sessionRepository,
+  signInCounterRepository,
 } from "./infrastructure/access-repositories";
-import { accountRepository } from "./infrastructure/account-repository";
 import { requestRepository } from "./infrastructure/request-repository";
+import { accountRepository, addressRepository } from "./infrastructure/account-repository";
 
 // What the use cases are given: the platform's members, Operational's reads and the module's own
 // repositories.
@@ -57,3 +63,32 @@ export function createWorkerDependencies(deps: ModuleDeps): WorkerDependencies {
     links: linkRepository,
   };
 }
+
+/** The public routes' own. Called once for a process: the bucket and the log limit are its. */
+export function createAuthDependencies(deps: ModuleDeps): AuthDependencies {
+  const { portalAuth } = deps;
+  if (portalAuth === undefined) throw new Error("The portal needs the portal_auth capability");
+  return {
+    logger: deps.logger,
+    limitedLog: createLimitedLog(deps.logger),
+    resetBucket: createResetBucket(),
+    run: deps.runInTransaction,
+    auth: portalAuth,
+    async tenant(uow) {
+      const { status, lifecycleVersion } = await getTenantContext(uow);
+      return { status, lifecycleVersion };
+    },
+    clients,
+    accounts: accountRepository,
+    addresses: addressRepository,
+    credentials: credentialRepository,
+    sessions: sessionRepository,
+    links: linkRepository,
+    counters: linkCounterRepository,
+    attempts: signInCounterRepository,
+  };
+}
+
+/** The port asks for no capability: the platform calls it, and the worker has none. */
+export const portalAuthority = (): PortalAuthorityPort =>
+  createPortalAuthority({ clients, sessions: sessionRepository });

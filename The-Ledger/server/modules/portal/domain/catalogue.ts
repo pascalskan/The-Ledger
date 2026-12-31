@@ -23,6 +23,9 @@ export const AUDIT_CATALOGUE = {
   requestClosed: { type: "client_request_closed", jobRequired: false },
   requestJobLinked: { type: "job_created_from_client_request", jobRequired: false },
   requestViewed: { type: "client_viewed_request", jobRequired: false },
+  passwordSet: { type: "client_portal_password_set", jobRequired: false },
+  login: { type: "client_portal_login", jobRequired: false },
+  logout: { type: "client_portal_logout", jobRequired: false },
 } as const satisfies Record<string, Registration>;
 
 export const EVENT_CATALOGUE = {
@@ -36,4 +39,5 @@ export const EVENT_CATALOGUE = {
   requestResolved: { type: "ClientRequestResolved", jobRequired: false },
   requestDeclined: { type: "ClientRequestDeclined", jobRequired: false },
   requestJobCreated: { type: "ClientRequestJobCreated", jobRequired: false },
+  login: { type: "ClientPortalLogin", jobRequired: false },
 } as const satisfies Record<string, Registration>;

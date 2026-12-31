@@ -67,6 +67,7 @@ beforeAll(async () => {
       defaultLockTimeoutMs: 5000,
       tokenKeys: auth.platform,
       twoFactorKeys: config.twoFactorKeys,
+      portalTokenKey: auth.portal,
       appOrigin: "http://localhost:5000",
       emailTransport: noProviderEmailTransport,
     }),

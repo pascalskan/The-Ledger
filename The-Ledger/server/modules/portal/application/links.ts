@@ -14,14 +14,14 @@ export const sha256 = (value: Uint8Array | string): Buffer => createHash("sha256
 /** One in five minutes and five a day, per address, as Identity's. Over it the unit is refused. */
 export async function countInvitation(deps: Dependencies, uow: UnitOfWork, email: string): Promise<void> {
   const hash = sha256(email);
-  const current = await deps.counters.lock(uow, hash, "invitation");
+  const current = await deps.counters.lock(uow.tx, hash, "invitation");
   const now = await deps.accounts.readNow(uow);
   const decision = countLinkRequest(current, now);
   if (!decision.allowed) {
     const retryAfterSeconds = Math.max(1, Math.ceil((decision.retryAt.getTime() - now.getTime()) / 1000));
     throw new RefusedError("TOO_MANY_ATTEMPTS", { retryAfterSeconds });
   }
-  await deps.counters.save(uow, hash, "invitation", decision.counter);
+  await deps.counters.save(uow.tx, hash, "invitation", decision.counter);
 }
 
 export async function requestLink(uow: UnitOfWork, accountId: string, purpose: LinkPurpose): Promise<void> {

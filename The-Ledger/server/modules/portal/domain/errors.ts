@@ -12,7 +12,15 @@ export type RefusalCode =
   | "ID_IN_USE"
   | "ALREADY_LINKED"
   | "EMERGENCY_UNAVAILABLE"
-  | "RATE_LIMITED";
+  | "RATE_LIMITED"
+  /** The sign-in count's refusal: the code of `TOO_MANY_ATTEMPTS`, with its own sentence. */
+  | "SIGN_IN_BLOCKED"
+  | "INVALID_CREDENTIALS"
+  | "UNAUTHENTICATED"
+  | "REFRESH_SUPERSEDED"
+  | "INVALID_LINK"
+  | "TENANT_SUSPENDED"
+  | "TENANT_TERMINATED";
 
 export class RefusedError extends Error {
   override readonly name = "RefusedError";

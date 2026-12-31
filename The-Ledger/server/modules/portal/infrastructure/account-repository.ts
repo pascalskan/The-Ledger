@@ -1,7 +1,7 @@
-import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
-import { tenantScope, tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
+import { and, asc, desc, eq, inArray, isNull, ne, sql, type SQL } from "drizzle-orm";
+import { tenantScope, tenantValues, tenantWhere, type DbTransaction, type UnitOfWork } from "../../../platform";
 import type { AccountRecord, AccountStatus } from "../domain/account";
-import type { AccountRepository } from "../domain/repositories";
+import type { AccountRepository, AddressRepository } from "../domain/repositories";
 import { at } from "./expressions";
 import { accountSites, accounts } from "./schema";
 
@@ -136,8 +136,26 @@ export const accountRepository: AccountRepository<UnitOfWork> = {
       );
   },
 
+  async stampLogin(uow, accountId, when) {
+    await uow.tx
+      .update(accounts)
+      .set({ lastLoginAt: at(when) })
+      .where(tenantWhere(accounts, uow.context, eq(accounts.accountId, accountId)));
+  },
+
   async readNow(uow) {
     const result = await uow.tx.execute(sql`SELECT clock_timestamp()::text AS now`);
     return new Date((result.rows[0] as { now: string }).now);
+  },
+};
+
+export const addressRepository: AddressRepository<DbTransaction> = {
+  async find(tx, email) {
+    // No tenantWhere: this is how the company is found (§4.2). The index makes it at most one.
+    const [row] = await tx
+      .select({ companyId: accounts.companyId, accountId: accounts.accountId })
+      .from(accounts)
+      .where(and(eq(accounts.email, email), ne(accounts.status, "deactivated")));
+    return row ?? null;
   },
 };
