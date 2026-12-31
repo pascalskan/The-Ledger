@@ -40,6 +40,7 @@ function probe() {
     capabilities: ["auth", "email"],
     apiRouters: { "/__identity": (given) => ((deps = given), Router()) },
     subscribers: (given) => ((deps = given), []),
+    workerTasks: () => [{ name: "identity.wired", everyMs: 1000, run: async () => undefined }],
   };
   return {
     modules: [identity, stubTenantModule()],
@@ -91,6 +92,7 @@ describe("the entry points wire deps.auth and deps.email", { timeout: 60_000 }, 
       startLoop: false,
     });
     expect(worker).toBeDefined();
+    expect(worker!.registries.workerTasks.map((entry) => entry.task.name)).toEqual(["identity.wired"]);
     expect(given.deps().auth).toBeUndefined();
     await given.deps().email!.send({ kind: "reset", to: "person@example.invalid", token: "abc" });
     expect(given.sent).toMatchObject([{ link: `${ORIGIN}/set-password#token=abc` }]);
