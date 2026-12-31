@@ -6,6 +6,7 @@ import {
   parsePageQuery,
   type ExecutionContext,
   type Page,
+  ValidationError,
 } from "../../../platform";
 import type { AccountRecord } from "../domain/account";
 import { actorFor, idOf, type Dependencies } from "./context";
@@ -33,10 +34,15 @@ const cursorSchema = z.strictObject({
   accountId: z.string().uuid(),
 });
 
+const listQuery = z.strictObject({ limit: z.unknown(), cursor: z.unknown() }).partial();
+
 export function createAccountReads(deps: Dependencies) {
   return {
     async list(context: ExecutionContext, query: Readonly<Record<string, unknown>>): Promise<Page<AccountRecord>> {
       actorFor(context, "manageAccounts");
+      if (!listQuery.safeParse(query).success) {
+        throw new ValidationError(undefined, { query: ["This request's query is not valid."] });
+      }
       const { limit, cursor } = parsePageQuery(query);
       let after: { position: string; accountId: string } | null = null;
       if (cursor !== undefined) {
