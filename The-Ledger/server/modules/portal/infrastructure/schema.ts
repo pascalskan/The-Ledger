@@ -350,6 +350,41 @@ const xid8 = customType<{ data: string }>({ dataType: () => "xid8" });
 // The documents of §3.3: what staff shared with a client. A share is a copy. Each kind of this job
 // has its columns; `file` and its upload join with their job (M4b). The keys out of the schema are in
 // a custom migration.
+/** A file staff upload for a client (§3.3). One changes once: the checked copy is named. */
+export const uploads = portalSchema.table(
+  "uploads",
+  {
+    uploadId: uuid("upload_id").notNull(),
+    companyId: companyId(),
+    siteId: uuid("site_id").notNull(),
+    jobId: uuid("job_id"),
+    contentType: text("content_type").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    storageKey: text("storage_key"),
+    uploadedBy: uuid("uploaded_by").notNull(),
+    createdAt: stamped("created_at"),
+  },
+  (table) => [
+    primaryKey({ name: "uploads_pkey", columns: [table.companyId, table.uploadId] }),
+    unique("uploads_storage_key_key").on(table.companyId, table.storageKey),
+    check("uploads_content_type_check", sql`content_type IN ('application/pdf','image/jpeg','image/png')`),
+    check("uploads_size_bytes_check", sql`size_bytes BETWEEN 1 AND 10485760`),
+    check(
+      "uploads_storage_key_check",
+      sql`storage_key ~ ('^' || company_id::text || '/files/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')`,
+    ),
+    // One person's count, and the list of a site's or a job's documents.
+    index("uploads_company_id_uploaded_by_created_at_idx").on(table.companyId, table.uploadedBy, table.createdAt),
+    index("uploads_site_id_job_id_created_at_idx").on(
+      table.companyId,
+      table.siteId,
+      table.jobId,
+      table.createdAt,
+      table.uploadId,
+    ),
+  ],
+);
+
 export const documentShares = portalSchema.table(
   "document_shares",
   {
@@ -363,6 +398,7 @@ export const documentShares = portalSchema.table(
     title: text("title").notNull(),
     reportSubmissionId: uuid("report_submission_id"),
     sourceFileId: uuid("source_file_id"),
+    uploadId: uuid("upload_id"),
     correctionNo: integer("correction_no"),
     workSummary: text("work_summary"),
     storageKey: text("storage_key"),
@@ -378,8 +414,21 @@ export const documentShares = portalSchema.table(
   },
   (table) => [
     primaryKey({ name: "document_shares_pkey", columns: [table.companyId, table.shareId] }),
-    unique("document_shares_storage_key_key").on(table.companyId, table.storageKey),
-    check("document_shares_kind_check", sql`kind IN ('report_summary','report_photo')`),
+    // A copy of its own for each photo share. Shares of one upload name its one kept file.
+    uniqueIndex("document_shares_storage_key_idx")
+      .on(table.companyId, table.storageKey)
+      .where(sql`kind <> 'file'`),
+    foreignKey({
+      name: "document_shares_upload_id_fkey",
+      columns: [table.companyId, table.uploadId],
+      foreignColumns: [uploads.companyId, uploads.uploadId],
+    }).onDelete("restrict"),
+    check("document_shares_upload_check", sql`(kind = 'file') = (upload_id IS NOT NULL)`),
+    check(
+      "document_shares_file_check",
+      sql`kind <> 'file' OR (report_submission_id IS NULL AND source_file_id IS NULL AND correction_no IS NULL AND work_summary IS NULL AND storage_key IS NOT NULL AND content_type IS NOT NULL AND content_type IN ('application/pdf','image/jpeg','image/png') AND size_bytes IS NOT NULL AND size_bytes > 0)`,
+    ),
+    check("document_shares_kind_check", sql`kind IN ('report_summary','report_photo','file')`),
     check(
       "document_shares_category_check",
       sql`category IN ('work_report','qa_summary','site_photo','risk_assessment','method_statement','certificate','other')`,

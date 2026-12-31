@@ -5,12 +5,14 @@ import type { ShareCategory, ShareKind, ShareLine } from "./document";
 export interface NewShare {
   readonly clientId: string;
   readonly siteId: string;
-  readonly jobId: string;
+  /** Null for a site's own document. */
+  readonly jobId: string | null;
   readonly kind: ShareKind;
   readonly category: ShareCategory;
   readonly title: string;
-  readonly reportSubmissionId: string;
+  readonly reportSubmissionId: string | null;
   readonly sourceFileId: string | null;
+  readonly uploadId: string | null;
   readonly correctionNo: number | null;
   readonly workSummary: string | null;
   readonly storageKey: string | null;
@@ -19,10 +21,8 @@ export interface NewShare {
   readonly sharedBy: string;
 }
 
-export interface ShareRecord extends Omit<NewShare, "jobId" | "reportSubmissionId"> {
+export interface ShareRecord extends NewShare {
   readonly shareId: string;
-  readonly jobId: string | null;
-  readonly reportSubmissionId: string | null;
   readonly status: "active" | "revoked";
   readonly sharedAt: Date;
   /** `sharedAt` as a cursor writes it, to the microsecond. */
@@ -34,6 +34,12 @@ export interface ShareRecord extends Omit<NewShare, "jobId" | "reportSubmissionI
 export interface SharePosition {
   readonly position: string;
   readonly shareId: string;
+}
+
+/** The shares a PM reads: of the jobs they manage, and of the sites they manage that are of no job. */
+export interface Managed {
+  readonly jobIds: readonly string[];
+  readonly siteIds: readonly string[];
 }
 
 /** What of one client an account reaches: active shares only, of the sites given. */
@@ -51,10 +57,10 @@ export interface ShareRepository<Uow> {
   lock(uow: Uow, shareId: string): Promise<ShareRecord | null>;
   revoke(uow: Uow, shareId: string, revokedBy: string): Promise<void>;
   lines(uow: Uow, shareId: string): Promise<ShareLine[]>;
-  /** Newest first. `managedJobIds` null: every share. */
+  /** Newest first. `managed` null: every share. */
   listForStaff(
     uow: Uow,
-    filter: { readonly managedJobIds: readonly string[] | null; readonly jobId: string | null; readonly siteId: string | null },
+    filter: { readonly managed: Managed | null; readonly jobId: string | null; readonly siteId: string | null },
     after: SharePosition | null,
     limit: number,
   ): Promise<ShareRecord[]>;

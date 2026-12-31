@@ -12,6 +12,7 @@ import { createPortalDocumentRouter } from "./api/document-portal-router";
 import { createStaffDocumentRouter } from "./api/document-router";
 import { createPortalDocuments } from "./application/document-portal";
 import { createStaffDocuments } from "./application/document-staff";
+import { createStaffUploads } from "./application/document-uploads";
 import { createAccountCommands } from "./application/account-commands";
 import { createAccountReads } from "./application/account-reads";
 import { createClientContent } from "./application/client-content";
@@ -68,7 +69,8 @@ export function createPortalModule(): ModuleRegistration {
         const router = createStaffRouter(deps, createAccountReads(given), createAccountCommands(given));
         addContentRoutes(deps, router, createClientContent(createContentDependencies(deps)));
         // Documents (M4a): sharing is under the same path.
-        const documents = createStaffDocumentRouter(deps, createStaffDocuments(createDocumentDependencies(deps)));
+        const shared = createDocumentDependencies(deps);
+        const documents = createStaffDocumentRouter(deps, createStaffDocuments(shared), createStaffUploads(shared));
         return Router().use(router, documents);
       },
       // Requests (M3).

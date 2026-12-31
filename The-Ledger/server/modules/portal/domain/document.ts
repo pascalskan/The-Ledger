@@ -1,6 +1,6 @@
-// What a share of §3.3 is made of. The kind `file` and its upload join with their job (M4b).
+// What a share of §3.3 is made of.
 
-export const SHARE_KINDS = ["report_summary", "report_photo"] as const;
+export const SHARE_KINDS = ["report_summary", "report_photo", "file"] as const;
 export type ShareKind = (typeof SHARE_KINDS)[number];
 
 export const SHARE_CATEGORIES = [
