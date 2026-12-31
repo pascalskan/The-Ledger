@@ -1,10 +1,12 @@
 /** PHASE-6a-client-portal.md §9: G6a-04, G6a-05, G6a-06, G6a-29 and G6a-31. */
+import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { bind, createApiApp, importAuthKeys, loadApiConfig } from '../../../platform/testing/index.ts';
 import { portalAuthorityPort, type PortalAuthority } from '../../../platform/index.ts';
 import { createPortalModule } from '../../../modules/portal/index.ts';
+import { createPortalAuthorityCheck } from '../../../platform/auth/portal-authority-check.ts';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { GATE_PORTAL_SESSION_ID } from '../../support/ids.ts';
 import { encodeJwt, gateKeys, portalToken, TEST_APP_ORIGIN } from '../../support/keys.ts';
@@ -236,30 +238,21 @@ describe('G6a-06: the platform fails closed on what the portal answers', () => {
 });
 
 describe('G6a-06: with nobody to answer, nobody passes', () => {
-  it('an app with no provider of platform.portalAuthority refuses a live session, and does not say yes', async () => {
-    const config = loadApiConfig(apiEnv({ TENANT_STATUS_CACHE_MS: '0' }), { loadDotEnv: false });
+  it('an app with portal routes and no provider of platform.portalAuthority does not start', async () => {
+    const config = loadApiConfig(apiEnv(), { loadDotEnv: false });
     if (config.mode !== 'full') throw new Error('gate: full mode');
-    const { session } = await signedIn();
     const { logger } = await h.buildApp();
+    const auth = await importAuthKeys(config);
     const unprovided = (await portalModules(() => new Date())).map((m) => (m.name === 'portal' ? { ...m, providesPorts: [] } : m));
-    let status: number;
-    try {
-      const app = createApiApp({
-        config,
-        logger,
-        db: h.pools.app,
-        auth: await importAuthKeys(config),
-        modules: [...unprovided, portalProbe],
-        emailTransport: recordingEmail().transport,
-        passwordEngine: passwordEngine(),
-      });
-      status = (await request(app).get('/portal/v1/__who/who').set('Authorization', `Bearer ${session.accessToken}`)).status;
-    } catch (error) {
-      // Refusing to start is failing closed too, and only for this reason.
-      expect((error as Error).message).toMatch(/portalAuthority/);
-      return;
-    }
-    expect(status).toBeGreaterThanOrEqual(400);
+    expect(() =>
+      createApiApp({ config, logger, db: h.pools.app, auth, modules: [...unprovided, portalProbe], emailTransport: recordingEmail().transport, passwordEngine: passwordEngine() }),
+    ).toThrow(/platform\.portalAuthority/);
+  });
+
+  it('and the check itself, with no provider, refuses rather than letting the request by', async () => {
+    const check = createPortalAuthorityCheck({ platformPorts: { portalAuthority: () => undefined } } as never);
+    const subject = { companyId: company(), accountId: randomUUID(), sessionId: randomUUID(), clientId: randomUUID() } as never;
+    await expect(check(subject, 1)).rejects.toThrow();
   });
 });
 
