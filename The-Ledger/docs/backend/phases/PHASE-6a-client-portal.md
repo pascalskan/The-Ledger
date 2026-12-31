@@ -307,7 +307,7 @@ A request creates and changes nothing outside `portal`, and nothing about it ent
 
 ### 5.4 Races and lock order
 
-Order: the acting staff user (`lockAndConfirm`) → Operational rows, through its public locks → `portal.accounts` → other `portal` rows. No portal unit takes an Operational or Identity lock after a `portal` one, so no cycle with Phases 2 to 5.
+Order: the acting staff user (`lockAndConfirm`) → Operational rows, through its public locks → `portal.accounts` → the account's links, by an advisory lock (`links.hold`: the worker may lock no account row) → other `portal` rows. No portal unit takes an Operational or Identity lock after a `portal` one, so no cycle with Phases 2 to 5.
 
 | Race | Settled by |
 |---|---|
@@ -316,6 +316,7 @@ Order: the acting staff user (`lockAndConfirm`) → Operational rows, through it
 | PM removed from a job or site vs their answer or share | `lockJobForSubmission` then `isJobManager`; `lockSiteForUse` for a site |
 | Correction vs share | The share stores the correction number it read; a later one shows as `correctedSince` |
 | Job cancelled, site archived, scope narrowed, client switched off vs a read or submit | No lock: visibility is recomputed on the next read. A request that just beat a switch-off stays and staff see it |
+| A link being sent vs a reset, deactivation, address change or a password set | The worker, after the send, and each of those commands hold the account's links; if the account was written meanwhile and a link is still due, the event is retried and mails a fresh one, else the link is not stored |
 | Revoke vs download | The download reads the share in its unit; a link made just before lives 60 s |
 
 ---
