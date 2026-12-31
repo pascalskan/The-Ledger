@@ -1,6 +1,6 @@
 {
-  "id": "23908c33-8c07-4d1a-91b9-130ab7138eee",
-  "prevId": "d99cc43d-402a-4387-b6cd-938e62ce1acc",
+  "id": "58fee56d-9897-49bd-a35e-4fdc14d952c8",
+  "prevId": "09cb3269-7f01-40f3-8713-1c6d03162e57",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -702,7 +702,7 @@
         },
         "send_requests_record_count_check": {
           "name": "send_requests_record_count_check",
-          "value": "record_count >= 0 AND (scope <> 'records' OR record_count BETWEEN 1 AND 200)"
+          "value": "record_count >= 0"
         },
         "send_requests_ended_check": {
           "name": "send_requests_ended_check",
@@ -816,50 +816,62 @@
           "primaryKey": false,
           "notNull": true
         },
-        "record_watermark": {
-          "name": "record_watermark",
+        "records_recent_watermark": {
+          "name": "records_recent_watermark",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         },
-        "record_cursor_at": {
-          "name": "record_cursor_at",
+        "records_recent_cursor_at": {
+          "name": "records_recent_cursor_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
-        "record_cursor_id": {
-          "name": "record_cursor_id",
+        "records_recent_cursor_id": {
+          "name": "records_recent_cursor_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
         },
-        "correction_watermark": {
-          "name": "correction_watermark",
+        "records_full_cursor_at": {
+          "name": "records_full_cursor_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "records_full_cursor_id": {
+          "name": "records_full_cursor_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "corrections_recent_watermark": {
+          "name": "corrections_recent_watermark",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         },
-        "correction_cursor_at": {
-          "name": "correction_cursor_at",
+        "corrections_recent_cursor_at": {
+          "name": "corrections_recent_cursor_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
-        "correction_cursor_id": {
-          "name": "correction_cursor_id",
+        "corrections_recent_cursor_id": {
+          "name": "corrections_recent_cursor_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
         },
-        "full_cursor_at": {
-          "name": "full_cursor_at",
+        "corrections_full_cursor_at": {
+          "name": "corrections_full_cursor_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
-        "full_cursor_id": {
-          "name": "full_cursor_id",
+        "corrections_full_cursor_id": {
+          "name": "corrections_full_cursor_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
@@ -880,7 +892,7 @@
       "checkConstraints": {
         "sweep_state_cursor_check": {
           "name": "sweep_state_cursor_check",
-          "value": "(record_cursor_at IS NULL) = (record_cursor_id IS NULL) AND (correction_cursor_at IS NULL) = (correction_cursor_id IS NULL) AND (full_cursor_at IS NULL) = (full_cursor_id IS NULL)"
+          "value": "(records_recent_cursor_at IS NULL) = (records_recent_cursor_id IS NULL) AND (records_full_cursor_at IS NULL) = (records_full_cursor_id IS NULL) AND (corrections_recent_cursor_at IS NULL) = (corrections_recent_cursor_id IS NULL) AND (corrections_full_cursor_at IS NULL) = (corrections_full_cursor_id IS NULL)"
         }
       },
       "isRLSEnabled": false
@@ -1150,11 +1162,11 @@
         },
         "sync_attempts_outcome_check": {
           "name": "sync_attempts_outcome_check",
-          "value": "outcome IN ('accepted','refused','not_reached','unknown','not_made') AND (outcome IS NULL) = (finished_at IS NULL) AND (outcome IS NOT NULL OR (error_code IS NULL AND external_id IS NULL))"
+          "value": "outcome IN ('accepted','refused','not_reached','unknown','not_made')"
         },
-        "sync_attempts_late_check": {
-          "name": "sync_attempts_late_check",
-          "value": "late_outcome IN ('accepted','refused','not_reached','unknown') AND (late_outcome IS NULL) = (late_at IS NULL) AND (late_outcome IS NOT NULL OR late_external_id IS NULL)"
+        "sync_attempts_late_outcome_check": {
+          "name": "sync_attempts_late_outcome_check",
+          "value": "late_outcome IN ('accepted','refused','not_reached','unknown')"
         },
         "sync_attempts_settled_check": {
           "name": "sync_attempts_settled_check",

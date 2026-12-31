@@ -24,7 +24,7 @@ CREATE TABLE "accounting"."send_requests" (
 	CONSTRAINT "send_requests_pkey" PRIMARY KEY("company_id","request_id"),
 	CONSTRAINT "send_requests_provider_check" CHECK (provider IN ('quickbooks','xero','freshbooks','zoho','simulated')),
 	CONSTRAINT "send_requests_scope_check" CHECK (scope IN ('all','records')),
-	CONSTRAINT "send_requests_record_count_check" CHECK (record_count >= 0 AND (scope <> 'records' OR record_count BETWEEN 1 AND 200)),
+	CONSTRAINT "send_requests_record_count_check" CHECK (record_count >= 0),
 	CONSTRAINT "send_requests_ended_check" CHECK (ended_how IN ('lapsed','withdrawn','provider_off') AND (ended_at IS NULL) = (ended_how IS NULL))
 );
 --> statement-breakpoint
@@ -47,16 +47,18 @@ CREATE TABLE "accounting"."settings" (
 --> statement-breakpoint
 CREATE TABLE "accounting"."sweep_state" (
 	"company_id" uuid NOT NULL,
-	"record_watermark" timestamp with time zone NOT NULL,
-	"record_cursor_at" timestamp with time zone,
-	"record_cursor_id" uuid,
-	"correction_watermark" timestamp with time zone NOT NULL,
-	"correction_cursor_at" timestamp with time zone,
-	"correction_cursor_id" uuid,
-	"full_cursor_at" timestamp with time zone,
-	"full_cursor_id" uuid,
+	"records_recent_watermark" timestamp with time zone NOT NULL,
+	"records_recent_cursor_at" timestamp with time zone,
+	"records_recent_cursor_id" uuid,
+	"records_full_cursor_at" timestamp with time zone,
+	"records_full_cursor_id" uuid,
+	"corrections_recent_watermark" timestamp with time zone NOT NULL,
+	"corrections_recent_cursor_at" timestamp with time zone,
+	"corrections_recent_cursor_id" uuid,
+	"corrections_full_cursor_at" timestamp with time zone,
+	"corrections_full_cursor_id" uuid,
 	CONSTRAINT "sweep_state_pkey" PRIMARY KEY("company_id"),
-	CONSTRAINT "sweep_state_cursor_check" CHECK ((record_cursor_at IS NULL) = (record_cursor_id IS NULL) AND (correction_cursor_at IS NULL) = (correction_cursor_id IS NULL) AND (full_cursor_at IS NULL) = (full_cursor_id IS NULL))
+	CONSTRAINT "sweep_state_cursor_check" CHECK ((records_recent_cursor_at IS NULL) = (records_recent_cursor_id IS NULL) AND (records_full_cursor_at IS NULL) = (records_full_cursor_id IS NULL) AND (corrections_recent_cursor_at IS NULL) = (corrections_recent_cursor_id IS NULL) AND (corrections_full_cursor_at IS NULL) = (corrections_full_cursor_id IS NULL))
 );
 --> statement-breakpoint
 CREATE TABLE "accounting"."sync_attempts" (
@@ -100,8 +102,8 @@ CREATE TABLE "accounting"."sync_attempts" (
 	CONSTRAINT "sync_attempts_amount_check" CHECK (amount >= 0 AND amount <> 'NaN' AND currency ~ '^[A-Z]{3}$'),
 	CONSTRAINT "sync_attempts_request_check" CHECK ((request_id IS NULL) = (requested_by IS NULL)),
 	CONSTRAINT "sync_attempts_prior_check" CHECK (jsonb_typeof(prior) = 'object'),
-	CONSTRAINT "sync_attempts_outcome_check" CHECK (outcome IN ('accepted','refused','not_reached','unknown','not_made') AND (outcome IS NULL) = (finished_at IS NULL) AND (outcome IS NOT NULL OR (error_code IS NULL AND external_id IS NULL))),
-	CONSTRAINT "sync_attempts_late_check" CHECK (late_outcome IN ('accepted','refused','not_reached','unknown') AND (late_outcome IS NULL) = (late_at IS NULL) AND (late_outcome IS NOT NULL OR late_external_id IS NULL)),
+	CONSTRAINT "sync_attempts_outcome_check" CHECK (outcome IN ('accepted','refused','not_reached','unknown','not_made')),
+	CONSTRAINT "sync_attempts_late_outcome_check" CHECK (late_outcome IN ('accepted','refused','not_reached','unknown')),
 	CONSTRAINT "sync_attempts_settled_check" CHECK (settled_as IN ('attempt','unchanged','current','nothing','another') AND (settled_as IS NULL) = (settled_by IS NULL) AND (settled_as IS NULL) = (settled_at IS NULL)),
 	CONSTRAINT "sync_attempts_error_code_check" CHECK (length(error_code) BETWEEN 1 AND 100 AND error_code = btrim(error_code) AND error_code !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]'),
 	CONSTRAINT "sync_attempts_external_id_check" CHECK (length(external_id) BETWEEN 1 AND 100 AND external_id = btrim(external_id) AND external_id !~ '[\u0001-\u001f\u007f-\u009f\u2028\u2029]'),

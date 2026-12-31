@@ -93,7 +93,14 @@ BEGIN
     RETURN NEW;
   END IF;
   -- (a) An accepted attempt of this row, with its values. An accepted send without an id keeps the row's.
-  IF NEW.confirmed_how = 'provider' AND EXISTS (
+  -- A new time of confirmation alone proves nothing new.
+  IF NEW.confirmed_how = 'provider'
+    AND (NEW.held_state, NEW.held_amount, NEW.held_entry_date, NEW.held_category, NEW.held_sequence,
+         NEW.held_attempt_id, NEW.external_id, NEW.confirmed_how)
+      IS DISTINCT FROM
+        (OLD.held_state, OLD.held_amount, OLD.held_entry_date, OLD.held_category, OLD.held_sequence,
+         OLD.held_attempt_id, OLD.external_id, OLD.confirmed_how)
+    AND EXISTS (
       SELECT 1 FROM accounting.sync_attempts AS a
        WHERE a.company_id = NEW.company_id AND a.sync_id = NEW.sync_id AND a.attempt_id = NEW.held_attempt_id
          AND (a.outcome = 'accepted' OR a.late_outcome = 'accepted')

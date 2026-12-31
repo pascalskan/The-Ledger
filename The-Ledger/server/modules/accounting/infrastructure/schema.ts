@@ -229,14 +229,8 @@ export const syncAttempts = accountingSchema.table(
     check("sync_attempts_amount_check", sql`amount >= 0 AND amount <> 'NaN' AND currency ~ '^[A-Z]{3}$'`),
     check("sync_attempts_request_check", sql`(request_id IS NULL) = (requested_by IS NULL)`),
     check("sync_attempts_prior_check", sql`jsonb_typeof(prior) = 'object'`),
-    check(
-      "sync_attempts_outcome_check",
-      sql`outcome IN ('accepted','refused','not_reached','unknown','not_made') AND (outcome IS NULL) = (finished_at IS NULL) AND (outcome IS NOT NULL OR (error_code IS NULL AND external_id IS NULL))`,
-    ),
-    check(
-      "sync_attempts_late_check",
-      sql`late_outcome IN ('accepted','refused','not_reached','unknown') AND (late_outcome IS NULL) = (late_at IS NULL) AND (late_outcome IS NOT NULL OR late_external_id IS NULL)`,
-    ),
+    check("sync_attempts_outcome_check", sql`outcome IN ('accepted','refused','not_reached','unknown','not_made')`),
+    check("sync_attempts_late_outcome_check", sql`late_outcome IN ('accepted','refused','not_reached','unknown')`),
     check(
       "sync_attempts_settled_check",
       sql`settled_as IN ('attempt','unchanged','current','nothing','another') AND (settled_as IS NULL) = (settled_by IS NULL) AND (settled_as IS NULL) = (settled_at IS NULL)`,
@@ -266,7 +260,7 @@ export const sendRequests = accountingSchema.table(
     primaryKey({ name: "send_requests_pkey", columns: [table.companyId, table.requestId] }),
     check("send_requests_provider_check", sql`provider IN ${providerList}`),
     check("send_requests_scope_check", sql`scope IN ('all','records')`),
-    check("send_requests_record_count_check", sql`record_count >= 0 AND (scope <> 'records' OR record_count BETWEEN 1 AND 200)`),
+    check("send_requests_record_count_check", sql`record_count >= 0`),
     check(
       "send_requests_ended_check",
       sql`ended_how IN ('lapsed','withdrawn','provider_off') AND (ended_at IS NULL) = (ended_how IS NULL)`,
@@ -274,26 +268,33 @@ export const sendRequests = accountingSchema.table(
   ],
 );
 
-/** T6-6: where the sweep is. A cursor is the sort key of the last row taken; null when a pass has ended. */
+const cursorAt = (name: string) => at(`${name}_cursor_at`);
+const cursorId = (name: string) => uuid(`${name}_cursor_id`);
+
+/**
+ * T6-6: where the sweep is, for records and for corrections. A cursor is the sort key of the last row
+ * taken; both parts are null when a pass has ended.
+ */
 export const sweepState = accountingSchema.table(
   "sweep_state",
   {
     companyId: companyId(),
-    recordWatermark: at("record_watermark").notNull(),
-    recordCursorAt: at("record_cursor_at"),
-    recordCursorId: uuid("record_cursor_id"),
-    correctionWatermark: at("correction_watermark").notNull(),
-    correctionCursorAt: at("correction_cursor_at"),
-    correctionCursorId: uuid("correction_cursor_id"),
-    // The pass that goes round every expense entry.
-    fullCursorAt: at("full_cursor_at"),
-    fullCursorId: uuid("full_cursor_id"),
+    recordsRecentWatermark: at("records_recent_watermark").notNull(),
+    recordsRecentCursorAt: cursorAt("records_recent"),
+    recordsRecentCursorId: cursorId("records_recent"),
+    recordsFullCursorAt: cursorAt("records_full"),
+    recordsFullCursorId: cursorId("records_full"),
+    correctionsRecentWatermark: at("corrections_recent_watermark").notNull(),
+    correctionsRecentCursorAt: cursorAt("corrections_recent"),
+    correctionsRecentCursorId: cursorId("corrections_recent"),
+    correctionsFullCursorAt: cursorAt("corrections_full"),
+    correctionsFullCursorId: cursorId("corrections_full"),
   },
   (table) => [
     primaryKey({ name: "sweep_state_pkey", columns: [table.companyId] }),
     check(
       "sweep_state_cursor_check",
-      sql`(record_cursor_at IS NULL) = (record_cursor_id IS NULL) AND (correction_cursor_at IS NULL) = (correction_cursor_id IS NULL) AND (full_cursor_at IS NULL) = (full_cursor_id IS NULL)`,
+      sql`(records_recent_cursor_at IS NULL) = (records_recent_cursor_id IS NULL) AND (records_full_cursor_at IS NULL) = (records_full_cursor_id IS NULL) AND (corrections_recent_cursor_at IS NULL) = (corrections_recent_cursor_id IS NULL) AND (corrections_full_cursor_at IS NULL) = (corrections_full_cursor_id IS NULL)`,
     ),
   ],
 );
