@@ -173,8 +173,11 @@ describe('G6-01 the value rules of 3.2', () => {
     ['sync_records', { ...HELD, confirmed_how: 'guess', confirmed_at: '2026-01-05' }],
     ['sync_records', { ...EXCLUDED, exclude_reason: 'x'.repeat(9) }], ['sync_records', { ...EXCLUDED, exclude_reason: 'x'.repeat(1001) }],
     ['sync_records', { answer_note: 'x'.repeat(9) }], ['sync_records', { answer_note: 'x'.repeat(501) }],
-    ['sync_attempts', { provider: 'sage' }], ['sync_attempts', { operation: 'delete' }], ['sync_attempts', { outcome: 'sent' }],
-    ['sync_attempts', { late_outcome: 'sent' }], ['sync_attempts', { settled_as: 'yes' }],
+    ['sync_attempts', { provider: 'sage' }], ['sync_attempts', { operation: 'delete' }], ['sync_attempts', { outcome: 'sent', called_at: '2026-01-05' }],
+    // each with what its neighbours require, so that only the value is wrong
+    ['sync_attempts', { late_outcome: 'sent', outcome: 'refused', called_at: '2026-01-05' }],
+    ['sync_attempts', { late_outcome: 'unknown', outcome: 'unknown', called_at: '2026-01-05' }],
+    ['sync_attempts', { settled_as: 'yes', settled_by: '00000000-0000-4000-8000-000000000001', settled_at: '2026-01-05', outcome: 'unknown', called_at: '2026-01-05' }],
   ];
 
   it('G6-01: each value outside section 3 breaks a check (23514)', async () => {
@@ -198,7 +201,7 @@ describe('G6-01 the value rules of 3.2', () => {
       ['settings', { sync_mode: 'automatic', retry_minutes: 1440, default_provider: 'zoho' }],
       ['providers', { provider: 'freshbooks' }], ['send_requests', { scope: 'records', ended_at: '2026-01-05', ended_how: 'provider_off' }],
       ['sync_records', { status: 'not_needed', exclude_reason: 'x'.repeat(10), answer_note: 'x'.repeat(500), excluded_at: '2026-01-05', excluded_by: row.ceo }],
-      ['sync_attempts', { operation: 'void', outcome: 'unknown', settled_as: 'another', settled_by: row.ceo, settled_at: '2026-01-05' }],
+      ['sync_attempts', { operation: 'void', outcome: 'unknown', called_at: '2026-01-05', settled_as: 'another', settled_by: row.ceo, settled_at: '2026-01-05' }],
     ] as Array<[string, Record<string, unknown>]>) {
       expect([table, set, await bare(table, set)]).toEqual([table, set, { ok: true }]);
     }

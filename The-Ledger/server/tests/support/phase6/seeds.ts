@@ -35,7 +35,9 @@ export async function seedRecord(h: Harness, b: Books, which: 'expense' | 'direc
 export const attemptRow = (r: SyncRow, over: Record<string, unknown> = {}): Record<string, unknown> => ({
   company_id: r.companyId, attempt_id: randomUUID(), sync_id: r.syncId, attempt_no: 1, provider: 'simulated', reference: r.reference,
   operation: 'create', send_key: randomUUID(), amount: AMOUNT, currency: 'EUR', entry_date: DAY, category: CATEGORY, job_id: r.jobId,
-  sequence: 0, follows_correction: false, simulated: true, created_at: new Date().toISOString(), prior: priorOf(), ...over,
+  sequence: 0, follows_correction: false, simulated: (over.provider ?? 'simulated') === 'simulated', created_at: new Date().toISOString(), prior: priorOf(),
+  // 3.3: every answered send but `not_made` was called
+  ...(over.outcome && over.outcome !== 'not_made' ? { called_at: new Date().toISOString() } : {}), ...over,
 });
 export async function seedAttempt(h: Harness, r: SyncRow, over: Record<string, unknown> = {}): Promise<string> {
   const row = attemptRow(r, over);
