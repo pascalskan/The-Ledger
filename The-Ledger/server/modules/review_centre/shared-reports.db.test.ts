@@ -195,6 +195,19 @@ async function newShift(w: World, jobId: string = w.jobId) {
 }
 let hoursAgo = 1;
 
+const arrive = (w: World, fileId: string) =>
+  owner("UPDATE review.files SET storage_key = $2, uploaded_at = now() WHERE file_id = $1", [
+    fileId, `${w.companyId}/files/${randomUUID()}`,
+  ]);
+
+async function approve(w: World, id: string) {
+  await owner("UPDATE review.submissions SET opened_at = now(), opened_by = $2 WHERE submission_id = $1", [id, w.pm.userId]);
+  await owner(
+    "UPDATE review.submissions SET status = 'approved', decided_at = now(), decided_by = $2 WHERE submission_id = $1",
+    [id, w.pm.userId],
+  );
+}
+
 /** A report with one observation, a photo of it, a plain photo, one not arrived and one erased. */
 async function report(w: World, { status = "approved", shiftId, jobId = w.jobId, header = {}, summary = "Rewired" }: Seed = {}) {
   const shift = shiftId ?? (await newShift(w, jobId));
@@ -277,7 +290,7 @@ describe("an approved report", () => {
       { submissionId: r.id, submittedAt: at, capturedAt: null, photos: [shown(r.qa), shown(r.plain)], position: expect.any(String) },
     ]);
     expect(await read(w.pm, r.id)).toStrictEqual({
-      submissionId: r.id, jobId: w.jobId, submittedAt: at, capturedAt: null, correctionNo: 0, workSummary: "Rewired",
+      submissionId: r.id, internalJobId: w.jobId, submittedAt: at, capturedAt: null, correctionNo: 0, workSummary: "Rewired",
       observations: [
         { lineNo: 1, type: "defect", description: "Cracked cover" },
         { lineNo: 2, type: "safety", description: "Loose rail" },
@@ -285,7 +298,7 @@ describe("an approved report", () => {
       photos: [shown(r.qa), shown(r.plain)],
     });
     expect(await photo(w.ceo, r.plain)).toStrictEqual({
-      ...shown(r.plain), submissionId: r.id, jobId: w.jobId,
+      ...shown(r.plain), submissionId: r.id, internalJobId: w.jobId,
       internalStorageKey: expect.stringMatching(new RegExp(`^${w.companyId}/files/`)),
     });
     expect((await photo(w.ceo, r.qa))?.fileId).toBe(r.qa);
@@ -338,20 +351,65 @@ describe("what is not approved", () => {
     expect(await numbers(w.ceo, [r.id])).toEqual([]);
   });
 
-  it("answers an approved timesheet and an approved cost's receipt as unknown ones", async () => {
+  it("answers an approved timesheet as an unknown one", async () => {
     const w = await world();
     const shiftId = await newShift(w);
     const [sheet] = await owner<{ submission_id: string }>(
       "SELECT submission_id FROM review.submissions WHERE shift_id = $1", [shiftId],
     );
-    await owner("UPDATE review.submissions SET opened_at = now(), opened_by = $2 WHERE submission_id = $1", [sheet!.submission_id, w.pm.userId]);
-    await owner(
-      "UPDATE review.submissions SET status = 'approved', decided_at = now(), decided_by = $2 WHERE submission_id = $1",
-      [sheet!.submission_id, w.pm.userId],
-    );
+    await approve(w, sheet!.submission_id);
     expect(await read(w.ceo, sheet!.submission_id)).toBeNull();
     expect(await numbers(w.ceo, [sheet!.submission_id])).toEqual([]);
     expect(await list(w.ceo, w.jobId)).toEqual([]);
+  });
+
+  it("answers an approved cost and its arrived receipt as unknown ones", async () => {
+    const w = await world();
+    const [id, receipt] = [randomUUID(), randomUUID()];
+    await pools.owner.inTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO review.submissions (company_id, submission_id, submission_type, job_id, submitter_id, requires_ceo)
+         VALUES ($1, $2, 'expense', $3, $4, false)`,
+        [w.companyId, id, w.jobId, w.worker.userId],
+      );
+      await client.query(
+        `INSERT INTO review.expense_submissions (company_id, submission_id, amount, category, date_incurred, description)
+         VALUES ($1, $2, '12.50', 'travel', '2026-03-02', 'Bus')`,
+        [w.companyId, id],
+      );
+      await client.query(
+        `INSERT INTO review.files (company_id, file_id, submission_id, purpose, position, content_type, byte_size, uploaded_by)
+         VALUES ($1, $2, $3, 'receipt', 1, 'image/jpeg', 10, $4)`,
+        [w.companyId, receipt, id, w.worker.userId],
+      );
+    });
+    await arrive(w, receipt);
+    await approve(w, id);
+    expect(await photo(w.ceo, receipt)).toBeNull();
+    expect(await read(w.ceo, id)).toBeNull();
+    expect(await numbers(w.ceo, [id])).toEqual([]);
+    expect(await list(w.ceo, w.jobId)).toEqual([]);
+  });
+
+  it("answers an issue's arrived photo as an unknown one", async () => {
+    const w = await world();
+    await report(w);
+    const [issueId, fileId] = [randomUUID(), randomUUID()];
+    await pools.owner.inTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO review.issue_logs (company_id, issue_id, job_id, site_id, reported_by, issue_type, severity, title, description)
+         SELECT company_id, $2, job_id, site_id, $4, 'access', 'operational', 'Rail', 'Loose rail' FROM operational.jobs
+          WHERE company_id = $1 AND job_id = $3`,
+        [w.companyId, issueId, w.jobId, w.worker.userId],
+      );
+      await client.query(
+        `INSERT INTO review.files (company_id, file_id, issue_id, purpose, position, content_type, byte_size, uploaded_by)
+         VALUES ($1, $2, $3, 'issue_photo', 1, 'image/jpeg', 10, $4)`,
+        [w.companyId, fileId, issueId, w.worker.userId],
+      );
+    });
+    await arrive(w, fileId);
+    expect(await photo(w.ceo, fileId)).toBeNull();
   });
 
   it("answers nothing of another company, and refuses a worker", async () => {
@@ -433,7 +491,9 @@ describe("the list of a job's approved reports", () => {
     expect(await list(w.ceo, randomUUID())).toEqual([]);
     expect((await list(w.ceo, elsewhere.id))).toEqual([]);
     await expect(list(w.ceo, w.jobId, { after: null, limit: 202 })).rejects.toThrow("1 to 201");
-    await expect(list(w.ceo, w.jobId, { after: { position: "x", submissionId: a.id }, limit: 1 })).rejects.toThrow("A page starts");
+    for (const position of ["x", "2026-02-31T10:00:00.000000Z", "2026-13-45T99:99:99.000000Z", "0000-01-01T00:00:00.000000Z"]) {
+      await expect(list(w.ceo, w.jobId, { after: { position, submissionId: a.id }, limit: 1 })).rejects.toThrow("A page starts");
+    }
     await expect(numbers(w.ceo, Array.from({ length: 201 }, () => randomUUID()))).rejects.toThrow("at most 200");
   });
 });

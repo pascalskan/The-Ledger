@@ -36,7 +36,7 @@ export interface SharedObservation {
 
 export interface ApprovedReportContent {
   readonly submissionId: string;
-  readonly jobId: string;
+  readonly internalJobId: string;
   readonly submittedAt: Date;
   readonly capturedAt: Date | null;
   /** The last correction applied to the text here; 0 where there is none. */
@@ -48,7 +48,7 @@ export interface ApprovedReportContent {
 
 export interface ApprovedReportPhoto extends ReportPhoto {
   readonly submissionId: string;
-  readonly jobId: string;
+  readonly internalJobId: string;
   readonly internalStorageKey: string;
 }
 

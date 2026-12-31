@@ -22,6 +22,14 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** As the repository writes a position. */
 const POSITION = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/;
 
+/** A moment that exists: 30 February would be refused by the database, not here. */
+function isMoment(position: string): boolean {
+  if (!POSITION.test(position) || position.startsWith("0000")) return false;
+  const toMilliseconds = position.slice(0, 23);
+  const parsed = new Date(`${toMilliseconds}Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(toMilliseconds);
+}
+
 export interface SharedReportDependencies {
   readonly shared: SharedReportRepository<UnitOfWork>;
 }
@@ -57,7 +65,7 @@ export function createSharedReports(deps: SharedReportDependencies) {
     ): Promise<ApprovedReportSummary[]> {
       reviewerOf(uow.context);
       if (!Number.isInteger(limit) || limit < 1 || limit > PAGE_MAX) throw new Error("Ask for 1 to 201 rows");
-      if (after !== null && !(UUID.test(after.submissionId) && POSITION.test(after.position))) {
+      if (after !== null && !(UUID.test(after.submissionId) && isMoment(after.position))) {
         throw new Error("A page starts after a report's position and id");
       }
       return UUID.test(jobId) ? deps.shared.listOfJob(uow, jobId, after, limit) : [];

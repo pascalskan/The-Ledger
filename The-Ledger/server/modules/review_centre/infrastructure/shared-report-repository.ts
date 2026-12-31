@@ -33,7 +33,7 @@ interface SummaryRow extends Record<string, unknown> {
 
 interface ReportRow extends Record<string, unknown> {
   submissionId: string;
-  jobId: string;
+  internalJobId: string;
   submittedAt: number;
   capturedAt: number | null;
   correctionNo: number;
@@ -48,7 +48,7 @@ interface PhotoRow extends Record<string, unknown> {
   contentType: ReportPhoto["contentType"];
   byteSize: number;
   submissionId: string;
-  jobId: string;
+  internalJobId: string;
   internalStorageKey: string;
 }
 
@@ -82,7 +82,7 @@ export const sharedReportRepository: SharedReportRepository<UnitOfWork> = {
   // One statement: the text and the number of the last correction cannot disagree.
   async find(uow, submissionId) {
     const result = await uow.tx.execute<ReportRow>(
-      sql`SELECT s.submission_id AS "submissionId", s.job_id AS "jobId", ${epoch(sql`s.submitted_at`)} AS "submittedAt",
+      sql`SELECT s.submission_id AS "submissionId", s.job_id AS "internalJobId", ${epoch(sql`s.submitted_at`)} AS "submittedAt",
                  ${epoch(sql`s.captured_at`)} AS "capturedAt", ${lastCorrectionOf} AS "correctionNo",
                  r.work_summary AS "workSummary",
                  (SELECT coalesce(json_agg(json_build_object(
@@ -102,7 +102,7 @@ export const sharedReportRepository: SharedReportRepository<UnitOfWork> = {
     if (row === undefined) return null;
     return {
       submissionId: row.submissionId,
-      jobId: row.jobId,
+      internalJobId: row.internalJobId,
       submittedAt: date(row.submittedAt),
       capturedAt: optionalDate(row.capturedAt),
       correctionNo: row.correctionNo,
@@ -116,7 +116,7 @@ export const sharedReportRepository: SharedReportRepository<UnitOfWork> = {
   async findPhoto(uow, fileId) {
     const result = await uow.tx.execute<PhotoRow>(
       sql`SELECT f.file_id AS "fileId", f.content_type AS "contentType", f.byte_size AS "byteSize",
-                 s.submission_id AS "submissionId", s.job_id AS "jobId", f.storage_key AS "internalStorageKey"
+                 s.submission_id AS "submissionId", s.job_id AS "internalJobId", f.storage_key AS "internalStorageKey"
             FROM ${files} AS f
             JOIN ${submissions} AS s ON s.company_id = f.company_id AND s.submission_id = f.submission_id
            WHERE f.company_id = ${uow.context.companyId} AND f.file_id = ${fileId} AND ${arrivedPhoto}
