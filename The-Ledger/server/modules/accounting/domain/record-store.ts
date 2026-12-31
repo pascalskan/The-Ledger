@@ -94,6 +94,8 @@ export interface RecordKey {
 export interface RecordRepository<Unit> {
   list(uow: Unit, filter: RecordFilter, after: RecordKey | null, limit: number): Promise<readonly RecordRow[]>;
   one(uow: Unit, recordId: string): Promise<RecordRow | null>;
+  /** At most 200, in no order. */
+  many(uow: Unit, recordIds: readonly string[]): Promise<readonly RecordRow[]>;
   /** Newest first, those numbered below `before`. */
   attempts(uow: Unit, syncId: string, before: number | null, limit: number): Promise<readonly AttemptRow[]>;
   summary(uow: Unit): Promise<Summary>;

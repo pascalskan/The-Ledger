@@ -1,6 +1,6 @@
 import type { HeldRecord } from "./held";
 import type { Provider } from "./providers";
-import type { RowColumns } from "./row-changes";
+import type { SendColumns } from "./send-columns";
 import type { StoredValues } from "./sweep";
 import type { LateOutcome, Operation, Outcome, RequestScope, SettledAs, SyncStatus } from "./values";
 
@@ -44,6 +44,8 @@ export interface CommandAttempt {
   readonly outcome: Outcome | null;
   readonly lateOutcome: LateOutcome | null;
   readonly settledAs: SettledAs | null;
+  /** The request it was sent under. */
+  readonly requestId: string | null;
   /** What the row held before this send, money and times as the text stored. */
   readonly prior: HeldRecord;
 }
@@ -69,7 +71,7 @@ export interface NewRequest {
 }
 
 /** One statement over a row; the provider moves in a statement of its own (§3.3). */
-export interface CommandWrite extends Omit<RowColumns, "provider" | "retryLater"> {
+export interface CommandWrite extends Omit<SendColumns, "provider" | "retryLater"> {
   readonly values?: StoredValues;
   /** The correction to report as required, or null to close the one reported. */
   readonly correctionRequiredFor?: string | null;
@@ -104,8 +106,6 @@ export interface CommandRepository<Unit> {
   insertRequest(uow: Unit, request: NewRequest): Promise<SendRequest | null>;
   requests(uow: Unit, after: RequestKey | null, limit: number): Promise<readonly SendRequest[]>;
   endRequest(uow: Unit, requestId: string, how: "withdrawn"): Promise<SendRequest | null>;
-  /** The records a request is known to name: rows that carry it and rows sent under it. */
-  namedBy(uow: Unit, requestId: string): Promise<readonly string[]>;
   /** How many rows of the provider are waiting to go. */
   countWaiting(uow: Unit, provider: Provider): Promise<number>;
 }

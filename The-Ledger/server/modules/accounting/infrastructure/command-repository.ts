@@ -145,6 +145,7 @@ export const commandRepository: CommandRepository<UnitOfWork> = {
         outcome: row.outcome as Outcome | null,
         lateOutcome: row.lateOutcome as LateOutcome | null,
         settledAs: row.settledAs as SettledAs | null,
+        requestId: row.requestId,
         prior: {
           state: before.state as HeldState,
           amount: before.amount,
@@ -260,25 +261,6 @@ export const commandRepository: CommandRepository<UnitOfWork> = {
       )
       .returning(REQUEST);
     return row === undefined ? null : requestOf(row);
-  },
-
-  async namedBy(uow, requestId) {
-    const carried = await uow.tx
-      .select({ recordId: syncRecords.recordId })
-      .from(syncRecords)
-      .where(tenantWhere(syncRecords, uow.context, eq(syncRecords.sendRequestId, requestId)));
-    const sent = await uow.tx
-      .select({ recordId: syncRecords.recordId })
-      .from(syncRecords)
-      .where(
-        tenantWhere(
-          syncRecords,
-          uow.context,
-          sql`EXISTS (SELECT 1 FROM ${syncAttempts} WHERE ${syncAttempts.companyId} = ${syncRecords.companyId}
-            AND ${syncAttempts.syncId} = ${syncRecords.syncId} AND ${syncAttempts.requestId} = ${requestId})`,
-        ),
-      );
-    return [...carried, ...sent].map((row) => row.recordId);
   },
 
   async countWaiting(uow, provider) {

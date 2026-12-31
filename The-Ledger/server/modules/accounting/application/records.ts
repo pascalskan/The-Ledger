@@ -159,12 +159,8 @@ export async function recordViews(
   uow: UnitOfWork,
   recordIds: readonly string[],
 ): Promise<RecordView[]> {
-  const rows: RecordRow[] = [];
-  for (const recordId of recordIds) {
-    const row = await deps.records.one(uow, recordId);
-    if (row !== null) rows.push(row);
-  }
-  return viewsOf(deps, uow, rows);
+  const found = new Map((await deps.records.many(uow, recordIds)).map((row) => [row.recordId, row]));
+  return viewsOf(deps, uow, recordIds.flatMap((recordId) => found.get(recordId) ?? []));
 }
 
 export function createRecordUseCases(deps: RecordDependencies) {

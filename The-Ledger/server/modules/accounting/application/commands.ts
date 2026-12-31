@@ -24,7 +24,7 @@ import { correctionNotice, sameSentValue } from "../domain/differs";
 import { heldAfterAnswer, type AnswerGiven, type HeldRecord, type SentAttempt } from "../domain/held";
 import { PROVIDERS, type Provider } from "../domain/providers";
 import { rowFacts } from "../domain/row-change";
-import { applied, columnsOf } from "../domain/row-changes";
+import { applied, columnsOf } from "../domain/send-columns";
 import {
   decide,
   isUnsettled,
@@ -499,14 +499,20 @@ export function createCommandUseCases(deps: CommandDependencies) {
         const rows = scope === "records" ? await commands.lockRows(uow, ids) : [];
         const complete = scope === "all" || (await allRows(uow, ids, rows));
 
-        /** The request of this id if it is this one asked again. */
-        const same = async (found: SendRequest): Promise<SendView> => {
-          const named = scope === "records" ? await commands.namedBy(uow, found.requestId) : [];
+        const attemptsFor = await byRow(uow, rows);
+        /**
+         * The request of this id if it is this one asked again. Its records are not stored: every id given must
+         * still show that it was named, by the row's stamp or by a send under it, and the counts be equal.
+         */
+        const same = (found: SendRequest): SendView => {
+          const evidenced = (row: CommandRow) =>
+            row.sendRequestId === found.requestId ||
+            attemptsFor(row).some((attempt) => attempt.requestId === found.requestId);
           const repeats =
             found.requestedBy === userId &&
             found.scope === scope &&
             (input.provider === undefined || input.provider === found.provider) &&
-            (scope === "all" || (found.recordCount === ids.length && named.every((named) => ids.includes(named))));
+            (scope === "all" || (complete && found.recordCount === ids.length && rows.every(evidenced)));
           if (!repeats) throw refusal("ID_IN_USE");
           return viewOf(found);
         };
@@ -517,7 +523,6 @@ export function createCommandUseCases(deps: CommandDependencies) {
         const provider = input.provider ?? settings.defaultProvider;
         if (provider === null || !settings.enabled.includes(provider)) throw refusal("PROVIDER_NOT_ENABLED");
         if (!complete) throw refusal("NOT_WAITING");
-        const attemptsFor = await byRow(uow, rows);
         for (const row of rows) {
           if (row.provider !== provider) throw refusal("NOT_WAITING");
           decided(factsOf(row, attemptsFor(row), settings.sendFrom, row.stored), { type: "ask" });
@@ -547,8 +552,10 @@ export function createCommandUseCases(deps: CommandDependencies) {
         await deps.settings.lockProvidersExclusively(uow);
         const found = await commands.request(uow, requestId);
         if (found === null) throw new NotFoundError();
-        const ended = found.endedAt === null ? await commands.endRequest(uow, requestId, "withdrawn") : null;
-        if (ended === null) return viewOf(found);
+        if (found.endedAt !== null) return viewOf(found);
+        const ended = await commands.endRequest(uow, requestId, "withdrawn");
+        // The sending task ended it meanwhile, as done or lapsed.
+        if (ended === null) return viewOf((await commands.request(uow, requestId))!);
         const { provider, scope, recordCount } = ended;
         await uow.audit.append({
           entryType: AUDIT_CATALOGUE.requestEnded.type,

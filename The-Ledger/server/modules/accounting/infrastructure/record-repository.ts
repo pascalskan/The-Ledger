@@ -1,4 +1,4 @@
-import { and, desc, eq, lt, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, sql, type SQL } from "drizzle-orm";
 import { tenantScope, tenantWhere, type UnitOfWork } from "../../../platform";
 import type { Provider } from "../domain/providers";
 import { isUnsettled } from "../domain/state-machine";
@@ -120,6 +120,9 @@ export const recordRepository: RecordRepository<UnitOfWork> = {
     const [row] = await rowsWhere(uow, eq(syncRecords.recordId, recordId), 1);
     return row ?? null;
   },
+
+  many: (uow, recordIds) =>
+    rowsWhere(uow, inArray(syncRecords.recordId, [...recordIds]), recordIds.length),
 
   async attempts(uow, syncId, before, limit) {
     const found = await uow.tx

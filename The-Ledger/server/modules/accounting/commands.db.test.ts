@@ -283,6 +283,18 @@ async function unsettled(of: Company, operation: "create" | "update", columns: R
   return { recordId, attemptId: await attempt(of, recordId, { operation }) };
 }
 
+/** An approved adjustment to 15.00. */
+async function corrected(of: Company, recordId: string): Promise<string> {
+  const correctionId = randomUUID();
+  await seeded(
+    `INSERT INTO financial.correction_records (company_id, correction_id, request_id, record_id, sequence, kind,
+       job_id, currency, previous_amount, corrected_amount, approved_by, approved_at)
+     VALUES ($1, $2, $3, $4, 1, 'adjustment', $5, 'GBP', 12, 15, $6, clock_timestamp())`,
+    [of.companyId, correctionId, randomUUID(), recordId, of.jobId, of.ceo.userId],
+  );
+  return correctionId;
+}
+
 const stored = async (recordId: string) =>
   (
     await owner(
@@ -338,6 +350,35 @@ describe("asking to send", () => {
     expect(events(own)).toHaveLength(1);
     expect(await ask(own, { requestId, recordIds: [...ids].reverse(), provider: "simulated" })).toEqual(made);
     expect(types(own)).toHaveLength(1);
+  });
+
+  it("does not take other records for the same ones once the first carry it no longer", async () => {
+    const own = await company();
+    const [first, second] = [await row(own), await row(own)];
+    const requestId = randomUUID();
+    await ask(own, { requestId, recordIds: [first] });
+    await good(own.ceo, "post", "/do-not-send", { recordIds: [first], reason });
+    expect(await askRefused(own, { requestId, recordIds: [second] })).toEqual([409, "ID_IN_USE"]);
+
+    const again = randomUUID();
+    await ask(own, { requestId: again, recordIds: [second] });
+    await ask(own, { requestId: randomUUID(), recordIds: [second] });
+    expect(await askRefused(own, { requestId: again, recordIds: [await row(own)] })).toEqual([409, "ID_IN_USE"]);
+  });
+
+  it("answers a repeat whose record has since been sent under the request", async () => {
+    const own = await company();
+    const id = await row(own);
+    const body = { requestId: randomUUID(), recordIds: [id] };
+    const made = await ask(own, body);
+    await attempt(own, id, { outcome: "accepted" });
+    await seeded("UPDATE accounting.sync_attempts SET request_id = $2, requested_by = $3 WHERE company_id = $1", [
+      own.companyId,
+      body.requestId,
+      own.ceo.userId,
+    ]);
+    await seeded("UPDATE accounting.sync_records SET send_request_id = NULL WHERE record_id = $1", [id]);
+    expect(await ask(own, body)).toEqual(made);
   });
 
   it("refuses the same id with other content, also from another CEO", async () => {
@@ -402,7 +443,26 @@ describe("asking to send", () => {
     expect(types(own)).toEqual(["accounting_sync_requested"]);
   });
 
-  it("takes at most 200 records, and locks 200 given in any order", async () => {
+  it("locks two overlapping lists in one order, whichever way they are given", async () => {
+    const own = await company();
+    const ids: string[] = [];
+    for (let i = 0; i < 200; i += 1) ids.push(await row(own));
+    const lists = [ids, [...ids].reverse()];
+    for (let round = 0; round < 3; round += 1) {
+      const both = await Promise.all(
+        lists.map((recordIds) => call(own.ceo, "post", "/send-requests", { requestId: randomUUID(), recordIds })),
+      );
+      expect(both.map((res) => res.status)).toEqual([200, 200]);
+    }
+    const marked = await Promise.all(
+      lists.map((recordIds) => call(own.ceo, "post", "/do-not-send", { recordIds, reason })),
+    );
+    expect(marked.map((res) => res.status)).toEqual([200, 200]);
+    expect(marked[1]!.body.data.map((found: { recordId: string }) => found.recordId)).toEqual(lists[1]);
+    expect(types(own).filter((type) => type === "accounting_sync_excluded")).toHaveLength(200);
+  }, 60_000);
+
+  it("takes at most 200 records", async () => {
     const own = await company();
     const ids = Array.from({ length: 201 }, () => randomUUID());
     expect(await askRefused(own, { requestId: randomUUID(), recordIds: ids })).toEqual([400, "VALIDATION_ERROR"]);
@@ -417,6 +477,60 @@ describe("asking to send", () => {
     ]) {
       expect((await askRefused(own, body))[0], JSON.stringify(body)).toBe(400);
     }
+  });
+});
+
+describe("the providers' lock", () => {
+  /** Holds it from the owner's session until `release`, which first runs `changes`. */
+  async function holding(of: Company, mode: "exclusive" | "shared") {
+    const take = mode === "shared" ? "pg_advisory_xact_lock_shared" : "pg_advisory_xact_lock";
+    let release!: (changes?: string) => void;
+    let held!: () => void;
+    const locked = new Promise<void>((resolve) => (held = resolve));
+    const done = pools.owner.inTransaction(async (client) => {
+      await client.query(`SELECT ${take}(hashtextextended($1, 0))`, [`accounting.provider:${of.companyId}`]);
+      held();
+      const changes = await new Promise<string | undefined>((resolve) => (release = resolve));
+      if (changes !== undefined) await client.query(changes, [of.companyId]);
+    });
+    await locked;
+    return async (changes?: string) => {
+      release(changes);
+      await done;
+    };
+  }
+  const soon = () => new Promise((resolve) => setTimeout(resolve, 400));
+
+  it("makes a command wait for a switch under way, and see what it left", async () => {
+    const own = await company();
+    const id = await row(own, { status: "failed" });
+    const release = await holding(own, "exclusive");
+    let answered = false;
+    const retry = call(own.ceo, "post", `/records/${id}/retry`).then((res) => {
+      answered = true;
+      return res;
+    });
+    await soon();
+    const early = answered;
+    await release("UPDATE accounting.providers SET enabled = false WHERE company_id = $1 AND provider = 'simulated'");
+    const res = await retry;
+    expect([early, res.status, res.body.error?.code]).toEqual([false, 409, "PROVIDER_NOT_ENABLED"]);
+  });
+
+  it("makes a withdrawal wait for those holding it shared, as a claim does", async () => {
+    const own = await company();
+    const requestId = randomUUID();
+    await ask(own, { requestId, all: true });
+    const release = await holding(own, "shared");
+    let answered = false;
+    const withdrawal = call(own.ceo, "post", `/send-requests/${requestId}/withdraw`).then((res) => {
+      answered = true;
+      return res;
+    });
+    await soon();
+    const early = answered;
+    await release();
+    expect([early, (await withdrawal).status]).toEqual([false, 200]);
   });
 });
 
@@ -542,6 +656,29 @@ describe("what the other books hold", () => {
     expect(audits(own)).toHaveLength(1);
   });
 
+  it("settles the open send as `another` when the flagged one is answered", async () => {
+    const own = await company();
+    const id = await row(own, { status: "needs_attention", needs_check: true });
+    const late = await attempt(own, id, { outcome: "unknown", late: "accepted" });
+    await attempt(own, id, {});
+    await seeded("UPDATE accounting.sync_records SET check_attempt_id = $2 WHERE record_id = $1", [id, late]);
+    await answer(own, id, { answer: "attempt", attemptId: late });
+    expect(await attemptsOf(id)).toEqual([{ settled_as: null }, { settled_as: "another" }]);
+  });
+
+  it("`attempt` on a first create reports the correction that landed while it was out", async () => {
+    const own = await company();
+    const { recordId, attemptId } = await unsettled(own, "create");
+    const correction = await corrected(own, recordId);
+    expect(await answer(own, recordId, { answer: "attempt", attemptId })).toMatchObject({
+      accountingStatus: "waiting",
+      correctionRequired: true,
+      held: { amount: "12.00" },
+    });
+    expect((await stored(recordId)).correction).toBe(correction);
+    expect(types(own)).toEqual(["accounting_sync_recorded_by_hand", "accounting_sync_correction_required"]);
+  });
+
   it("`attempt` on a flagged row puts it back on that send's provider", async () => {
     const own = await company();
     const id = await row(own, { status: "needs_attention", needs_check: true, provider: "simulated" });
@@ -567,6 +704,14 @@ describe("what the other books hold", () => {
       expect(await answerRefused(own, sending, body)).toEqual([409, "SENDING"]);
     }
     expect(audits(own)).toEqual([]);
+  });
+
+  it("offers only the open send or the one that answered late, not another of the row", async () => {
+    const own = await company();
+    const id = await row(own, { status: "needs_attention", failure_code: "outcome_unknown" });
+    const earlier = await attempt(own, id, { outcome: "refused" });
+    await attempt(own, id, {});
+    expect(await answerRefused(own, id, { answer: "attempt", attemptId: earlier })).toEqual([409, "RECORD_CHANGED"]);
   });
 
   it("`current`: holds the record's values, keeps the entry's id, and closes a correction", async () => {
@@ -608,21 +753,16 @@ describe("what the other books hold", () => {
     expect(types(own)).toEqual(["accounting_sync_recorded_by_hand", "accounting_sync_excluded"]);
     await answer(own, id, body);
     expect(types(own)).toHaveLength(2);
-    // Asked of a row that holds that already but is not yet excluded: the exclusion alone is new.
+    // A row that holds that already but is not excluded: the answer is given, with both its entries.
     const other = await row(own);
     expect(await answer(own, other, body)).toMatchObject({ accountingStatus: "do_not_send" });
+    expect(types(own).slice(2)).toEqual(["accounting_sync_recorded_by_hand", "accounting_sync_excluded"]);
   });
 
   it("reports the correction an answer leaves differing, and closes it when nothing differs", async () => {
     const own = await company();
     const { recordId } = await unsettled(own, "update");
-    const correction = randomUUID();
-    await seeded(
-      `INSERT INTO financial.correction_records (company_id, correction_id, request_id, record_id, sequence, kind,
-         job_id, currency, previous_amount, corrected_amount, approved_by, approved_at)
-       VALUES ($1, $2, $3, $4, 1, 'adjustment', $5, 'GBP', 12, 15, $6, clock_timestamp())`,
-      [own.companyId, correction, randomUUID(), recordId, own.jobId, own.ceo.userId],
-    );
+    const correction = await corrected(own, recordId);
     // The books kept 10.00; the record is now 15.00.
     const found = await answer(own, recordId, { answer: "unchanged", note });
     expect(found).toMatchObject({ correctionRequired: true, current: { amount: "15.00", sequence: 1 } });
@@ -679,6 +819,10 @@ describe("what the other books hold", () => {
     }
     expect(await answerRefused(own, id, { nonsense: { api_Key: "1" } })).toEqual([400, "CREDENTIALS_NOT_ACCEPTED"]);
     expect(await answerRefused(own, "x", {})).toEqual([400, "VALIDATION_ERROR"]);
+    expect(await bad(own.ceo, "post", `/records/${id}/held?x=1`, { answer: "nothing", note })).toEqual([
+      400,
+      "VALIDATION_ERROR",
+    ]);
     expect(await answerRefused(own, "x", { answer: "nothing", note })).toEqual([404, "NOT_FOUND"]);
     const theirs = await row(await company());
     expect(await answerRefused(own, theirs, { answer: "nothing", note })).toEqual([404, "NOT_FOUND"]);
