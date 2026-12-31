@@ -287,7 +287,7 @@ describe("server/worker.ts", { timeout: SPAWN_TEST_TIMEOUT_MS }, () => {
     });
     await waitFor(child, /"message":"worker started"/);
     const started = records(child.output()).find((l) => l.message === "worker started");
-    expect(started).toMatchObject({ service: "worker", subscribers: expect.any(Number) });
+    expect(started).toMatchObject({ service: "worker", subscribers: expect.any(Number), tasks: expect.any(Number) });
     expect(started!.instanceId).toMatch(/^.+:\d+:[0-9a-f]{8}$/);
 
     // it is polling: its connection is what stopping has to close

@@ -5,6 +5,7 @@ import type { NodeEnv } from "../config";
 import type { ExecutionContext } from "../context/execution-context";
 import type { RunInTransaction, UnitOfWork } from "../db/unit-of-work";
 import type { Subscriber } from "../events/subscriber-registry";
+import type { WorkerTask } from "../tasks/types";
 import type { AuthCapability, Capability, EmailCapability } from "./capabilities";
 import type { PortBinding, PortToken, Ports } from "./ports";
 
@@ -47,6 +48,11 @@ export interface ModuleRegistration {
   publicRoutes?: readonly PublicRoute[];
   /** Built by the worker only. */
   subscribers?: (deps: ModuleDeps) => readonly Subscriber[];
+  /**
+   * Phase 6 §4.1: periodic tasks, built and run by the worker only. Their `deps.runInTransaction`
+   * refuses: a task opens units with `job.runInTransaction`.
+   */
+  workerTasks?: (deps: ModuleDeps) => readonly WorkerTask[];
   /** The audit catalogue (§4.4). */
   auditEntryTypes?: readonly TypeRegistration[];
   /** The event catalogue (§4.4). */

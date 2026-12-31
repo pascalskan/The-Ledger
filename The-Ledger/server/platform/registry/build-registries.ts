@@ -23,6 +23,8 @@ import {
   type RegisteredSubscriber,
   type SubscriberRegistry,
 } from "../events/subscriber-registry";
+import { createWorkerTaskList } from "../tasks/task-registry";
+import type { RegisteredWorkerTask } from "../tasks/types";
 import { createTenantStatusLookup } from "../tenant-status/tenant-status-lookup";
 import { guardUserAuthority } from "./user-authority-guard";
 import { CAPABILITY_MODULES, type AuthCapability, type Capability, type EmailCapability } from "./capabilities";
@@ -116,6 +118,8 @@ export interface Registries {
   readonly publicRoutes: readonly BuiltPublicRoute[];
   /** Worker process only (empty in the API). */
   readonly subscribers: SubscriberRegistry;
+  /** Worker process only (empty elsewhere). */
+  readonly workerTasks: readonly RegisteredWorkerTask[];
   /** Platform-only: the implementations of the ports the platform itself requires. */
   readonly platformPorts: PlatformPorts;
   /**
@@ -420,6 +424,7 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
       portalRouters: Object.freeze([]),
       publicRoutes: Object.freeze([]),
       subscribers: createSubscriberRegistry([], catalogues.event),
+      workerTasks: Object.freeze([]),
       platformPorts: Object.freeze({
         tenantStatus: noPlatformPorts,
         userAuthority: noPlatformPorts,
@@ -564,6 +569,18 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
     };
   };
 
+  /**
+   * Phase 6 §4.1: a task's units carry a lock timeout and are one at a time, which only
+   * `job.runInTransaction` gives, so the factory's own refuses.
+   */
+  const taskDeps = (deps: ModuleDeps): ModuleDeps =>
+    Object.freeze({
+      ...deps,
+      runInTransaction: async (): Promise<never> => {
+        throw new RegistryError("A worker task opens its units with job.runInTransaction, not deps.runInTransaction");
+      },
+    });
+
   // Step 2: create every implementation, a used one first. `ports.get` throws here but for `uses`.
   for (const name of plan.order) {
     const { binding, module } = plan.provided.get(name)!;
@@ -588,6 +605,7 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
   const portalRouters: MountedRouter[] = [];
   const publicRoutes: BuiltPublicRoute[] = [];
   const subscribers: RegisteredSubscriber[] = [];
+  const workerTasks: RegisteredWorkerTask[] = [];
   try {
     for (const module of modules) {
       const deps = depsOf(module);
@@ -624,9 +642,12 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
             handler: guard(route.handler(deps)),
           });
         }
-      } else if (module.subscribers !== undefined) {
-        for (const subscriber of module.subscribers(deps)) {
+      } else {
+        for (const subscriber of module.subscribers?.(deps) ?? []) {
           subscribers.push({ module: module.name, subscriber });
+        }
+        for (const task of module.workerTasks?.(taskDeps(deps)) ?? []) {
+          workerTasks.push({ module: module.name, task });
         }
       }
     }
@@ -639,12 +660,14 @@ export function buildRegistries(options: BuildRegistriesOptions): Registries {
     tenantStatus: () => implementations.get(tenantStatusPort.name) as TenantStatusPort,
     userAuthority: () => implementations.get(userAuthorityPort.name) as UserAuthorityPort,
   });
+  const taskList = createWorkerTaskList(workerTasks, subscribers.map((entry) => entry.subscriber.name));
   return Object.freeze({
     process: options.process,
     runner,
     auditCatalogue: catalogues.audit,
     eventCatalogue: catalogues.event,
     fileStorage,
+    workerTasks: taskList,
     apiRouters: Object.freeze(apiRouters),
     portalRouters: Object.freeze(portalRouters),
     publicRoutes: Object.freeze(publicRoutes),
