@@ -5,7 +5,9 @@ import {
   countClientJobs,
   countClientSites,
   getClientJob,
+  getClientNames,
   getJobOwner,
+  getSiteNames,
   getSiteOwner,
   getClientSummary,
   listClientJobCrew,
@@ -264,7 +266,14 @@ describe("the portal's reads", () => {
         expect(await getSiteOwner(uow, id)).toBeNull();
       }
     });
+    await inUnit(s.ceo, async (uow) => {
+      expect(await getClientNames(uow, [s.clientId, uuid(), "nonsense"])).toEqual([{ clientId: s.clientId, name: "Acme" }]);
+      expect((await getSiteNames(uow, [s.siteId])).map((site) => site.siteId)).toEqual([s.siteId]);
+      await expect(getSiteNames(uow, Array.from({ length: 201 }, uuid))).rejects.toThrow("at most 200");
+    });
     await inUnit(stranger.ceo, async (uow) => {
+      expect(await getClientNames(uow, [s.clientId])).toEqual([]);
+      expect(await getSiteNames(uow, [s.siteId])).toEqual([]);
       expect(await getJobOwner(uow, s.live)).toBeNull();
       expect(await getSiteOwner(uow, s.siteId)).toBeNull();
     });
