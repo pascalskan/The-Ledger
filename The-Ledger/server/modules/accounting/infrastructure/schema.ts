@@ -22,7 +22,7 @@ import {
 // one says IS NULL or IS NOT DISTINCT FROM.
 //
 // Writes of one unit, in this order: the attempt's outcome, late_outcome or settled_as; then held_*, with
-// status and needs_check in the same statement; then provider, in a statement of its own.
+// status and needs_check in the same statement; then provider, in a statement of its own if held or flag columns changed.
 
 export const accountingSchema = pgSchema("accounting");
 

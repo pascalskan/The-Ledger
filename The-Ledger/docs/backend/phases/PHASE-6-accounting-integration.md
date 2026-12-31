@@ -417,7 +417,7 @@ HTTP commands: one unit; authority, locks, read, check, write, audit, event. HTT
 |---|---|---|---|
 | UC6-01 | Change settings: `version` (0 before the first save), mode, retries, `sendFrom` | Stale `version` `409 RECORD_CHANGED`; `sendFrom` not after today. An earlier date resets the sweep; a later one makes never-attempted rows before it `not_needed`, the count audited (§4.8). A date once set can be changed, not taken away (`400`) | Same values: `200` |
 | UC6-02 | Enable: provider, `sendFrom` (if none yet; default today) | `available`, else `422 PROVIDER_NOT_AVAILABLE`. Another `sendFrom` than the one set is `400`. Becomes default if there is none, and the sweep then starts again from `sendFrom` | `200` |
-| UC6-03 | Disable | Ends its open requests. Disabling the default leaves none | `200` |
+| UC6-03 | Disable | Ends its open requests. Disabling the default leaves none. A provider that is not listed and not on is `422 PROVIDER_NOT_AVAILABLE` | `200` |
 | UC6-04 | Set the default | Enabled, else `409 PROVIDER_NOT_ENABLED`. Rows holding `nothing`, not `syncing`, unsettled or `needs_check`, move to it, their request cleared; rows already on it stay as they are | `200` |
 | UC6-05 | Ask to send: `requestId`, `provider?` (default), `all` or `recordIds` (1 to 200) | Enabled, else `409 PROVIDER_NOT_ENABLED`. `all`: `cutoff` now; no row is written. Records: each a `pending` row of that provider, not excluded (`409 NOT_WAITING`), stamped | Same content: `200`; else `409 ID_IN_USE` |
 | UC6-06 | Withdraw a request | Open | Ended: `200` |
