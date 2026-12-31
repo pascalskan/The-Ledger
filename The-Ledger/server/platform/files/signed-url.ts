@@ -16,7 +16,13 @@ export interface VerifiedUrl {
 }
 
 export interface UrlSigner {
-  sign(method: "PUT" | "GET", key: string, contentType: FileContentType, byteSize?: number): SignedFileUrl;
+  sign(
+    method: "PUT" | "GET",
+    key: string,
+    contentType: FileContentType,
+    byteSize?: number,
+    lifetimeSeconds?: number,
+  ): SignedFileUrl;
   /**
    * `url` is the request's raw URL below the mount point, undecoded. Null for anything that is not
    * an unexpired URL this signer made for this method.
@@ -37,8 +43,8 @@ export function createUrlSigner(clock: () => number): UrlSigner {
     createHmac("sha256", secret).update(["v1", method, key, e, t, s].join("\n")).digest();
 
   return {
-    sign(method, key, contentType, byteSize) {
-      const e = String(Math.floor(clock() / 1000) + URL_LIFETIME_SECONDS);
+    sign(method, key, contentType, byteSize, lifetimeSeconds = URL_LIFETIME_SECONDS) {
+      const e = String(Math.floor(clock() / 1000) + lifetimeSeconds);
       const s = byteSize === undefined ? "" : String(byteSize);
       const size = s === "" ? "" : `&s=${s}`;
       const sig = digest(method, key, e, contentType, s).toString("hex");

@@ -19,7 +19,14 @@ import {
   type ModuleDeps,
   type PlatformFileStorage,
 } from "../testing";
-import { incomingFileKey, MAX_FILE_BYTES, storedFileKey } from "../index";
+import {
+  incomingFileKey,
+  MAX_FILE_BYTES,
+  PORTAL_URL_LIFETIME_SECONDS,
+  storedFileKey,
+  UnreadablePictureError,
+} from "../index";
+import * as pictures from "./pictures";
 import { createUrlSigner } from "./signed-url";
 
 // Phase 4 spec §6.5: the signed local URLs, the /files-local route, the disk adapter and the wiring.
@@ -523,6 +530,84 @@ describe("copy, inspect, delete and download", () => {
     expect(filesUnder(root)).toEqual([from]);
   });
 
+  /** A JPEG of one component, with a comment and bytes after its end. */
+  const photo = Buffer.from(
+    "ffd8" + "fffe0008534543524554" + "ffc0000b080008000801011100" + "ffda0008010100003f00" + "12ff0034" + "ffd9" + "534543524554",
+    "hex",
+  );
+
+  it("(PA6a-10) copies a picture without its metadata, once, and leaves the source as it was", async () => {
+    const { storage, put } = await setup();
+    const [from, to] = [incoming(), final()];
+    expect(await storage.copyWithoutMetadata(from, to, "image/jpeg")).toBe(false);
+    expect(existsSync(path.join(base, "data"))).toBe(false);
+
+    await put(from, photo);
+    expect(await storage.copyWithoutMetadata(from, to, "image/jpeg")).toBe(true);
+    const copy = await readFile(path.join(root, to));
+    expect(copy.includes("SECRET")).toBe(false);
+    expect(copy.length).toBeGreaterThan(30);
+    expect(await readFile(path.join(root, from))).toEqual(photo);
+    // Written once: neither the copy nor any other object is written over.
+    await expect(storage.copyWithoutMetadata(from, to, "image/jpeg")).rejects.toThrow("there is an object");
+    for (const target of [from, incoming()]) {
+      await expect(storage.copyWithoutMetadata(from, target, "image/jpeg")).rejects.toThrow("accepted form");
+    }
+    expect(await readFile(path.join(root, to))).toEqual(copy);
+    expect(filesUnder(root).sort()).toEqual([from, to].sort());
+  });
+
+  it("(PA6a-10) leaves nothing where a picture is refused or the write fails", async () => {
+    const { storage, put } = await setup();
+    const from = incoming();
+    await put(from, photo);
+    for (const type of ["image/png", "application/pdf"] as const) {
+      await expect(storage.copyWithoutMetadata(from, final(), type)).rejects.toBeInstanceOf(UnreadablePictureError);
+    }
+    renameFaults.push("EIO");
+    await expect(storage.copyWithoutMetadata(from, final(), "image/jpeg")).rejects.toThrow("the operation failed (EIO)");
+    // Larger than an upload may be: put there by hand, and refused without being read.
+    const large = final();
+    await mkdir(path.dirname(path.join(root, large)), { recursive: true });
+    await writeFile(path.join(root, large), Buffer.concat([photo, Buffer.alloc(TEN_MIB)]));
+    await expect(storage.copyWithoutMetadata(large, final(), "image/jpeg")).rejects.toBeInstanceOf(UnreadablePictureError);
+    expect(filesUnder(root).sort()).toEqual([from, large].sort());
+    // A refusal or a failure does not hold up the next picture.
+    expect(await storage.copyWithoutMetadata(from, final(), "image/jpeg")).toBe(true);
+  });
+
+  it("(PA6a-10) removes metadata from one picture at a time", async () => {
+    const { storage, put } = await setup();
+    const from = incoming();
+    await put(from, photo);
+    const steps: string[] = [];
+    const real = pictures.withoutMetadata;
+    vi.spyOn(pictures, "withoutMetadata").mockImplementation(async (input, type) => {
+      steps.push("in");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      steps.push("out");
+      return real(input, type);
+    });
+    await Promise.all([1, 2, 3].map(() => storage.copyWithoutMetadata(from, final(), "image/jpeg")));
+    expect(steps).toEqual(["in", "out", "in", "out", "in", "out"]);
+  });
+
+  it("(PA6a-10) signs a download for less than the usual life, never for more", async () => {
+    const { storage, app, put } = await setup();
+    const from = incoming();
+    await put(from, photo);
+    const signed = await storage.signDownload(from, "image/jpeg", PORTAL_URL_LIFETIME_SECONDS);
+    expect(signed.expiresAt.getTime()).toBe(now + 60_000);
+    expect((await storage.signDownload(from, "image/jpeg")).expiresAt.getTime()).toBe(now + 15 * 60_000);
+    now += 59_999;
+    expect((await request(app).get(signed.url)).status).toBe(200);
+    now += 1;
+    expect((await request(app).get(signed.url)).status).toBe(403);
+    for (const life of [0, -1, 1.5, 901, Number.NaN]) {
+      await expect(storage.signDownload(from, "image/jpeg", life)).rejects.toThrow("the link's life");
+    }
+  });
+
   /** The route behind a step of the test's own, on a server, with the errors it passes on. */
   async function routeAfter(storage: PlatformFileStorage, before: express.RequestHandler) {
     const errors: unknown[] = [];
@@ -692,10 +777,11 @@ describe("wiring", () => {
   const build = (options: Partial<Parameters<typeof buildRegistries>[0]> = {}) =>
     buildRegistries({ modules: [stubTenantModule()], process: "api", pool: db, logger: logger(), nodeEnv: "test", ...options });
 
-  const operations = (storage: Pick<PlatformFileStorage, "signUpload" | "signDownload" | "copy" | "inspect" | "delete">) => [
+  const operations = (storage: Pick<PlatformFileStorage, "signUpload" | "signDownload" | "copy" | "copyWithoutMetadata" | "inspect" | "delete">) => [
     storage.signUpload(incoming(), "image/png", 4),
     storage.signDownload(final(), "image/png"),
     storage.copy(incoming(), final()),
+    storage.copyWithoutMetadata(incoming(), final(), "image/jpeg"),
     storage.inspect(final()),
     storage.delete(final()),
   ];

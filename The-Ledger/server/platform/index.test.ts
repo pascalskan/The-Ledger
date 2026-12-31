@@ -19,6 +19,8 @@ const ALLOWED_VALUES = [
   "MAX_FILE_BYTES",
   "incomingFileKey",
   "storedFileKey",
+  "PORTAL_URL_LIFETIME_SECONDS",
+  "UnreadablePictureError",
   "ServiceBusyError",
   "clearPortalRefreshCookie",
   "clearRefreshCookie",

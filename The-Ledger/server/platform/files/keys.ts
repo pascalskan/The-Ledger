@@ -3,6 +3,8 @@ import type { FileContentType } from "./types";
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 export const URL_LIFETIME_SECONDS = 15 * 60;
+/** How long a link a client downloads with lasts (PA6a-10). */
+export const PORTAL_URL_LIFETIME_SECONDS = 60;
 
 export const EXTENSIONS: Readonly<Record<FileContentType, string>> = Object.freeze({
   "image/jpeg": "jpg",

@@ -23,9 +23,16 @@ export interface StoredFileInfo {
 export interface FileStorage {
   /** For an `incoming/` key only: an upload can never change a checked file. */
   signUpload(key: string, contentType: FileContentType, byteSize: number): Promise<SignedFileUrl>;
-  signDownload(key: string, contentType: FileContentType): Promise<SignedFileUrl>;
+  /** `lifetimeSeconds` shortens the link's life: a whole number from 1 to the usual 15 minutes. */
+  signDownload(key: string, contentType: FileContentType, lifetimeSeconds?: number): Promise<SignedFileUrl>;
   /** False when there is no source. */
   copy(from: string, to: string): Promise<boolean>;
+  /**
+   * PA6a-10: a copy of a stored JPEG or PNG without its metadata, written once, to a new `files/` key.
+   * False when there is no source. `UnreadablePictureError` for a picture that cannot be read, is not
+   * of the type named, or is of any other type. The source is not touched.
+   */
+  copyWithoutMetadata(from: string, to: string, contentType: FileContentType): Promise<boolean>;
   inspect(key: string): Promise<StoredFileInfo | null>;
   /** Silent when there is no object. */
   delete(key: string): Promise<void>;
