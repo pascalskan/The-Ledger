@@ -449,6 +449,33 @@ describe("a run", () => {
     expect(await queued(own)).toEqual(all);
   });
 
+  it("leaves the provider of a row with any unsettled send, not only of the one it names", async () => {
+    const own = await company();
+    const id = await entry(own);
+    await sweep(own);
+    await seeded(
+      `INSERT INTO accounting.sync_attempts (company_id, attempt_id, sync_id, attempt_no, provider, reference, operation,
+         send_key, amount, currency, entry_date, category, job_id, sequence, follows_correction, simulated, prior, called_at, outcome)
+       SELECT company_id, gen_random_uuid(), sync_id, 1, provider, reference, 'create', gen_random_uuid(), 12, 'GBP',
+         '2026-02-01', 'travel', job_id, 0, false, true, '{}', now(), 'unknown' FROM accounting.sync_records
+       WHERE company_id = $1`,
+      [own.id],
+    );
+    await rows(
+      "UPDATE accounting.settings SET default_provider = 'xero' WHERE company_id = $1",
+      [own.id],
+    );
+    await seeded("INSERT INTO accounting.providers (company_id, provider, enabled, changed_by) VALUES ($1, 'xero', true, $2)", [
+      own.id,
+      own.userId,
+    ]);
+    expect(await sweep(own)).toEqual([]);
+    expect(await queued(own)).toEqual([id]);
+    expect(await rows("SELECT provider FROM accounting.sync_records WHERE company_id = $1", [own.id])).toEqual([
+      { provider: "simulated" },
+    ]);
+  });
+
   it("waits while the providers are switched, and takes the new default", async () => {
     const own = await company("xero");
     const id = await entry(own);

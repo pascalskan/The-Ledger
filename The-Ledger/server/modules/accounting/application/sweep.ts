@@ -215,7 +215,7 @@ async function apply(
       entryType: AUDIT_CATALOGUE.correctionRequired.type,
       destinationObjectType: "correction_record",
       destinationObjectId: patch.correctionRequiredFor,
-      previousValue: { amount: row.held.amount, entryDate: row.held.entryDate, category: row.held.category },
+      previousValue: { amount: row.heldAmount, entryDate: row.heldEntryDate, category: row.heldCategory },
       newValue: {
         amount: facts.voided ? "0.00" : facts.amount,
         entryDate: facts.entryDate,

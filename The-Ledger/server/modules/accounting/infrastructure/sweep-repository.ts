@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { eq, sql, type SQL } from "drizzle-orm";
+import { eq, inArray, sql, type SQL } from "drizzle-orm";
 import { tenantScope, tenantValues, tenantWhere, type UnitOfWork } from "../../../platform";
 import { isUnsettled } from "../domain/state-machine";
 import type { Provider } from "../domain/providers";
-import type { SweepRow } from "../domain/sweep";
+import type { StoredValues, SweepRow } from "../domain/sweep";
 import type { Feed, SweepRepository } from "../domain/sweep-store";
 import type { HeldState, LateOutcome, Outcome, SettledAs, SyncStatus } from "../domain/values";
 import { providers, settings, sweepState, syncAttempts, syncRecords } from "./schema";
@@ -43,20 +43,35 @@ const from = (feed: Feed) => {
 };
 
 async function rowsWhere(uow: UnitOfWork, condition: SQL): Promise<SweepRow[]> {
-  const found = await uow.tx
+  const found = await uow.tx.select().from(syncRecords).where(tenantWhere(syncRecords, uow.context, condition));
+  if (found.length === 0) return [];
+  const sends = await uow.tx
     .select({
-      row: syncRecords,
+      syncId: syncAttempts.syncId,
       outcome: syncAttempts.outcome,
       settledAs: syncAttempts.settledAs,
       lateOutcome: syncAttempts.lateOutcome,
     })
-    .from(syncRecords)
-    .leftJoin(
-      syncAttempts,
-      sql`${syncAttempts.companyId} = ${syncRecords.companyId} AND ${syncAttempts.attemptId} = ${syncRecords.attemptId}`,
-    )
-    .where(tenantWhere(syncRecords, uow.context, condition));
-  return found.map(({ row, outcome, settledAs, lateOutcome }) => ({
+    .from(syncAttempts)
+    .where(
+      tenantWhere(
+        syncAttempts,
+        uow.context,
+        inArray(syncAttempts.syncId, found.map((row) => row.syncId)),
+      ),
+    );
+  const unsettled = new Set(
+    sends
+      .filter((send) =>
+        isUnsettled({
+          outcome: send.outcome as Outcome | null,
+          settledAs: send.settledAs as SettledAs | null,
+          lateOutcome: send.lateOutcome as LateOutcome | null,
+        }),
+      )
+      .map((send) => send.syncId),
+  );
+  return found.map((row) => ({
     syncId: row.syncId,
     recordId: row.recordId,
     jobId: row.jobId,
@@ -64,29 +79,21 @@ async function rowsWhere(uow: UnitOfWork, condition: SQL): Promise<SweepRow[]> {
     status: row.status as SyncStatus,
     failureCode: row.failureCode,
     needsCheck: row.needsCheck,
-    unsettled: isUnsettled({
-      outcome: outcome as Outcome | null,
-      settledAs: settledAs as SettledAs | null,
-      lateOutcome: lateOutcome as LateOutcome | null,
-    }),
+    unsettled: unsettled.has(row.syncId),
     // A row names its latest attempt for good once it has had one.
     neverAttempted: row.attemptId === null,
     excluded: row.excludedAt !== null,
     attemptCount: row.attemptCount,
-    held: {
-      state: row.heldState as HeldState,
-      amount: row.heldAmount,
-      entryDate: row.heldEntryDate,
-      category: row.heldCategory,
-    },
-    stored: {
-      voided: row.currentVoided,
-      amount: row.currentAmount,
-      entryDate: row.currentEntryDate,
-      category: row.currentCategory,
-      sequence: row.currentSequence,
-      correctionId: row.currentCorrectionId,
-    },
+    heldState: row.heldState as HeldState,
+    heldAmount: row.heldAmount,
+    heldEntryDate: row.heldEntryDate,
+    heldCategory: row.heldCategory,
+    currentVoided: row.currentVoided,
+    currentAmount: row.currentAmount,
+    currentEntryDate: row.currentEntryDate,
+    currentCategory: row.currentCategory,
+    currentSequence: row.currentSequence,
+    currentCorrectionId: row.currentCorrectionId,
     approvedOn: row.approvedOn,
     sendRequestId: row.sendRequestId,
     nextAttempt: row.nextAttemptAt !== null,
@@ -94,7 +101,7 @@ async function rowsWhere(uow: UnitOfWork, condition: SQL): Promise<SweepRow[]> {
   }));
 }
 
-const current = (values: SweepRow["stored"]) => ({
+const current = (values: StoredValues) => ({
   currentSequence: values.sequence,
   currentCorrectionId: values.correctionId,
   currentAmount: values.amount,
