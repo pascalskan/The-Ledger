@@ -7,6 +7,7 @@ import type { StoredValues, SweepRow } from "../domain/sweep";
 import type { Feed, SweepRepository } from "../domain/sweep-store";
 import type { HeldState, LateOutcome, Outcome, SettledAs, SyncStatus } from "../domain/values";
 import { settingsRepository } from "./settings-repository";
+import { TOUCHED } from "./row-version";
 import { providers, settings, sweepState, syncAttempts, syncRecords } from "./schema";
 
 /** How far behind its watermark a recent pass reads (§4.4). */
@@ -235,12 +236,12 @@ export const sweepRepository: SweepRepository<UnitOfWork> = {
         ...(patch.clearRequest ? { sendRequestId: null } : {}),
         ...(patch.queuedNow ? { queuedAt: sql`clock_timestamp()` } : {}),
         ...(patch.clearNextAttempt ? { nextAttemptAt: null } : {}),
-        updatedAt: sql`clock_timestamp()`,
+        updatedAt: TOUCHED,
       })
       .where(oneRow(uow, syncId));
   },
 
   async moveTo(uow, syncId, provider) {
-    await uow.tx.update(syncRecords).set({ provider, updatedAt: sql`clock_timestamp()` }).where(oneRow(uow, syncId));
+    await uow.tx.update(syncRecords).set({ provider, updatedAt: TOUCHED }).where(oneRow(uow, syncId));
   },
 };

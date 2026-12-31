@@ -4,7 +4,7 @@ import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "../domain/catalogue";
 import { sameSentValue, type SentValue } from "../domain/differs";
 import { heldFromAccepted, type HeldRecord } from "../domain/held";
 import { applied, columnsOf } from "../domain/send-columns";
-import type { Attempt, SendRow, StoredValues } from "../domain/send-store";
+import type { Attempt, StoredValues, SyncRow } from "../domain/sync-row-store";
 import {
   decide,
   isUnsettled,
@@ -41,7 +41,7 @@ export interface OutcomeDependencies extends Stores {
 }
 
 interface Subject {
-  readonly row: SendRow;
+  readonly row: SyncRow;
   readonly attempts: readonly Attempt[];
   readonly attempt: Attempt;
   readonly settings: SendSettings;
@@ -57,7 +57,7 @@ const sentBy = (attempt: Attempt): SentValue => ({
   category: attempt.category,
 });
 
-const heldIf = (row: SendRow, attempt: Attempt, externalId: string | null): HeldRecord =>
+const heldIf = (row: SyncRow, attempt: Attempt, externalId: string | null): HeldRecord =>
   heldFromAccepted({ ...attempt, externalId, prior: row.held }, row.held);
 
 /** Locks the row and reads what an answer to this attempt is judged on; null if there is no such send. */
@@ -69,7 +69,7 @@ async function subjectOf(
 ): Promise<Subject | null> {
   const row = await deps.store.lockRow(uow, syncId);
   if (row === null) return null;
-  const attempts = await deps.store.attemptsOf(uow, syncId);
+  const attempts = await deps.store.attemptsOf(uow, [syncId]);
   const attempt = attempts.find((found) => found.attemptId === attemptId);
   if (attempt === undefined) return null;
   const settings = await settingsNow(deps, uow);
@@ -101,6 +101,7 @@ async function first(deps: OutcomeDependencies, uow: UnitOfWork, subject: Subjec
   await deps.store.writeOutcome(uow, attempt.attemptId, outcome, errorCode, externalId);
   if (row.status !== "syncing" || row.attemptId !== attempt.attemptId) {
     deps.logger.warn({ attemptId: attempt.attemptId }, "An answer was recorded for a row that had moved on");
+    await deps.store.write(uow, row.syncId, {});
     return;
   }
   const heldIfAccepted = heldIf(row, attempt, externalId);
@@ -113,6 +114,10 @@ async function first(deps: OutcomeDependencies, uow: UnitOfWork, subject: Subjec
   });
   await finish(deps, uow, subject, decision, outcome, outcome === "accepted" ? heldIfAccepted : null, answer);
 }
+
+/** Only a claimed row is leased: a write that takes it out of `syncing` ends the lease. */
+const leaseEnd = ({ status }: { readonly status?: string }) =>
+  status === undefined || status === "syncing" ? {} : { endsLease: true as const };
 
 /** A late `unknown` says nothing: it is neither stored nor audited. */
 async function late(deps: OutcomeDependencies, uow: UnitOfWork, subject: Subject, answer: ProviderAnswer) {
@@ -153,9 +158,12 @@ async function late(deps: OutcomeDependencies, uow: UnitOfWork, subject: Subject
   }
   const { provider, ...columns } = columnsOf(row, [decision], { default: settings.defaultProvider });
   if (provider !== undefined) throw new Error("A late answer that only flags moves no row");
-  if (Object.keys(columns).length > 0) {
-    await deps.store.write(uow, row.syncId, { ...columns, checkedAttemptId: attempt.attemptId });
-  }
+  // Written even with no column to change: the row's version says that something was heard.
+  await deps.store.write(uow, row.syncId, {
+    ...columns,
+    ...leaseEnd(columns),
+    checkedAttemptId: attempt.attemptId,
+  });
 }
 
 /** Writes what the outcomes table decided, then says it: held and flags first, the provider after. */
@@ -183,8 +191,9 @@ async function finish(
   const notice = noticeFor(row, values, heldAfter, valuesChanged || held !== null);
   const nextAttemptAt = await deps.store.write(uow, row.syncId, {
     ...columns,
+    ...leaseEnd(columns),
     values,
-    ...(held === null ? {} : { held }),
+    ...(held === null ? {} : { held: { record: held, by: null } }),
     ...(notice.requiredFor === undefined ? {} : { correctionRequiredFor: notice.requiredFor }),
     checkedAttemptId: attempt.attemptId,
     retryMinutes: settings.retryMinutes,

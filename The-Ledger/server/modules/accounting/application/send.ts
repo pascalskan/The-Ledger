@@ -14,7 +14,8 @@ import {
   type SendResult,
 } from "../domain/providers";
 import { applied, columnsOf } from "../domain/send-columns";
-import type { Attempt, AttemptPayload, OpenRequest, SendRow, StoredValues } from "../domain/send-store";
+import type { OpenRequest } from "../domain/send-store";
+import type { Attempt, AttemptPayload, StoredValues, SyncRow } from "../domain/sync-row-store";
 import { decide, leaseOutcome, type Decision } from "../domain/state-machine";
 import { FAILURE_CODES, type Operation, type RequestEnding } from "../domain/values";
 import { recordAnswer, type OutcomeDependencies, type ProviderAnswer } from "./outcomes";
@@ -138,7 +139,7 @@ export function createSendTask(deps: SendDependencies): WorkerTask {
   }
 
   async function lapse(uow: UnitOfWork, request: OpenRequest): Promise<void> {
-    if (await store.endRequest(uow, request.requestId, "lapsed")) await ended(uow, request, "lapsed");
+    if ((await store.endRequest(uow, request.requestId, "lapsed")) !== null) await ended(uow, request, "lapsed");
   }
 
   async function claim(uow: UnitOfWork, skip: Set<string>, seen: (syncId: string) => void): Promise<Claimed> {
@@ -163,13 +164,13 @@ export function createSendTask(deps: SendDependencies): WorkerTask {
   /** The claimed row, judged on what Financial says now, and written. */
   async function judge(
     uow: UnitOfWork,
-    row: SendRow,
+    row: SyncRow,
     values: StoredValues,
     settings: SendSettings,
     adapter: AccountingAdapter,
     skip: Set<string>,
   ): Promise<Claimed> {
-    const attempts = await store.attemptsOf(uow, row.syncId);
+    const attempts = await store.attemptsOf(uow, [row.syncId]);
     const facts = factsOf(row, attempts, settings.sendFrom, values);
     const valuesChanged = !sameSentValue(row.stored, values);
     // A value the sweep has not seen yet is judged as the sweep would have judged it.
@@ -249,7 +250,7 @@ export function createSendTask(deps: SendDependencies): WorkerTask {
     await settingsStore.lockProvidersShared(uow);
     const row = await store.lockRow(uow, syncId);
     if (row === null || row.status !== "syncing" || row.attemptId !== attemptId) return null;
-    const attempt = (await store.attemptsOf(uow, syncId)).find((found) => found.attemptId === attemptId);
+    const attempt = (await store.attemptsOf(uow, [syncId])).find((found) => found.attemptId === attemptId);
     if (attempt === undefined || attempt.outcome !== null) return null;
     const settings = await settingsNow(deps, uow);
     const adapter = await adapterHere(uow);
@@ -409,7 +410,7 @@ export function createSendTask(deps: SendDependencies): WorkerTask {
             await settingsStore.lockProvidersShared(uow);
             const row = await store.lockRow(uow, syncId);
             if (row === null || row.status !== "syncing" || row.leased || row.attemptId === null) return;
-            const attempts = await store.attemptsOf(uow, syncId);
+            const attempts = await store.attemptsOf(uow, [syncId]);
             const attempt = attempts.find((found) => found.attemptId === row.attemptId);
             if (attempt === undefined || attempt.outcome !== null) return;
             await recordAnswer(deps, uow, syncId, attempt.attemptId, {

@@ -7,7 +7,9 @@ import {
   buildRegistries,
   createApiApp,
   createLogger,
+  createSystemContext,
   createTestPools,
+  createUnitOfWorkRunner,
   importAuthKeys,
   loadApiConfig,
   noProviderEmailTransport,
@@ -19,6 +21,10 @@ import {
 } from "../../platform/testing/index";
 import { createIdentityModule } from "../identity";
 import { tenantModule } from "../tenant";
+import { recordAnswer } from "./application/outcomes";
+import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
+import { sendRepository } from "./infrastructure/send-repository";
+import { settingsRepository } from "./infrastructure/settings-repository";
 import { createAccountingModule, type AccountingAdapter } from "./index";
 
 // UC6-05 to 09 (Phase 6 spec §4.3, §4.6, §5, §6) through the real routes and database. Rows and attempts
@@ -315,10 +321,40 @@ const attemptsOf = (recordId: string) =>
 
 const ask = (of: Company, body: object) => good(of.ceo, "post", "/send-requests", body);
 const askRefused = (of: Company, body: object) => bad(of.ceo, "post", "/send-requests", body);
-const answer = (of: Company, recordId: string, body: object) =>
-  good(of.ceo, "post", `/records/${recordId}/held`, body);
-const answerRefused = (of: Company, recordId: string, body: object) =>
-  bad(of.ceo, "post", `/records/${recordId}/held`, body);
+/** A send's answer arriving late, recorded as the task records it, in a unit of the worker's. */
+async function lateAnswerOf(
+  of: Company,
+  recordId: string,
+  attemptId: string,
+  outcome: "accepted" | "not_reached",
+  externalId: string | null,
+) {
+  const catalogueOf = (entries: Record<string, { type: string; jobRequired: boolean }>) =>
+    new Map(Object.values(entries).map(({ type, jobRequired }) => [type, { owner: "accounting", jobRequired }]));
+  const runner = createUnitOfWorkRunner({
+    pool: pools.worker,
+    auditCatalogue: catalogueOf(AUDIT_CATALOGUE),
+    eventCatalogue: catalogueOf(EVENT_CATALOGUE),
+  });
+  await runner.run("accounting", createSystemContext(of.companyId, "accounting.send"), async (uow) => {
+    const [found] = await sendRepository.lockRows(uow, [recordId]);
+    const deps = { settings: settingsRepository, store: sendRepository, logger: { warn: () => {} } };
+    await recordAnswer(deps, uow, found!.syncId, attemptId, { outcome, errorCode: null, externalId });
+  });
+}
+
+/** What the CEO was shown of the row. */
+const versionOf = async (of: Company, recordId: string): Promise<string> =>
+  (await good(of.ceo, "get", `/records/${recordId}`)).version;
+/** `current` and `nothing` send the version back: the one the row has now, unless the test gives it. */
+const asSeen = async (of: Company, recordId: string, body: { answer?: string; version?: string }) =>
+  (body.answer === "current" || body.answer === "nothing") && body.version === undefined
+    ? { ...body, version: await versionOf(of, recordId) }
+    : body;
+const answer = async (of: Company, recordId: string, body: { answer?: string; [key: string]: unknown }) =>
+  good(of.ceo, "post", `/records/${recordId}/held`, await asSeen(of, recordId, body));
+const answerRefused = async (of: Company, recordId: string, body: { answer?: string; [key: string]: unknown }) =>
+  bad(of.ceo, "post", `/records/${recordId}/held`, await asSeen(of, recordId, body));
 const note = "Checked the other books";
 const reason = "Entered there by hand";
 
@@ -803,8 +839,11 @@ describe("what the other books hold", () => {
       {},
       { answer: "attempt" },
       { answer: "unchanged", note },
-      { answer: "current", note },
-      { answer: "current", sequence: 0 },
+      { answer: "current", note, version: "v" },
+      { answer: "current", sequence: 0, version: "v" },
+      { answer: "current", sequence: 0, note },
+      { answer: "nothing", note },
+      { answer: "attempt", attemptId: randomUUID(), version: "v" },
       { answer: "nothing" },
       { answer: "nothing", note: "short" },
       { answer: "nothing", note: "x".repeat(501) },
@@ -816,7 +855,7 @@ describe("what the other books hold", () => {
       { answer: "current", sequence: 0, note, externalId: "x".repeat(101) },
       { answer: "nothing", note, other: 1 },
     ]) {
-      expect((await answerRefused(own, id, body))[0], JSON.stringify(body)).toBe(400);
+      expect((await bad(own.ceo, "post", `/records/${id}/held`, body))[0], JSON.stringify(body)).toBe(400);
     }
     expect(await answerRefused(own, id, { nonsense: { api_Key: "1" } })).toEqual([400, "CREDENTIALS_NOT_ACCEPTED"]);
     expect(await answerRefused(own, "x", {})).toEqual([400, "VALIDATION_ERROR"]);
@@ -824,10 +863,106 @@ describe("what the other books hold", () => {
       400,
       "VALIDATION_ERROR",
     ]);
-    expect(await answerRefused(own, "x", { answer: "nothing", note })).toEqual([404, "NOT_FOUND"]);
+    expect(await answerRefused(own, "x", { answer: "nothing", note, version: "v" })).toEqual([404, "NOT_FOUND"]);
     const theirs = await row(await company());
-    expect(await answerRefused(own, theirs, { answer: "nothing", note })).toEqual([404, "NOT_FOUND"]);
+    expect(await answerRefused(own, theirs, { answer: "nothing", note, version: "v" })).toEqual([404, "NOT_FOUND"]);
     expect(audits(own)).toEqual([]);
+  });
+});
+
+describe("an answer names the version it saw", () => {
+  it("`nothing` after a late `accepted` it did not see is refused, and nothing is sent again", async () => {
+    const own = await company();
+    const { recordId, attemptId } = await unsettled(own, "create");
+    const seen = await versionOf(own, recordId);
+    // The provider's answer arrives between the reading and the answering.
+    await lateAnswerOf(own, recordId, attemptId, "accepted", "LATE-1");
+    const body = { answer: "nothing", note, version: seen };
+    expect(await answerRefused(own, recordId, body)).toEqual([409, "RECORD_CHANGED"]);
+    expect(await stored(recordId)).toMatchObject({ status: "synced", held_state: "present", external_id: "LATE-1" });
+  });
+
+  it("changes when a late answer writes no column of the row", async () => {
+    const own = await company();
+    const { recordId, attemptId } = await unsettled(own, "create");
+    await seeded(
+      "UPDATE accounting.sync_attempts SET settled_as = 'nothing', settled_by = $2, settled_at = now() WHERE attempt_id = $1",
+      [attemptId, own.ceo.userId],
+    );
+    const seen = await versionOf(own, recordId);
+    await lateAnswerOf(own, recordId, attemptId, "not_reached", null);
+    expect(await versionOf(own, recordId)).not.toBe(seen);
+  });
+
+  it("of two CEOs, the second answers what the first left, or is told it changed", async () => {
+    const own = await company();
+    const other = await user(own.companyId, "ceo");
+    const { recordId } = await unsettled(own, "update");
+    const seen = await versionOf(own, recordId);
+    const nothing = { answer: "nothing", note, version: seen };
+    await answer(own, recordId, nothing);
+    const path = `/records/${recordId}/held`;
+    expect(await bad(other, "post", path, { answer: "current", sequence: 0, note, version: seen })).toEqual([
+      409,
+      "RECORD_CHANGED",
+    ]);
+    // The same answer is a repeat, asked before the version.
+    await good(other, "post", path, nothing);
+    expect(audits(own)).toHaveLength(1);
+    expect(await versionOf(own, recordId)).not.toBe(seen);
+  });
+
+  it("changes with every unit that writes the row, also within one microsecond of the last", async () => {
+    const own = await company();
+    const recordId = await row(own);
+    const ahead = "2099-01-01T00:00:00.000000Z";
+    await seeded("UPDATE accounting.sync_records SET updated_at = $2 WHERE record_id = $1", [recordId, ahead]);
+    await good(own.ceo, "post", "/do-not-send", { recordIds: [recordId], reason });
+    expect(await versionOf(own, recordId)).toBe("2099-01-01T00:00:00.000001Z");
+  });
+
+  it("takes no id where nothing is held afterwards", async () => {
+    const own = await company();
+    const recordId = await row(own, { status: "needs_attention", needs_check: true, current_voided: true });
+    await seeded(
+      `INSERT INTO financial.correction_records (company_id, correction_id, request_id, record_id, sequence, kind,
+         job_id, currency, previous_amount, corrected_amount, approved_by, approved_at)
+       VALUES ($1, $2, $3, $4, 1, 'void', $5, 'GBP', 12, 0, $6, clock_timestamp())`,
+      [own.companyId, randomUUID(), randomUUID(), recordId, own.jobId, own.ceo.userId],
+    );
+    await seeded("UPDATE financial.records SET status = 'voided' WHERE record_id = $1", [recordId]);
+    const body = { answer: "current", sequence: 1, note };
+    expect((await answerRefused(own, recordId, { ...body, externalId: "E-9" }))[0]).toBe(400);
+    expect(await answer(own, recordId, body)).toMatchObject({ held: { state: "nothing", externalId: null } });
+  });
+
+  it("reports no correction when the answer changes neither what is sent nor held", async () => {
+    const own = await company();
+    const { recordId, attemptId } = await unsettled(own, "update");
+    // Stored and held differ already, and nothing was reported: an `unchanged` changes neither.
+    await answer(own, recordId, { answer: "unchanged", attemptId, note });
+    expect(types(own)).toEqual(["accounting_sync_recorded_by_hand"]);
+  });
+});
+
+describe("a record under a second request", () => {
+  it("is taken over, and withdrawing that request does not give it back", async () => {
+    const own = await company();
+    const recordId = await row(own);
+    const [first, second] = [randomUUID(), randomUUID()];
+    await ask(own, { requestId: first, recordIds: [recordId] });
+    await ask(own, { requestId: second, recordIds: [recordId] });
+    expect((await stored(recordId)).request).toBe(second);
+    await good(own.ceo, "post", `/send-requests/${second}/withdraw`);
+    expect((await stored(recordId)).request).toBe(second);
+  });
+
+  it("keeps the first reason of an excluded one", async () => {
+    const own = await company();
+    const recordId = await row(own);
+    await good(own.ceo, "post", "/do-not-send", { recordIds: [recordId], reason });
+    await good(own.ceo, "post", "/do-not-send", { recordIds: [recordId], reason: "Another reason entirely" });
+    expect((await stored(recordId)).exclude_reason).toBe(reason);
   });
 });
 

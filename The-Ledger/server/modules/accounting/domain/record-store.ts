@@ -41,6 +41,7 @@ export interface RecordRow {
   readonly attemptCount: number;
   readonly nextAttemptAt: string | null;
   readonly excludedReason: string | null;
+  readonly version: string;
   readonly answerNote: string | null;
   readonly current: {
     readonly amount: string;

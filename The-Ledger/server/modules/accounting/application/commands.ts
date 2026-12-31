@@ -10,16 +10,11 @@ import {
   type JsonValue,
   type Page,
   type UnitOfWork,
+  ValidationError,
 } from "../../../platform";
 import { readAccountingFacts } from "../../financial_normalization";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "../domain/catalogue";
-import type {
-  CommandAttempt,
-  CommandRepository,
-  CommandRow,
-  RequestKey,
-  SendRequest,
-} from "../domain/command-store";
+import type { CommandRepository, RequestKey } from "../domain/command-store";
 import { sameSentValue } from "../domain/differs";
 import { heldAfterAnswer, type AnswerGiven, type HeldRecord, type SentAttempt } from "../domain/held";
 import { PROVIDERS, type Provider } from "../domain/providers";
@@ -33,6 +28,7 @@ import {
   type RowFacts,
   type Trigger,
 } from "../domain/state-machine";
+import type { Attempt, SendRequest, SyncRow } from "../domain/sync-row-store";
 import { ANSWERS, type RequestScope } from "../domain/values";
 import {
   actorFor,
@@ -129,6 +125,7 @@ const heldBody = z
     answer: z.enum(ANSWERS, says("Choose one of the four answers.")),
     attemptId: id("Give the send's id.").optional(),
     sequence: z.number(says("Send the sequence you were shown.")).int().min(0).max(2_147_483_647).optional(),
+    version: z.string(says("Send the version you were shown.")).min(1).max(40).optional(),
     note: inLines(500).optional(),
     externalId: oneLine.optional(),
     doNotSend: inLines(1000).optional(),
@@ -146,6 +143,7 @@ const heldBody = z
     };
     only("attemptId", ["attempt", "unchanged"], ["attempt", "unchanged"]);
     only("sequence", ["current"], ["current"]);
+    only("version", ["current", "nothing"], ["current", "nothing"]);
     only("note", ANSWERS, ["current", "nothing", "unchanged"]);
     only("externalId", ["attempt", "current"], []);
   });
@@ -185,21 +183,23 @@ function decided(facts: RowFacts, trigger: Trigger): Decision {
   return decision;
 }
 
-const sentAttempt = (attempt: CommandAttempt): SentAttempt => ({
+const sentAttempt = (attempt: Attempt): SentAttempt => ({
   ...attempt,
   externalId: attempt.externalId ?? attempt.lateExternalId,
 });
 
-/** Whether the books are already recorded as holding this; who said so is not compared. */
-const holds = (held: HeldRecord, wanted: HeldRecord): boolean =>
-  held.state === wanted.state &&
-  held.externalId === wanted.externalId &&
-  held.attemptId === wanted.attemptId &&
+/** Whether the two say the same is in the books: the state and the values. */
+const sameEntryValues = (held: HeldRecord, other: HeldRecord): boolean =>
+  held.state === other.state &&
   (held.state === "nothing" ||
     sameSentValue(
       { voided: false, amount: held.amount!, entryDate: held.entryDate!, category: held.category! },
-      { voided: false, amount: wanted.amount!, entryDate: wanted.entryDate!, category: wanted.category! },
+      { voided: false, amount: other.amount!, entryDate: other.entryDate!, category: other.category! },
     ));
+
+/** Whether the books are already recorded as holding this; who said so is not compared. */
+const holds = (held: HeldRecord, wanted: HeldRecord): boolean =>
+  sameEntryValues(held, wanted) && held.externalId === wanted.externalId && held.attemptId === wanted.attemptId;
 
 const heldValues = ({ state, amount, entryDate, category, externalId }: HeldRecord): JsonValue => ({
   state,
@@ -226,7 +226,7 @@ export function createCommandUseCases(deps: CommandDependencies) {
   }
 
   /** 404 unless every record is an expense of the company; answers whether each has a row. */
-  async function allRows(uow: UnitOfWork, ids: readonly string[], rows: readonly CommandRow[]): Promise<boolean> {
+  async function allRows(uow: UnitOfWork, ids: readonly string[], rows: readonly SyncRow[]): Promise<boolean> {
     const found = new Set(rows.map((row) => row.recordId));
     const missing = ids.filter((recordId) => !found.has(recordId));
     if (missing.length === 0) return true;
@@ -234,9 +234,9 @@ export function createCommandUseCases(deps: CommandDependencies) {
     return false;
   }
 
-  const byRow = async (uow: UnitOfWork, rows: readonly CommandRow[]) => {
+  const byRow = async (uow: UnitOfWork, rows: readonly SyncRow[]) => {
     const found = await commands.attemptsOf(uow, rows.map((row) => row.syncId));
-    return (row: CommandRow) => found.filter((attempt) => attempt.syncId === row.syncId);
+    return (row: SyncRow) => found.filter((attempt) => attempt.syncId === row.syncId);
   };
 
   const view = async (uow: UnitOfWork, recordId: string): Promise<RecordView> =>
@@ -294,6 +294,9 @@ export function createCommandUseCases(deps: CommandDependencies) {
               ? { answer: "attempt", attempt: sentAttempt(named), externalId: input.externalId ?? null }
               : { answer: "unchanged", attempt: sentAttempt(named) };
     const held = given === null ? null : heldAfterAnswer(given, row.held);
+    if (held?.state === "nothing" && input.externalId !== undefined) {
+      throw new ValidationError(undefined, { externalId: ["Nothing is held after this answer, so there is no id."] });
+    }
     const facts = factsOf(row, attempts, settings.sendFrom, values);
     const trigger = (): Trigger => {
       if (input.answer === "nothing" || input.answer === "current") {
@@ -333,6 +336,8 @@ export function createCommandUseCases(deps: CommandDependencies) {
       }
     }
 
+    // After the repeat: the person who gave this answer before holds the version from before it.
+    if (input.version !== undefined && input.version !== row.version) throw refusal("RECORD_CHANGED");
     if (namesAttempt) {
       if (unsettled.length === 0 && !row.needsCheck) throw refusal("NOT_UNSETTLED");
       if (named === undefined || !offered.includes(named.attemptId)) throw refusal("RECORD_CHANGED");
@@ -353,13 +358,12 @@ export function createCommandUseCases(deps: CommandDependencies) {
       default: settings.defaultProvider,
       ...(named === undefined ? {} : { attempt: named.provider }),
     });
-    const notice = noticeFor(row, values, after, true);
+    const notice = noticeFor(row, values, after, !sameSentValue(row.stored, values) || !sameEntryValues(row.held, after));
     const note = input.answer === "attempt" ? undefined : input.note;
     await commands.write(uow, row.syncId, {
       ...columns,
       values,
-      held: after,
-      ...(input.answer === "unchanged" ? {} : { by: userId }),
+      held: input.answer === "unchanged" ? { record: after, restored: true } : { record: after, by: userId },
       ...(note === undefined ? {} : { answerNote: note }),
       ...(excluding ? { exclusion: { by: userId, reason: input.doNotSend! } } : {}),
       ...(notice.requiredFor === undefined ? {} : { correctionRequiredFor: notice.requiredFor }),

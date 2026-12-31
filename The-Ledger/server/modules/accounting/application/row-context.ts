@@ -5,7 +5,8 @@ import type { SettingsRepository } from "../domain/change-store";
 import { correctionNotice, type Held } from "../domain/differs";
 import type { Provider } from "../domain/providers";
 import { rowFacts } from "../domain/row-change";
-import type { Attempt, SendRepository, SendRow, StoredValues } from "../domain/send-store";
+import type { SendRepository } from "../domain/send-store";
+import type { Attempt, StoredValues, SyncRow } from "../domain/sync-row-store";
 import { isUnsettled, type RowFacts } from "../domain/state-machine";
 import type { RetryMinutes, SyncMode } from "../domain/values";
 
@@ -47,7 +48,7 @@ export async function valuesNow(uow: UnitOfWork, recordId: string): Promise<Stor
 
 /** A row as read for judging: what the other books hold kept as one value. */
 type JudgedRow = Pick<
-  SendRow,
+  SyncRow,
   "status" | "failureCode" | "needsCheck" | "excluded" | "attemptCount" | "held" | "approvedOn"
 >;
 
@@ -76,7 +77,7 @@ export const factsOf = (
   );
 
 /** The object of every entry about a row: its record, its job. */
-export const about = (row: Pick<SendRow, "recordId" | "jobId">) => ({
+export const about = (row: Pick<SyncRow, "recordId" | "jobId">) => ({
   sourceObjectType: "expense_entry",
   sourceObjectId: row.recordId,
   jobId: row.jobId,
@@ -94,7 +95,7 @@ export const towards = (correctionId: string) => ({
  * correction is reported only when what is sent or held changed.
  */
 export function noticeFor(
-  row: Pick<SendRow, "correctionRequiredFor">,
+  row: Pick<SyncRow, "correctionRequiredFor">,
   values: StoredValues,
   held: Held,
   changed: boolean,
@@ -107,7 +108,7 @@ export function noticeFor(
 
 export async function reportCorrection(
   uow: UnitOfWork,
-  row: Pick<SendRow, "recordId" | "jobId">,
+  row: Pick<SyncRow, "recordId" | "jobId">,
   provider: Provider,
   held: Held,
   values: StoredValues,

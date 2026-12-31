@@ -1145,6 +1145,16 @@ describe("which rows go, and the requests", () => {
     expect(await requestOf(own, fresh)).toBe("lapsed");
   });
 
+  it("a request whose records a newer one took over ends as done", async () => {
+    const own = await company("manual");
+    const recordId = await waiting(own);
+    const first = await request(own, [recordId], 120);
+    const second = await request(own, [recordId]);
+    await worker(undefined).run(own);
+    expect(await requestOf(own, first)).toBe("done");
+    expect(await requestOf(own, second)).toBeNull();
+  });
+
   it("a row excluded or flagged does not keep a request open", async () => {
     const own = await company("manual");
     const excluded = await waiting(own);

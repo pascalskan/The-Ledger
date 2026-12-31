@@ -44,6 +44,8 @@ export interface RecordView {
   readonly attemptCount: number;
   readonly nextAttemptAt: string | null;
   readonly excludedReason: string | null;
+  /** New with every change of the row; an answer sends it back. Opaque. */
+  readonly version: string;
   readonly unsettledAttemptId: string | null;
   readonly checkAttemptId: string | null;
   readonly answerNote: string | null;
@@ -109,6 +111,7 @@ async function viewsOf(
       attemptCount: row.attemptCount,
       nextAttemptAt: millis(row.nextAttemptAt),
       excludedReason: row.excludedReason,
+      version: row.version,
       unsettledAttemptId: row.unsettledAttemptId,
       checkAttemptId: row.checkAttemptId,
       answerNote: row.answerNote,
@@ -137,6 +140,8 @@ async function unqueued(deps: RecordDependencies, uow: UnitOfWork, recordId: str
     attemptCount: 0,
     nextAttemptAt: null,
     excludedReason: null,
+    // No row, so nothing that changes; no answer is taken for it.
+    version: "0",
     unsettledAttemptId: null,
     checkAttemptId: null,
     answerNote: null,

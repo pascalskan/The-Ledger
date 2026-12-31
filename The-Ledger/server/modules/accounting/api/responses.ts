@@ -35,6 +35,7 @@ const record = {
   attemptCount: z.number().int(),
   nextAttemptAt: z.string().nullable(),
   excludedReason: z.string().nullable(),
+  version: z.string(),
   unsettledAttemptId: z.string().nullable(),
   checkAttemptId: z.string().nullable(),
   answerNote: z.string().nullable(),
