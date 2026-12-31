@@ -388,11 +388,18 @@ export function createSendTask(deps: SendDependencies): WorkerTask {
       const open = await unit((uow) => store.openRequests(uow));
       for (const request of open) {
         if (stopSignal.aborted) return;
-        await unit(async (uow) => {
-          await settingsStore.lockProvidersShared(uow);
-          if (!(await maySend(uow, request.requestedBy))) await lapse(uow, request);
-          else if (await store.endIfDone(uow, request.requestId)) await ended(uow, request, "done");
-        });
+        try {
+          await unit(async (uow) => {
+            await settingsStore.lockProvidersShared(uow);
+            if (!(await maySend(uow, request.requestedBy))) await lapse(uow, request);
+            else if (await store.endIfDone(uow, request.requestId)) await ended(uow, request, "done");
+          });
+        } catch (error) {
+          // A switch holds the providers' lock: the next run goes on.
+          if (rolledBack(error)) return;
+          // One request that cannot be judged stops no send: step 2 asks again before any call.
+          failed(error, "A request could not be judged");
+        }
       }
     }
 

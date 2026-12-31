@@ -227,6 +227,8 @@ interface Run {
   readonly after?: (unit: number) => Promise<void> | void;
   readonly stopSignal?: AbortSignal;
   readonly lockTimeoutMs?: number;
+  /** The nth unit commits and its reply is lost, once: the process goes on. */
+  readonly lostReply?: number;
 }
 
 /** A worker process: one task instance, run as often as a test likes. */
@@ -295,11 +297,17 @@ function worker(adapter: AccountingAdapter | undefined, limits: Partial<SendLimi
           dead = error as Error;
           throw error;
         }
+        if (unitNumber === given.lostReply) throw new Error("the reply was lost");
         return result;
       },
       stopSignal: given.stopSignal ?? new AbortController().signal,
     };
-    await task.run(job);
+    try {
+      await task.run(job);
+    } finally {
+      // Whatever a test does, short of stopping the process, this holds.
+      if (!dead) await sound(of);
+    }
   };
   return { run, warned };
 }
@@ -818,7 +826,7 @@ describe("what changes between the claim and the call", () => {
     expect(trail(own)).toEqual(["started", "succeeded", "correction_required"]);
   });
 
-  it("an accepted send closes a correction nothing differs from any more", async () => {
+  it("a correction taken back during a refused send is closed, and the queue says so", async () => {
     const own = await company();
     const recordId = await waiting(own);
     const { adapter, steps } = scripted([accepted("E1")]);
@@ -829,13 +837,12 @@ describe("what changes between the claim and the call", () => {
     expect(await rowOf(own, recordId)).toMatchObject({ correction_required_for: first });
     steps.push(async () => {
       await correct(own, recordId, 2, "12");
-      await sweep(own);
       return refused();
     });
     await process.run(own);
     // Refused, and the books hold what the record says again.
     expect(await rowOf(own, recordId)).toMatchObject({ status: "synced", correction_required_for: null });
-    expect(trail(own).at(-1)).toBe("correction_failed");
+    expect(trail(own).slice(-2)).toEqual(["correction_failed", "queue_changed"]);
   });
 
   it("a correction and a refusal: the new value goes next, counted afresh", async () => {
@@ -892,8 +899,148 @@ describe("what changes between the claim and the call", () => {
       next_attempt_at: null,
       failure_code: null,
     });
+    expect(audits(own).at(-1)).toMatchObject({
+      entryType: "accounting_sync_queue_changed",
+      previousValue: { status: "syncing", provider: "simulated" },
+      newValue: { status: "pending", provider: "xero" },
+    });
     expect(events(own).map((event) => event.eventType)).toEqual(["AccountingSyncFailed"]);
     expect(events(own)[0]!.payload).toMatchObject({ provider: "simulated", willRetry: false });
+  });
+});
+
+describe("what changes while the call is out", () => {
+  it.each([
+    ["the asker is demoted", (of: Company) => demote(of)],
+    [
+      "the company is suspended",
+      (of: Company) =>
+        sql(
+          "UPDATE tenant.companies SET status = 'suspended', lifecycle_version = lifecycle_version + 1, status_changed_at = now() WHERE company_id = $1",
+          [of.id],
+        ),
+    ],
+    [
+      "the provider is switched off",
+      (of: Company) => sql("UPDATE accounting.providers SET enabled = false WHERE company_id = $1", [of.id]),
+    ],
+    [
+      "the request is withdrawn",
+      (of: Company) =>
+        sql("UPDATE accounting.send_requests SET ended_at = now(), ended_how = 'withdrawn' WHERE company_id = $1", [of.id]),
+    ],
+  ])("%s: the send out is recorded truthfully and no other is made", async (_, change) => {
+    const own = await company("manual");
+    const first = await waiting(own, 2);
+    const second = await waiting(own, 1);
+    await request(own, [first, second]);
+    const { adapter, calls } = scripted([
+      async () => {
+        await change(own);
+        return accepted("OUT-1");
+      },
+    ]);
+    const process = worker(adapter);
+    await process.run(own);
+    await process.run(own);
+    expect(calls).toHaveLength(1);
+    expect(await rowOf(own, first)).toMatchObject({ status: "synced", external_id: "OUT-1", provider: "simulated" });
+    expect(await rowOf(own, second)).toMatchObject({ status: "pending" });
+    // A demotion also shows the next row claimed and not made: step 2 is where the request lapses.
+    expect(trail(own).filter((entry) => entry === "started" || entry === "succeeded")).toEqual(["started", "succeeded"]);
+    expect(events(own).map((event) => event.eventType)).toEqual(["AccountingSyncSucceeded"]);
+  });
+
+  it("an excluded row is never sent, automatic mode included", async () => {
+    const own = await company("automatic");
+    const recordId = await waiting(own);
+    await sql(
+      "UPDATE accounting.sync_records SET excluded_at = now(), excluded_by = $2, exclude_reason = 'Not for the books' WHERE record_id = $1",
+      [recordId, own.ceo],
+    );
+    const { adapter, calls } = scripted();
+    await worker(adapter).run(own);
+    expect(calls).toEqual([]);
+    expect(await attemptsOf(own, recordId)).toEqual([]);
+  });
+
+  it("a correction between the claim and the call lets the frozen value go, and the row waits", async () => {
+    const own = await company();
+    const recordId = await waiting(own);
+    const { adapter, calls } = scripted();
+    await worker(adapter, { maxSends: 1 }).run(own, {
+      after: async (unit) => {
+        if (unit === CLAIM) await correct(own, recordId, 1, "15");
+      },
+    });
+    expect(calls).toMatchObject([{ amount: "12.00" }]);
+    expect(await rowOf(own, recordId)).toMatchObject({ status: "pending", held_amount: "12.00", current_amount: "15.00" });
+  });
+});
+
+describe("a switch holding the providers' lock", () => {
+  /** A switch that takes the lock, turns the provider off and commits a little later, having looked. */
+  async function switchingOff(of: Company, look: () => Promise<void>) {
+    let held!: () => void;
+    const locked = new Promise<void>((resolve) => (held = resolve));
+    const done = pools.owner.inTransaction(async (client) => {
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`accounting.provider:${of.id}`]);
+      await client.query("UPDATE accounting.providers SET enabled = false WHERE company_id = $1", [of.id]);
+      held();
+      await sleep(400);
+      await look();
+    });
+    await locked;
+    return { done };
+  }
+
+  it.each([
+    ["the claim", CLAIM, [] as string[]],
+    ["step 2", CONFIRM, ["not_made"]],
+  ])("is waited for by %s, and nothing is called", async (_, at, outcomes) => {
+    const own = await company();
+    const recordId = await waiting(own);
+    const { adapter, calls } = scripted();
+    let holding: Promise<unknown> = Promise.resolve();
+    let seen: unknown;
+    await worker(adapter).run(own, {
+      before: async (unit) => {
+        if (unit !== at) return;
+        const { done } = await switchingOff(own, async () => {
+          seen = { calls: calls.length, attempts: (await attemptsOf(own, recordId)).map((a) => a.called_at) };
+        });
+        holding = done;
+      },
+    });
+    await holding;
+    expect(seen).toEqual({ calls: 0, attempts: outcomes.map(() => null) });
+    expect(calls).toEqual([]);
+    expect((await attemptsOf(own, recordId)).map((attempt) => attempt.outcome)).toEqual(outcomes);
+    expect(await rowOf(own, recordId)).toMatchObject({ status: "pending" });
+  });
+});
+
+describe("a unit that fails", () => {
+  it("after the answer is recorded leaves it as it was: the same answer again is not a late one", async () => {
+    const own = await company();
+    const recordId = await waiting(own);
+    const { adapter, calls } = scripted([accepted("ONCE")]);
+    const process = worker(adapter);
+    await expect(process.run(own, { lostReply: RECORD })).rejects.toThrow("could not finish");
+    await process.run(own);
+    expect(calls).toHaveLength(1);
+    expect((await attemptsOf(own, recordId))[0]).toMatchObject({ outcome: "accepted", late_outcome: null });
+    expect(trail(own)).toEqual(["started", "succeeded"]);
+    expect(events(own)).toHaveLength(1);
+  });
+
+  it("for one request stops no send", async () => {
+    const own = await company("automatic");
+    const recordId = await waiting(own);
+    await request(own, "all");
+    const { adapter, calls } = scripted();
+    await expect(worker(adapter).run(own, { lostReply: 2 })).rejects.toThrow("could not finish");
+    expect(calls.map((call) => call.reference)).toEqual([`ledger:${recordId}`]);
   });
 });
 

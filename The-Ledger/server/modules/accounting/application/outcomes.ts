@@ -119,6 +119,8 @@ async function late(deps: OutcomeDependencies, uow: UnitOfWork, subject: Subject
   const { row, attempts, attempt, settings, facts } = subject;
   const outcome = LATE_OUTCOMES.find((said): said is LateOutcome => said === answer.outcome);
   if (outcome === undefined || attempt.lateOutcome !== null || !attempt.called) return;
+  // One call gives one answer: the same one again is a unit that committed and lost its reply, tried again.
+  if (outcome === attempt.outcome) return;
   const toUnsettledAttempt = row.attemptId === attempt.attemptId && isUnsettled(attempt);
   const newerAttempt = attempts.some((other) => other.attemptNo > attempt.attemptNo);
   const code = outcome === "refused" ? answer.errorCode : null;
@@ -245,6 +247,16 @@ async function finish(
       previousValue: { status: row.status, provider: row.provider },
       newValue: { status: columns.status ?? row.status, provider: provider ?? row.provider, simulated },
       metadata: { why: "not_made", attemptId, ...metadata },
+    });
+  }
+  // A move to the new default, or a correction taken back by a later one, is a change of the queue too.
+  if (outcome !== "not_made" && (provider !== undefined || (outcome !== "accepted" && notice.closed !== null))) {
+    await uow.audit.append({
+      ...about(row),
+      entryType: AUDIT_CATALOGUE.queueChanged.type,
+      previousValue: { status: row.status, provider: row.provider },
+      newValue: { status: columns.status ?? row.status, provider: provider ?? row.provider, simulated },
+      metadata: { why: "answer", attemptId, ...metadata },
     });
   }
   if (notice.report) await reportCorrection(uow, row, attempt.provider, heldAfter, values);

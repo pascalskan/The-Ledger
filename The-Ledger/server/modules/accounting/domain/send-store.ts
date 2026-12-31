@@ -1,7 +1,7 @@
 import type { HeldRecord } from "./held";
 import type { Provider } from "./providers";
 import type { SendColumns } from "./send-columns";
-import type { SentValue } from "./differs";
+import type { StoredValues } from "./sweep";
 import type {
   LateOutcome,
   Operation,
@@ -22,8 +22,7 @@ export interface OpenRequest {
   readonly recordCount: number;
 }
 
-/** A row's copy of what Financial last answered. */
-export type StoredValues = SentValue & { readonly sequence: number; readonly correctionId: string | null };
+export type { StoredValues };
 
 export interface SendRow {
   readonly syncId: string;
