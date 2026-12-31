@@ -122,6 +122,39 @@ describe("each module gets its own member and no other (PA6a-01)", () => {
     await expect(Promise.all([...portalCalls, staff])).resolves.toEqual(Array(6).fill(true));
   });
 
+  it("(PA6a-06) the wired portal sends exactly its own e-mail kinds, and Identity exactly its own", async () => {
+    const sent: string[] = [];
+    const deps = new Map<string, ModuleDeps>();
+    const observed = (name: string) => ({
+      name,
+      capabilities: ["email" as const],
+      apiRouters: {
+        [`/${name}`]: (given: ModuleDeps) => (deps.set(name, given), ((_q: unknown, _s: unknown, next: () => void) => next()) as never),
+      },
+    });
+    buildRegistries({
+      modules: [observed("identity"), observed("portal"), stubTenantModule()],
+      process: "api",
+      pool: { role: "ledger_app" } as DbPool,
+      logger: createLogger({ service: "api", level: "fatal" }),
+      nodeEnv: "test",
+      appOrigin: "https://x.invalid",
+      emailTransport: { send: async (message) => void sent.push(message.kind) },
+    });
+    const all = ["invitation", "reset", "two_factor", "sign_in_code", "portal_invitation", "portal_reset"] as const;
+    for (const [name, own] of [
+      ["portal", ["portal_invitation", "portal_reset"]],
+      ["identity", ["invitation", "reset", "two_factor", "sign_in_code"]],
+    ] as const) {
+      sent.length = 0;
+      for (const kind of all) {
+        const message = kind === "sign_in_code" ? { kind, to: "a@x.invalid", code: "123456" } : { kind, to: "a@x.invalid", token: "t" };
+        await deps.get(name)!.email!.send(message).catch(() => undefined);
+      }
+      expect(sent).toEqual(own);
+    }
+  });
+
   it("has no type for the other's doings", () => {
     const never = () => {
       // @ts-expect-error the portal signs no staff token

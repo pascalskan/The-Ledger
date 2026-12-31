@@ -8,6 +8,11 @@ export const PORTAL_REQUESTS_PER_WINDOW = 60;
 export const PORTAL_REQUEST_WINDOW_MS = 60_000;
 
 export interface PortalRequestLimit {
+  /**
+   * Throws RateLimitedError if `key` has used up its window; counts nothing. Asked before the work
+   * a request would cost, so that a looping client costs none.
+   */
+  refuseIfSpent(key: string): void;
   /** Counts one request of `key`, or throws RateLimitedError: a refused request is not counted. */
   take(key: string): void;
   /** How many keys are held. For tests. */
@@ -20,7 +25,15 @@ export function createPortalRequestLimit(now: () => number = () => performance.n
   let sweptAt = now();
   const over = (startedAt: number, at: number) => at - startedAt >= PORTAL_REQUEST_WINDOW_MS;
 
+  function refuseIfSpent(key: string): void {
+    const at = now();
+    const window = windows.get(key);
+    if (window === undefined || over(window.startedAt, at) || window.count < PORTAL_REQUESTS_PER_WINDOW) return;
+    throw new RateLimitedError(Math.ceil((window.startedAt + PORTAL_REQUEST_WINDOW_MS - at) / 1000));
+  }
+
   return Object.freeze({
+    refuseIfSpent,
     take(key: string): void {
       const at = now();
       if (over(sweptAt, at)) {
@@ -32,9 +45,8 @@ export function createPortalRequestLimit(now: () => number = () => performance.n
         windows.set(key, { startedAt: at, count: 1 });
         return;
       }
-      if (window.count >= PORTAL_REQUESTS_PER_WINDOW) {
-        throw new RateLimitedError(Math.ceil((window.startedAt + PORTAL_REQUEST_WINDOW_MS - at) / 1000));
-      }
+      // Requests made together all pass the question above: the count itself holds the limit.
+      refuseIfSpent(key);
       window.count += 1;
     },
     size: () => windows.size,

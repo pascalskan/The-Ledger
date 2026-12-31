@@ -31,7 +31,7 @@ import type { PortalRequestLimit } from "../http/portal-request-limit";
 // logged. After verification and before any context exists, the tenant's status is checked
 // (PA-02, Phase 1 section 5.6); a token that fails verification causes no lookup. A platform token
 // then has its user and session checked (PA2-02, Phase 0 §4.11.5), a portal token its account and
-// session (PA6a-03), after which the account's request limit is applied (PA6a-09). No context exists
+// session (PA6a-03) between the two halves of the account's request limit (PA6a-09). No context exists
 // until every check has passed. Role checks belong to the routes.
 
 const BEARER = /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/;
@@ -175,6 +175,9 @@ export function createPortalAuth(
       actor: { kind: "portal_user", portalAccountId: claims.sub, clientId: claims.client_id, role: "client" },
     }),
     async (claims, companyId, version, requestId) => {
+      const account = `${companyId}:${claims.sub}`;
+      // Before the check: an account over its limit opens no unit on the pool it shares with staff.
+      limit.refuseIfSpent(account);
       await checkAccount(
         {
           companyId,
@@ -186,7 +189,7 @@ export function createPortalAuth(
         version,
       );
       // After the check: a token whose session has ended cannot use up the account's allowance.
-      limit.take(`${companyId}:${claims.sub}`);
+      limit.take(account);
       return claims.sid;
     },
   );

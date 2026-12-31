@@ -129,6 +129,12 @@ describe("a portal request that passes", () => {
     expect(lines.join("")).not.toContain(subject.sid);
   });
 
+  it("a session newer than the cached company version passes", async () => {
+    const built = await api();
+    built.state.check = async () => built.ok(4);
+    expect((await built.get()).status).toBe(200);
+  });
+
   it("asks again on every request: nothing is cached", async () => {
     const { get, seen, state } = await api();
     expect((await get()).status).toBe(200);

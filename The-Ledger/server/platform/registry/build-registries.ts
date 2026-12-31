@@ -262,6 +262,10 @@ function checkPublicRoutes(modules: readonly ModuleRegistration[]): void {
           `Module "${module.name}" declares the public route ${label} (${route.surface}) outside its own namespaces`,
         );
       }
+      // A public portal route has no account check, and only under /auth has it an origin rule.
+      if (route.surface === "portal" && !/^\/auth(\/|$)/i.test(route.path)) {
+        throw new RegistryError(`Module "${module.name}" declares the public route ${label} on the portal outside /auth`);
+      }
       const key = `${route.surface} ${label}`;
       const owner = seen.get(key);
       if (owner !== undefined) {
