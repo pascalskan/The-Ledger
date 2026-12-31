@@ -8,6 +8,8 @@ export type RefusalCode =
   | "STEP_NOT_ALLOWED"
   | "CLIENT_INACTIVE"
   | "TOO_MANY_ATTEMPTS"
+  /** A reset over the link limit: the access ended all the same. */
+  | "PASSWORD_CLEARED_NO_LINK"
   // Requests (M3).
   | "ID_IN_USE"
   | "ALREADY_LINKED"

@@ -11,6 +11,7 @@ import type { WorkerDependencies } from "./application/context";
 interface Account {
   email: string;
   status: AccountStatus;
+  updatedAt?: Date;
 }
 
 function world(account: Account | null, options: { configured?: boolean; during?: () => void } = {}) {
@@ -29,7 +30,7 @@ function world(account: Account | null, options: { configured?: boolean; during?
       },
     },
     accounts: {
-      find: async () => (current.account === null ? null : { ...current.account }),
+      find: async () => (current.account === null ? null : { updatedAt: new Date(0), ...current.account }),
       readNow: async () => new Date(),
     },
     links: {
@@ -81,6 +82,16 @@ describe("portal.sendLink", () => {
       await sendPortalLink(w.deps, event("invitation"), uow);
       expect(w.sent).toEqual([]);
     }
+  });
+
+  it("stores nothing when the account was written while it was sending, as by a second reset", async () => {
+    const w = world(
+      { email: "bea@example.com", status: "invited" },
+      { during: () => void (w.current.account = { ...w.current.account!, updatedAt: new Date(1) }) },
+    );
+    await sendPortalLink(w.deps, event("invitation"), uow);
+    expect(w.sent).toHaveLength(1);
+    expect(w.calls).toEqual([]);
   });
 
   it("stores nothing when the address changed while it was sending", async () => {

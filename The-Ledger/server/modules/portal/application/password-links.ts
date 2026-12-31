@@ -93,7 +93,8 @@ export async function setPasswordByLink(deps: AuthDependencies, req: ApiRequest,
     await deps.credentials.save(uow, accountId, passwordHash);
     const invited = account.status === "invited";
     // The address is not written, so no address can be taken.
-    if (invited) await deps.accounts.update(uow, accountId, { status: "active" });
+    // Written when already `active` too: a link being sent meanwhile is then not kept.
+    await deps.accounts.update(uow, accountId, { status: "active" });
     await uow.audit.append({
       entryType: AUDIT_CATALOGUE.passwordSet.type,
       sourceObjectType: "PortalAccount",
