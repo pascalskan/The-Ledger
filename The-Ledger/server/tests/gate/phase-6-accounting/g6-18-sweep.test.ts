@@ -419,7 +419,7 @@ describe('G6-23 what the lists and the summary say', () => {
       waiting: 2, sending: 0, sent: 0, recorded_by_hand: 2, retry_required: 1, needs_attention: 1, not_needed: 1, do_not_send: 1,
     });
     expect(summary.correctionRequired).toBe(1);
-    expect(Boolean(summary.simulated)).toBe(true);
+    expect([typeof summary.correctionRequired, typeof summary.simulated, summary.simulated > 0]).toEqual(['number', 'number', true]);
   });
 
   it('G6-23: with the provider off, the waiting and retried rows are `blocked: provider_off`, and one never sent for is not', async () => {
@@ -429,10 +429,15 @@ describe('G6-23 what the lists and the summary say', () => {
     expect((await shown(x.ceo, x.dropped)).blocked).toBeNull();
   });
 
-  it('G6-23: with the provider off, a row that holds an entry stays with it and is shown `blocked: provider_off` (4.5 g)', async () => {
+  it('G6-23: with the provider off, a waiting correction of a held row is `blocked: provider_off`, a sent row is not (4.5 g)', async () => {
     const x = await inEveryState();
+    // the same held entry twice: once waiting to be corrected, once sent with nothing differing
+    await h.ownerQuery(`UPDATE accounting.sync_records SET status = 'pending' WHERE company_id = $1 AND record_id = $2`, [x.company, x.stale]);
     await good(g, 'post', '/providers/simulated/disable', x.ceo);
-    expect(await shown(x.ceo, x.stale)).toMatchObject({ provider: 'simulated', correctionRequired: true, blocked: 'provider_off' });
+    expect(await shown(x.ceo, x.stale)).toMatchObject({
+      provider: 'simulated', accountingStatus: 'waiting', correctionRequired: true, blocked: 'provider_off',
+    });
+    expect(await shown(x.ceo, x.hand)).toMatchObject({ provider: 'simulated', accountingStatus: 'recorded_by_hand', blocked: null });
   });
 });
 
