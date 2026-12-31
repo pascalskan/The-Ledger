@@ -2,10 +2,17 @@
 
 ## Frozen Domain Definition
 
-Version: 1.0
-Status: FROZEN
-Date: June 4, 2026
+Version: 1.1
+Status: FROZEN (amended)
+Date: June 4, 2026 · Amended December 31, 2026
 Authority: Domain Definition Session — June 4, 2026
+
+### Amendment log
+
+| Version | Date | Change |
+|---|---|---|
+| 1.0 | June 4, 2026 | Original frozen definition |
+| 1.1 | December 31, 2026 | Owner decision D-59: the link to a new job is held on the request; `closed` after 7 days and escalation are worked out when read; nobody is told until notifications are built |
 
 ---
 
@@ -122,7 +129,7 @@ The PM reviewing the request uses the job context to assess the request (e.g., a
 
 An **Additional Service Request** or **Emergency Request** may result in the PM creating a new job. This is a PM/CEO action triggered by the request — the request itself does not create a job automatically.
 
-The new job carries a `source_request_id` reference, linking the new job to the client request that triggered its creation. This creates a traceable chain from client request to new job.
+The request carries a reference to the new job (`resulting_job_id`), set by the person who made the job. This creates a traceable chain from client request to new job. *(v1.1; before, the job was to carry the reference.)*
 
 **Decision:** Client requests never automatically create jobs. A client's request for additional work is a communication, not a work order. The PM must review the request, assess feasibility, confirm pricing, and create the job through the standard job creation workflow. The Approval Doctrine is preserved: no operational event (including a client request) bypasses the PM/CEO review gate.
 
@@ -183,7 +190,7 @@ open → acknowledged     (PM or CEO action)
 acknowledged → in_progress  (PM or CEO action, optional)
 acknowledged / in_progress → resolved  (PM or CEO action)
 acknowledged / in_progress → declined  (PM or CEO action with mandatory reason)
-resolved → closed       (Automatic after 7 days, or immediate PM/CEO action)
+resolved → closed       (Read as closed 7 days after it was resolved, or immediate PM/CEO action)
 open → declined         (PM or CEO may decline without acknowledging — requires reason)
 ```
 
@@ -212,7 +219,7 @@ There is no separate Review Centre workflow for client requests. Client requests
 
 ## CLIENT VISIBILITY OF RESOLUTION
 
-When a request is resolved or declined, the client receives a notification through the portal:
+When a request is resolved or declined, the client sees in the portal (and is notified once notifications are built, D-59):
 - That their request has been addressed
 - The resolution note or decline reason written by the PM/CEO
 
@@ -267,7 +274,7 @@ All entries carry: `who`, `what`, `when`, `source_object_id` (request_id), `exte
 | Request types | 8 types (additional_service, quality_complaint, site_access, document_request, billing_query, scheduling_change, emergency, general_enquiry) |
 | Does a client request enter Review Centre? | No — separate management surface |
 | Financial records created directly? | Never — all financial effects mediated through PM/CEO decision |
-| Scope change → new job | PM/CEO creates new job; client request carries source_request_id |
+| Scope change → new job | PM/CEO creates new job; the client request carries its id |
 | Approval model | PM/CEO decision to accept or decline; no separate approval queue |
 | Decline requirement | Mandatory reason; shared with client |
 | Client visibility of resolution | Resolution note or decline reason; not internal notes or audit trail |

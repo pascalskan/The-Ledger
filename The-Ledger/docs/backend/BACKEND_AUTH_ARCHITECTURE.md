@@ -18,6 +18,7 @@ Authority: Backend Architecture Refinement Pass
 | 2.3 | December 26, 2026 | Two-factor sign-in is part of Phase 2 and required for CEOs and project managers (D-20); archived accounts and reactivation (D-19) |
 | 2.4 | December 26, 2026 | Workers have a second step too: a one-time code by e-mail (D-22). The Phase 2 specification has the detail |
 | 2.5 | December 28, 2026 | The owner's Phase 4 answers (D-32 to D-42) in the permission tables |
+| 2.6 | December 31, 2026 | Portal sign-in as approved (D-59): claims `sub` and `sid`, sessions that can be renewed and ended, checked on every request |
 
 ---
 
@@ -97,8 +98,9 @@ The Ledger has four distinct user types. Each has different authentication paths
 1. Portal user submits email + password to POST /portal/v1/auth/login
 2. Server validates against portal.portal_accounts table
 3. On success: issue Portal Access Token (short-lived, 15 minutes)
-4. Portal Access Token contains: portal_id, client_id, company_id (of the company they are a client of)
-5. All portal API routes validate the Portal Access Token and scope data to client_id
+4. Portal Access Token contains: sub (the account), sid (the session), client_id, company_id (of the company they are a client of)
+5. A refresh cookie renews it, for 30 days at most
+6. All portal API routes validate the token, the session, the account and the client on every request, and scope data to client_id
 ```
 
 **Portal Token Claims:**
@@ -106,6 +108,7 @@ The Ledger has four distinct user types. Each has different authentication paths
 ```json
 {
   "sub": "<portal_account_id>",
+  "sid": "<session_id>",
   "client_id": "<client_id>",
   "company_id": "<company_id>",
   "role": "client",

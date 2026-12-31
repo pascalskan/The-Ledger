@@ -1,7 +1,7 @@
 # THE LEDGER — BACKEND OPEN DECISIONS
 
-Version: 1.8
-Status: APPROVED — D-01 … D-16 approved by the owner on October 20, 2026; D-17 decided by the PM under the owner's delegation the same day; D-18 … D-24 decided by the owner on December 26, 2026, D-25 … D-31 on December 27, 2026, D-32 … D-42 on December 28, 2026, D-43 … D-51 on December 30, 2026, and D-52 and D-53 on December 31, 2026; D-54 … D-58 decided by the PM the same day, left to the PM by the owner
+Version: 1.9
+Status: APPROVED — D-01 … D-16 approved by the owner on October 20, 2026; D-17 decided by the PM under the owner's delegation the same day; D-18 … D-24 decided by the owner on December 26, 2026, D-25 … D-31 on December 27, 2026, D-32 … D-42 on December 28, 2026, D-43 … D-51 on December 30, 2026, and D-52 and D-53 on December 31, 2026; D-59 and D-60 the same day; D-54 … D-58 decided by the PM the same day, left to the PM by the owner
 Date: December 31, 2026
 Authority: Backend Documentation Reconciliation Pass
 
@@ -90,6 +90,8 @@ The frontend engines are reference behaviour, not specification. Where an engine
 | D-56 | Two older lines of the canonical context | Canonical context | DECIDED (PM, left to the PM by the owner, December 31, 2026) |
 | D-57 | The e-mail service | Phases 0, 2 | DECIDED (PM; the owner asked for a free option, December 31, 2026) |
 | D-58 | The client portal is planned before financial intelligence | Phases 6a, 6b | DECIDED (PM, left to the PM by the owner, December 31, 2026) |
+| D-59 | The client portal: seven answers | Phase 6a | APPROVED (owner, December 31, 2026) |
+| D-60 | E-mail is not set up for now | Phases 2, 6a | APPROVED (owner, December 31, 2026) |
 
 ---
 
@@ -205,7 +207,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 - Conversations (threads and messages): owned by the Client Portal module, `portal` schema. Staff replies come through `/api/v1/client-requests/` (PM/CEO); portal users through `/portal/v1/`.
 - Milestones and deliverables: owned by Operational Core as part of the job (they describe the work), shown to clients only through portal projections.
 - Document revocation: a status change on `DocumentShareRecord` (`active → revoked`), audited, never a delete.
-- The 15 portal audit event types in the canonical context are adopted as the portal audit catalogue.
+- The 15 portal audit event types in the canonical context are adopted as the portal audit catalogue. *(Since D-59: the list in Phase 6a §8.)*
 
 **Docs changed on approval.** BACKEND_DOMAIN_ARCHITECTURE.md, BACKEND_DATA_ARCHITECTURE.md, BACKEND_SERVICE_ARCHITECTURE.md (Client Portal and Operational Core sections).
 
@@ -605,7 +607,7 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 
 ## D-38 — The place stored in a photo
 
-**Decision (owner, December 28, 2026).** Files are kept as sent, the place included. Only the sender, the job's manager and the CEO see them.
+**Decision (owner, December 28, 2026).** Files are kept as sent, the place included. Only the sender, the job's manager and the CEO see them. *(D-59 adds: a client sees a copy, without the place or any other hidden data, of a photo of an approved report that the CEO or the job's manager shares with them.)*
 
 **Design ruling (PM).** A manager who entered a departed worker's report or cost again sees its photos as the job's manager, not as their sender: once they are taken off the job, no longer.
 
@@ -856,6 +858,31 @@ Submission intake takes the same job row lock, so a submission cannot slip in du
 **Decision.** Left to the PM by the owner, December 31, 2026: Phase 6a is planned next, without its money pages. Phase 6b waits until invoices are designed (D-07).
 
 **Why.** Phase 6b is mostly margin, profit and exposure, which need what clients are invoiced. Phase 5 shows no margin on any job for that reason (D-51). Built now, 6b would show costs and little else, and would have to be built again. The PM had first recommended 6b and was wrong.
+
+---
+
+## D-59 — The client portal: seven answers
+
+**Decision (owner, December 31, 2026).** The Phase 6a plan is approved with these answers:
+1. A password is enough for clients to sign in. The risk was stated: a thief of it could read that client's sites, jobs, crew first names, documents and requests, door codes in them included, and send requests in their name.
+2. Nobody is told of a request, an answer or a shared document until notifications exist, "Emergency" included. Every screen says so, and the emergency one shows the company's phone number.
+3. Clients see who is coming: a first name and a job title typed in by staff.
+4. Marking a client `inactive` closes their portal at once. A manager may do it for their own clients, and may switch them on again.
+5. Documents: approved reports, then photos with the hidden data removed, then uploaded certificates and method statements. This widens D-38. Photos and uploads work live only once a file store is chosen.
+6. Message threads are left out. A request gets one answer.
+7. One sign-in for each client. Two people who share it cannot be told apart.
+
+**Changes** the two frozen portal documents (approved with the plan), the canonical context, D-08 (the audit list; threads not built now), D-38, and the authentication and API architecture documents.
+
+---
+
+## D-60 — E-mail is not set up for now
+
+**Decision (owner, December 31, 2026).** "Try avoid setting up the email stuff for now."
+
+**Read by the PM as:** Resend stays off, and the two e-mail jobs of the Phase 6a plan (the daily budget, and the retry of links that could not be sent) are not built now. The portal is built and tested without sending anything; a link asked for meanwhile is noted in the log and not sent, as for staff today.
+
+**So before sign-in is opened to anybody,** staff or client: those two jobs, then the owner's steps of D-57.
 
 ---
 

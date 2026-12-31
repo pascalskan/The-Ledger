@@ -15,6 +15,7 @@ Authority: Backend Architecture Definition Phase
 | 1.1 | October 20, 2026 | Reconciliation pass: `/api/v1/tenant/` and `/api/v1/financial-intelligence/` namespaces added (already listed in the architecture summary) |
 | 1.2 | October 20, 2026 | Owner-approved decisions applied (BACKEND_OPEN_DECISIONS.md, October 20, 2026): unified review queue (D-04), no hard deletes (D-05), in-process rate limiting (D-10) |
 | 1.3 | December 26, 2026 | Phase 2 approved: how auth routes are limited before Phase 9 |
+| 1.4 | December 31, 2026 | `/api/v1/client-portal/`: staff manage portal accounts and shares (D-59) |
 
 ---
 
@@ -108,6 +109,7 @@ Each bounded context has a dedicated API namespace:
 | Inventory — Assets | `/api/v1/assets/` |
 | Client Portal (portal auth) | `/portal/v1/auth/` |
 | Client Portal (portal data) | `/portal/v1/` |
+| Client Portal, staff side (accounts, summaries, shares) | `/api/v1/client-portal/` |
 | Client Requests | `/api/v1/client-requests/` |
 | Accounting Integration | `/api/v1/accounting/` |
 | Reconciliation | `/api/v1/reconciliation/` |

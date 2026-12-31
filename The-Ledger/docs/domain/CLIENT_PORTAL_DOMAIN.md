@@ -2,9 +2,9 @@
 
 ## Frozen Domain Definition
 
-Version: 1.1
+Version: 1.2
 Status: FROZEN (amended)
-Date: June 4, 2026 · Amended July 19, 2026
+Date: June 4, 2026 · Amended July 19, 2026 · Amended December 31, 2026
 Authority: Domain Definition Session — June 4, 2026
 Amendment Authority: Workstream D owner ratification — July 19, 2026 (CL-8)
 
@@ -14,6 +14,7 @@ Amendment Authority: Workstream D owner ratification — July 19, 2026 (CL-8)
 |---|---|---|
 | 1.0 | June 4, 2026 | Original frozen definition |
 | 1.1 | July 19, 2026 | Financial Visibility extended to quotes, approved variations, credit notes and payment history (CL-6). Portal Navigation clarified — Requests hosts both Requests and Conversations tabs, restoring seven sections (CL-8). |
+| 1.2 | December 31, 2026 | Owner decision D-59: sign-in by invitation link only; sessions; an `inactive` client closes the portal; a shared photo is a copy without hidden data; Conversations and in-portal notifications are not built yet; the audit list |
 
 ---
 
@@ -63,8 +64,8 @@ Only the CEO may provision client portal access. PMs may not provision portal ac
 1. CEO creates a Client Portal account for the client.
 2. The account is linked to the existing `client_id` in the platform.
 3. The CEO sets the access scope (which sites the portal account can see — see Access Scope below).
-4. The client user receives credentials (email + temporary password or invitation link).
-5. The client logs in and sets their permanent password.
+4. The client user receives an invitation link by e-mail. Nobody at the company types or sees a client's password (D-59).
+5. The client sets their password through the link and signs in. A session may be renewed for up to 30 days and can be ended at once.
 
 In v1, one portal account is created per client. Multi-user portal access (where a client has multiple portal users with different people) is not supported in v1 but is anticipated as a future capability. The portal account represents the client organisation, not an individual named user within the client organisation.
 
@@ -78,6 +79,8 @@ In v1, one portal account is created per client. Multi-user portal access (where
 | Portal account credentials | Client (once provisioned) |
 
 Once provisioned, the client controls their own login credentials. The CEO can deactivate or reset the account but cannot access the portal as the client.
+
+**A client marked `inactive` cannot use the portal** (D-59). It closes at once, whoever marked them, and opens again when they are `active`; earlier sessions do not come back. A contact who has left is dealt with by deactivating the account or changing its address.
 
 ### Account Deactivation
 
@@ -308,6 +311,10 @@ communication destination and hosts two tabs:
 - **Conversations** — informal project message threads, which are explicitly **not** Client Requests
   and carry no lifecycle, routing or escalation
 
+**Clarification v1.2 (D-59, December 31, 2026):** Conversations are not built for now: a request gets
+one answer. Until notifications are built, the Notifications section says "Not available yet", and no
+screen says that anybody has been notified.
+
 CL-5 briefly introduced a separate eighth "Messages" section for conversations. CL-8 folded it back
 under Requests, restoring the seven sections specified above. The two remain distinct **models** —
 only the navigation is unified, so a client is not asked to classify their own need before they can
@@ -328,6 +335,7 @@ All client portal access generates immutable audit records for the platform's au
 | Client viewed a document | `client_viewed_document` |
 | Client viewed an invoice | `client_viewed_invoice` |
 | Client submitted a request | `client_request_submitted` |
+| Every other portal act (D-59) | The list in `docs/backend/phases/PHASE-6a-client-portal.md` §8 |
 | Document shared with client | `document_shared_with_client` |
 
 All entries carry: `who` (client user ID or CEO user ID), `what`, `when`, `source_object_id`, `external_reference` (client_id and job_id/site_id where applicable).

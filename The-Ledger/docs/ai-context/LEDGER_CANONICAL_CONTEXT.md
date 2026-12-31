@@ -2,7 +2,7 @@
 
 ## Canonical Context Document
 
-Version: 7.5
+Version: 7.6
 Status: Active Source of Truth
 Last Updated: December 31, 2026
 
@@ -720,6 +720,10 @@ Clients can:
 
 Client access is provisioned from the main Ledger platform.
 
+In the backend (D-59): one sign-in for each client, by invitation link and password. Marking a client
+`inactive` closes their portal. A client sees approved work only when the CEO or the job's manager
+shares it. Money pages wait for invoices (D-07). Comments and message threads are not built for now.
+
 ### Implementation Status — Workstream D (CL-1 → CL-7)
 
 Status: COMPLETE — awaiting review and merge
@@ -751,12 +755,13 @@ structurally unreachable from the portal rather than merely un-rendered:
 Any future Client Portal work MUST consume projection models only. Adding a field to a portal
 component cannot expose internal data, because that data never enters the projected object.
 
-Client Portal audit events (15): `client_portal_provisioned`, `client_portal_login`,
+Client Portal audit events of the prototype (15): `client_portal_provisioned`, `client_portal_login`,
 `client_portal_logout`, `client_viewed_dashboard`, `client_viewed_job`,
 `client_viewed_document`, `client_viewed_invoice`, `client_created_request`,
 `document_shared_with_client`, `document_access_revoked`, `client_created_thread`,
 `client_viewed_thread`, `client_viewed_quote`, `client_viewed_payment`,
 `client_downloaded_invoice`.
+The backend's list is in `docs/backend/phases/PHASE-6a-client-portal.md` §8 (D-59).
 
 Not yet implemented: the frozen Client Request Domain (8 request types, routing, escalation,
 resolution/decline). The portal Requests section is a placeholder.
