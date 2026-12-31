@@ -1,6 +1,6 @@
 # THE LEDGER — PHASE 6 SPECIFICATION: ACCOUNTING INTEGRATION MODULE
 
-Version: 1.0.1 — December 31, 2026
+Version: 1.0.2 — December 31, 2026
 Status: APPROVED by the owner on December 31, 2026 with every recommendation of §12 (D-52, D-53). Parts 6.1 to 6.3 are built now; part 6.4 later
 Author: backend architect
 Branch: `agent/backend-architect/phase-6-spec`, cut from `backend` at `6d4180f1`
@@ -10,6 +10,7 @@ Depends on: Phases 0 to 5, built and tested. Next free migration: 0066.
 |---|---|
 | 0.1 | First draft |
 | 0.2 | PM rulings on three reviews. An unknown send goes to a person; one command records what the other books hold; only expenses are sent; the worker reads two views and no table; comparison, exceptions and controls are a part that can come later (appendix) |
+| 1.0.2 | PM, after the review of M1: a new entry never keeps a removed one's id; a row waiting on `send_from` is judged at every sweep; `not_made` with nothing to send is `done`; which answers take an `externalId`; a decision names the provider |
 | 1.0.1 | PM, while building: a late `unknown` says nothing, so it is not stored and changes nothing; who changes which old test |
 | 1.0 | Approved. Answers recorded as D-52 and D-53 |
 | 0.4 | PM: `unchanged` refused once a later send was accepted; `prior` keeps how it was confirmed; a flag shows before an exclusion |
@@ -170,7 +171,7 @@ A row is **unsettled** (`needs_attention`, `outcome_unknown`) while `attempt_id`
 | Name | What it refuses |
 |---|---|
 | `sync_attempts_frozen` | A change to the payload; a second `outcome`, `late_outcome` or `settled_as` |
-| `sync_records_held_needs_evidence` | A change of `held_*`, `external_id` or `confirmed_*` unless (a) `confirmed_how = 'provider'` and the attempt `held_attempt_id`, **of the same row**, has `outcome` or `late_outcome` `accepted` with the same values (`external_id` apart: an accepted send without one keeps the row's), or (b) the database role is not `ledger_worker` and the result is `by_hand`, `nothing`, or exactly the `prior` of an attempt of this row (the answer `unchanged`) |
+| `sync_records_held_needs_evidence` | A change of `held_*`, `external_id` or `confirmed_*` unless (a) `confirmed_how = 'provider'` and the attempt `held_attempt_id`, **of the same row**, has `outcome` or `late_outcome` `accepted` with the same values (`external_id` apart: an accepted `update` or `void` without one keeps the row's; a `create` without one leaves it empty), or (b) the database role is not `ledger_worker` and the result is `by_hand`, `nothing`, or exactly the `prior` of an attempt of this row (the answer `unchanged`) |
 | `sync_records_status_check` | `synced` holding `nothing`; `syncing` without an attempt and a lease; `needs_check` in any other status than `syncing` or `needs_attention` |
 | `sync_records_fixed` | A change of `record_id` or `reference`; of `provider` unless the row holds `nothing`, is not `syncing`, not unsettled and not `needs_check`; the one exception is a role other than `ledger_worker` restoring the provider of an attempt of this row (an answer `attempt` or `unchanged`) |
 | `providers_simulated_test_only`, the same on attempts | The simulated provider unless `accounting.is_test_database(current_database())`, true only for names ending in `_test` |
@@ -286,16 +287,16 @@ Effects used in the cells (request; `queued_at`; `next_attempt_at`; count; `fail
 | New default, row holds nothing | `fresh`, moved | keep | — holds | `fresh`, moved | `fresh`, moved | — holds | keep | keep | provider only |
 | Any provider change, row holds something | keep | keep | keep | keep | keep | keep | keep | keep | keep |
 | `sendFrom` later, never attempted, holds nothing | X, request cleared, `before_send_from` | — attempted | — holds | — attempted | — attempted | — holds | — attempted | — attempted | keep |
-| `sendFrom` earlier (sweep), was `before_send_from` | — | — | — | — | — | — | — | — | `fresh` |
+| Any sweep, new value or not: holds nothing and no longer shut out by `send_from` | keep | keep | — holds | keep | keep | — holds | keep | keep | `fresh` if it differs; else `done` |
 | Ask to send this record (excluded: ✗`NOT_WAITING`) | new request | ✗`NOT_WAITING` | ✗`NOT_WAITING` | ✗`NOT_WAITING` | ✗`NOT_WAITING` | ✗`NOT_WAITING` | ✗`NOT_WAITING` | ✗`NOT_WAITING` | ✗`NOT_WAITING` |
 | Retry (excluded: ✗`EXCLUDED`) | keep (`200`) | ✗`NOT_RETRYABLE` | ✗`NOT_RETRYABLE` | `again`, new request | `again`, new request | `again`, new request | ✗`SETTLE_FIRST` | ✗`SETTLE_FIRST` | ✗`NOT_RETRYABLE` |
 | Do not send | flag, request cleared | ✗`SENDING` | as P | as P | as P | as P | ✗`SETTLE_FIRST` | ✗`SETTLE_FIRST` | as P |
 | Undo do not send | flag off, `queued_at` now | — not excluded | as P | as P | as P | as P | as P | — not excluded | as P |
 | Answer `attempt` | ✗`NOT_UNSETTLED` | ✗`SENDING` | ✗`NOT_UNSETTLED` | ✗`NOT_UNSETTLED` | ✗`NOT_UNSETTLED` | ✗`NOT_UNSETTLED` | `fresh` or `done` | `fresh` or `done` | ✗`NOT_UNSETTLED` |
-| Answer `current` or `nothing` | `fresh` or `done` | ✗`SENDING` | as P | as P | as P | as P | as P | as P | as P; `keep` if it still holds nothing and is `before_send_from` |
+| Answer `current` or `nothing` | `fresh` or `done` | ✗`SENDING` | as P | as P | as P | as P | as P | as P | as P |
 | Answer `unchanged` (that attempt an `update` or `void`; else ✗`ANSWER_NOT_OFFERED`) | ✗ | ✗`SENDING` | ✗ | ✗ | ✗ | ✗ | `fresh` or `done` | `fresh` or `done` | ✗ |
 
-A person's answer clears `needs_check` and follows only from **differs or not**: `fresh` if the record then differs from what is held, else `done`, whatever the reason was and whether or not the value is new. So `nothing` really returns a row to waiting.
+A person's answer clears `needs_check` and follows only from **differs or not**: `fresh` if the record then differs from what is held, else `done`, whatever the reason was and whether or not the value is new. So `nothing` really returns a row to waiting. A never-attempted row that then holds `nothing` before `send_from` is `not_needed`, `before_send_from`, from any state.
 
 **Recording an outcome** (step 3, and a late answer that is the answer) **always leaves `syncing`**, whatever flags the row has. The flag blocks claims, never recording.
 
@@ -304,12 +305,14 @@ A person's answer clears `needs_check` and follows only from **differs or not**:
 | `accepted` | held from the attempt; `fresh` if it still differs, else `done` | held from the attempt; C, request cleared |
 | `refused`, `not_reached` | If the sent value is no longer the attempt's: `again` (`done` if nothing differs). Else count + 1; F with next attempt set, or M (retries off, or 5). Request and `queued_at` kept | C; count + 1; next attempt cleared |
 | `unknown` | U, `outcome_unknown`; request and `queued_at` kept | U |
-| `not_made` | P; request, `queued_at`, count kept; next attempt cleared; audit `_queue_changed` | C |
+| `not_made` | P; request, `queued_at`, count kept; next attempt cleared; audit `_queue_changed`. `done` if nothing differs any more | C |
 
 **A late answer** is `accepted`, `refused` or `not_reached` for an attempt that already has an `outcome`. A late `unknown` says nothing: it is neither stored nor audited, flags nothing, and leaves room for the real answer.
 
 - **To the attempt the row is unsettled on:** it **is** the answer. Write `late_outcome`, then apply the table above. No person is needed.
 - **Otherwise** (a person answered, or a newer attempt exists): write `late_outcome`. If it contradicts the person (`accepted` where they did not answer `attempt`, `refused` or `not_reached` where they did) or a newer attempt exists: set `needs_check`, `check_attempt_id`. P, Y, F, M, K, X then become C (request and next attempt cleared); S and U keep their status. Else it is only shown.
+
+**Every change names the row's provider:** kept; the attempt's (`attempt` and `unchanged`, holding something); or the default one (holding `nothing`, not `syncing`, unsettled or flagged), kept if there is none.
 
 The unit that stores a new sent value while the books hold something and it differs, or that sets `held_*` and leaves a difference, writes `accounting_sync_correction_required` if the correction is not `correction_required_for`. So each new correction that changes sent values has its entry, one that lands during `syncing` included.
 
@@ -366,7 +369,7 @@ One command for every case where The Ledger cannot know or is wrong. Allowed in 
 | `current` | The record's current values; `removed` with 0.00 if voided; `nothing` if voided and nothing was ever held. The CEO names the `sequence` seen | Any status but `syncing` |
 | `nothing` | `nothing` | Any status but `syncing` |
 
-`attempt` and `unchanged` put the row back on that attempt's provider, since that is whose books they describe. `external_id` and `held_attempt_id`: `attempt` takes the attempt's (an `update` or `void` with no id keeps its `prior`); `unchanged` restores `prior`; `current` keeps both while the row already held an entry, else takes only the id given; `nothing` clears both. `current`, `nothing` and `unchanged` need a short note. An optional `externalId`; an optional `doNotSend` reason, which excludes the row in the same unit and writes the exclusion's own entry, so that in automatic mode "it is not there" need not mean "send it now". An **unsettled** or flagged row must be answered before anything else is done with it. Under the shared provider lock and the row lock it reads Financial afresh, writes `settled_as` on an unsettled attempt, then `held_*` (`by_hand`; `unchanged` restores `prior`, how it was confirmed included), clears `needs_check`, and follows §4.3: it never says `synced` while something differs, and a never-attempted row before `send_from` stays `not_needed`. A row then holding `nothing` takes the default provider. In manual mode nothing goes until asked again.
+`attempt` and `unchanged` put the row back on that attempt's provider, since that is whose books they describe. `external_id` and `held_attempt_id`: `attempt` takes the attempt's (an `update` or `void` with no id keeps its `prior`); `unchanged` restores `prior`; `current` keeps both while the row already held an entry (a removed one that is typed again is a new entry), else has none; `nothing` clears both. `current`, `nothing` and `unchanged` need a short note. An optional `externalId`, with `attempt` and `current` only (else `400`), replaces the id; for `current` one that differs clears `held_attempt_id`. An optional `doNotSend` reason, which excludes the row in the same unit and writes the exclusion's own entry, so that in automatic mode "it is not there" need not mean "send it now". An **unsettled** or flagged row must be answered before anything else is done with it. Under the shared provider lock and the row lock it reads Financial afresh, writes `settled_as` on an unsettled attempt, then `held_*` (`by_hand`; `unchanged` restores `prior`, how it was confirmed included), clears `needs_check`, and follows §4.3: it never says `synced` while something differs, and a never-attempted row before `send_from` stays `not_needed`. A row then holding `nothing` takes the default provider. In manual mode nothing goes until asked again.
 
 | Dead end | How it ends |
 |---|---|
