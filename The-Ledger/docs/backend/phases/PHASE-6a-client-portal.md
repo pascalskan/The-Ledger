@@ -1,6 +1,6 @@
 # THE LEDGER — PHASE 6a SPECIFICATION: CLIENT PORTAL MODULE
 
-Version: 1.0 — December 31, 2026
+Version: 1.0.1 — December 31, 2026
 Status: APPROVED by the owner, December 31, 2026 (D-59, D-60)
 Author: backend architect
 Branch: `agent/backend-architect/phase-6a-v1`, cut from `backend` at `7b4e3894`
@@ -30,7 +30,7 @@ Message threads (6a.4) are not built (D-59); designed in 0.3.1, commit `77f35af5
 ### 1.2 Excluded
 
 - **Money** (D-07, D-58): no invoice, payment, quote, variation or credit note, and no amount in any portal answer. The portal's Invoices section says "Not available yet". The dashboard has no money line.
-- **Notifications** (Phase 7): nothing is sent or pushed about requests, messages or documents. The portal's Notifications section says "Not available yet". Events are recorded for Phase 7.
+- **Notifications** (Phase 7): nothing is sent or pushed about requests or documents. The portal's Notifications section says "Not available yet". Events are recorded for Phase 7.
 - Client file upload, more than one account for a client, permissions inside a client, MFA and single sign-on (frozen: deferred), signing in as a client by staff (forbidden).
 - Screens (Track F).
 
@@ -86,7 +86,7 @@ Used: the canonical context; the two frozen portal domains; the client-visibilit
 
 **Made on December 31, 2026** (commits `7b4e3894`, `601c809d`): portal domain 1.2 (invitation link, sessions, `inactive` closes the portal, stripped photos, audit list, no Conversations yet); request domain 1.1 (job held on the request, `closed` and escalation read, nobody told); canonical context 7.6; authentication (`sub`, `sid`) and API architecture (`/api/v1/client-portal`); D-08, D-38; roadmap.
 
-**Still differ:** the request domain's body still has notifications at once for `emergency` and on escalation (its log 1.1 says nobody is told yet), and sends a request with no job to the CEO, where §5.3 uses a named site's manager. The portal domain says the CEO cannot act as the client (§4.2 cannot prevent it) and lists recent activity (§10). The canonical context names "the CEO or the job's manager" as sharers; §4.5 adds the site's manager. Data, service and domain architecture and `DOMAIN_MODEL_SUMMARY` still show conversations, `portal_id`, `source_request_id` or an automatic close.
+**Read beside them:** a request that names a site and no job goes to the site's manager (request domain, Routing, 2). The portal domain says that the CEO cannot act as the client; the system cannot prevent it (§4.2).
 
 ---
 
@@ -418,13 +418,14 @@ Rows in `server/tests/gate/phase-6a-client-portal/`. **A** attack refused, **G**
 | G6a-21 | Submit every request type; count rows in `review`, `financial`, `operational` | Unchanged | A |
 | G6a-22 | Two provisions; two answers; correction vs share; manager removed vs answer | One wins | R |
 | G6a-23 | Every command and detail read | The audit type of §8, with its values; none on a refusal or repeat | G |
-| G6a-24 | Schema and grants against §3; no `DELETE`; content updates of a request and a message; the worker's rights | Equal; refused | A |
+| G6a-24 | Schema and grants against §3; no `DELETE`; content updates of a request; the worker's rights | Equal; refused | A |
 | G6a-25 | Events, **audit values** and logs searched for names, addresses, tokens and typed text | None | A |
 | G6a-26 | Link a job: another client's, another site's, one already linked, a request of the wrong type, by a PM who does not manage the job or is not routed | `404` / `409` / `403`; nothing written | A |
 | G6a-28 | Upload: wrong type, false content type, over 10 MB, another company's or client's site, complete twice, share before completing | Refused; no stored copy | A |
 | G6a-29 | More than 60 requests a minute on one account; another account at the same time | `429`; the other unaffected | A |
 | G6a-30 | **Every** `/api/v1/client-portal` and `/client-requests` route as a worker, and as a PM who does not manage the job or site, crew names included | Worker: `403`. Manager: `403`, `404` or an empty list. Nothing written | A |
 | G6a-31 | Client `inactive`, then `active`: old access and refresh tokens; the password; a set-password link used meanwhile; **a sign-in held across the switch off and on** | Old sessions dead; password works; link refused; the held session never works | A, G, R |
+| G6a-34 | Links: e-mail off; a send that fails until its tries are used; an address changed, or the account deactivated, during a send | Logged, no token, never sent later; given up, no token; the link sent is dead, no token | A, G |
 
 ### 9.1 Deliberate breaks (each must turn a row red)
 
@@ -472,7 +473,7 @@ Every screen says that nobody is told of a request, an answer or a shared docume
 | M1b | module | Sign-in, sessions, port provider | `portal/**` |
 | P3 | platform | Make the port required | `server/platform/**` |
 | M2 | module | Sites, jobs, crew, dashboard, names, summaries, field schemas | `portal/**` |
-| G1 | test | 01 to 11, 13 to 15, 23 to 25, 29 to 31 so far | tests |
+| G1 | test | 01 to 11, 13 to 15, 23 to 25, 29 to 31 so far, 34 | tests |
 | M3 | module | Requests | `portal/**` |
 | G2 | test | 19 to 22, 26; on its routes also 01, 02, 03, 05, 07, 15, 23, 24, 25, 30 | tests |
 | R1 | module | Review Centre reads | `review_centre/**` |
@@ -525,7 +526,7 @@ Phase 2's sessions and links, in the portal's own tables; invitation link only; 
 
 Approved, not built now. It protects the staff sign-in that exists today as much as the portal. Then come the owner's steps of D-57. Links asked for while no provider was configured are gone: **when e-mail is switched on, the CEO sends the link again to every user and account still `invited`.**
 
-### 4.6 E-mail budget and waiting links (D-57)
+### A.1 E-mail budget and waiting links (D-57; §4.6 of 0.3.1)
 
 100 messages a day cover the whole Resend account, sign-in codes included. **The portal adds** one for each invitation, resend or address change and one for each reset; signing in adds none. **The risk**, true of Identity today: public forms send e-mail, five a day per address, so 20 known addresses would use all 100 and no worker could sign in.
 
@@ -558,13 +559,13 @@ Every setting is at least 1, `R + C < T` and `S ≤ T−R−C`, else the start s
 
 | Race | Settled by |
 |---|---|
-| Two workers, one waiting link | The row lease of §4.6 |
+| Two workers, one waiting link | The row lease of §A.1 |
 
 ### Platform and data
 
 | ID | Amendment |
 |---|---|
-| PA6a-07 | The daily e-mail budget of §4.6; `EmailRefused` and `EmailDeliveryError` gain `dayLimit` (the Resend transport sets it for `daily_quota_exceeded`, which it now reduces to a plain refusal) |
+| PA6a-07 | The daily e-mail budget of §A.1; `EmailRefused` and `EmailDeliveryError` gain `dayLimit` (the Resend transport sets it for `daily_quota_exceeded`, which it now reduces to a plain refusal) |
 
 | Table | Columns | Keys, checks | Grants |
 |---|---|---|---|
@@ -576,7 +577,7 @@ Every setting is at least 1, `R + C < T` and `S ≤ T−R−C`, else the start s
 
 | Table | Columns | Keys, checks |
 |---|---|---|
-| `link_waits` | `account_id`, and the columns of §4.6 | Primary key `(company_id, account_id)` |
+| `link_waits` | `account_id`, and the columns of §A.1 | Primary key `(company_id, account_id)` |
 
 ### Jobs, in order, and tests
 
@@ -597,5 +598,5 @@ Deliberate breaks: remove the public-form limit (12); read the counter before up
 | Test | Pins | By |
 |---|---|---|
 | `identity` `infrastructure/schema.db.test.ts`, `grants.db.test.ts`; `g2-04-schema`, `g2-05-grants` | Columns, tables and grants, the worker's included | I0 |
-| `platform/process/worker-pool.test.ts`, `platform/index.test.ts`, `platform/email/email-capability.test.ts`, `platform/db/migrate.db.test.ts` | Pool sizes (the counter adds one), exports, failures, the `intelligence` table | P2 |
+| `platform/process/worker-pool.test.ts`, `platform/index.test.ts`, `registry/build-registries.test.ts`, `platform/email/email-capability.test.ts`, `platform/db/migrate.db.test.ts` | Pool sizes (the counter adds one), exports, failures, the `intelligence` table | P2 |
 | Identity's e-mail, link and user tests | Message shape, delivery, user answers | I0, P2 |

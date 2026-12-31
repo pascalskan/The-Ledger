@@ -721,8 +721,8 @@ Clients can:
 Client access is provisioned from the main Ledger platform.
 
 In the backend (D-59): one sign-in for each client, by invitation link and password. Marking a client
-`inactive` closes their portal. A client sees approved work only when the CEO or the job's manager
-shares it. Money pages wait for invoices (D-07). Comments and message threads are not built for now.
+`inactive` closes their portal. A client sees approved work only when the CEO or the job's (or site's) manager
+shares it. Money pages wait for invoices (D-07). Message threads are not built for now, and so no comments (Phase 6a plan).
 
 ### Implementation Status — Workstream D (CL-1 → CL-7)
 

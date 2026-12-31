@@ -198,7 +198,7 @@ Documents must be explicitly shared with the client by a PM or CEO. Documents ar
 |---|---|
 | Work completion reports (summary) | Yes — if PM shares |
 | QA observations summary | Yes — if PM shares |
-| Site visit photos | Yes — if PM shares |
+| Site visit photos | Yes — if PM shares; the client gets a copy without the place or other hidden data (D-59) |
 | Risk assessments | Yes — if PM shares |
 | Method statements | Yes — if PM shares |
 | Certificates and compliance documents | Yes — if PM shares |
@@ -295,7 +295,7 @@ See Client Request Domain for the full request lifecycle.
 
 The client portal provides the following navigation sections:
 
-1. **Dashboard** — Summary view: active jobs at my sites, recent activity (not built for now, D-59), outstanding invoices
+1. **Dashboard** — Summary view: active jobs at my sites, recent activity (not built for now, Phase 6a plan §10), outstanding invoices
 2. **Sites** — List of accessible sites with status and recent job activity
 3. **Jobs** — All jobs at accessible sites, filterable by site and status
 4. **Documents** — Documents shared with this client
