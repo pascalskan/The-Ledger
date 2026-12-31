@@ -15,14 +15,16 @@ let h: Harness;
 let g: Gate5;
 let production: IntakeGate;
 let sweep: () => Promise<void>;
+let stop: () => Promise<void>;
 beforeAll(async () => {
   h = await createHarness();
   await h.fixtures();
   g = await gate6(h);
   production = await productionGate(h);
-  sweep = await sweeper();
+  ({ sweep, stop } = await sweeper());
 });
 afterAll(async () => {
+  await stop?.();
   await g?.worker.stop();
   g?.close();
   production?.close();
@@ -80,6 +82,12 @@ describe('G6-15 the roles and the other company', () => {
     }
     const list = await acct(g, 'get', '/records', other.t.c1);
     expect([list.status, list.body.data]).toEqual([200, []]);
+    // their summary counts nothing of the first company
+    const numbers = (value: unknown): number[] =>
+      typeof value === 'number' ? [value] : value !== null && typeof value === 'object' ? Object.values(value).flatMap(numbers) : [];
+    const counted = numbers(await good(g, 'get', '/summary', other.t.c1));
+    expect(counted.filter((n) => n !== 0)).toEqual([]);
+    expect(numbers(await good(g, 'get', '/summary', a.ceo)).some((n) => n > 0)).toBe(true);
     expect((await good(g, 'get', '/settings', other.t.c1)).version).toBe(0);
     expect((await good(g, 'get', '/providers', other.t.c1)).filter((p: any) => p.enabled)).toEqual([]);
     await enable(g, other.t.c1);

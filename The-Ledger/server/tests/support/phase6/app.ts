@@ -2,7 +2,6 @@
  * The Phase 5 chain with Accounting beside it (PHASE-6 4.2, 4.4, 6): an app and a worker holding the test-only simulated
  * provider, and the app as production's registry builds it. Public names only: the module factory and its option.
  */
-import { afterAll } from 'vitest';
 import { createAccountingModule, type AccountingAdapter } from '../../../modules/accounting/index.ts';
 import { modules as registry } from '../../../modules/registry.ts';
 import type { Harness } from '../harness.ts';
@@ -50,20 +49,19 @@ export async function company6(h: Harness): Promise<{ w: World; t: Tokens }> {
   return company5(h);
 }
 
-/** A worker stepped by hand (4.1); stopped when the file ends. */
-export async function sweeper(): Promise<() => Promise<void>> {
+/** A worker stepped by hand (4.1). The file stops it in its own `afterAll`. */
+export async function sweeper(): Promise<{ sweep: () => Promise<void>; stop: () => Promise<void> }> {
   const made = await startTasks([...(await appModules()), withSimulated()], { startLoop: false });
   if (made.running === undefined || made.running === null) throw new Error('gate: the worker did not start');
-  const { running } = made;
-  afterAll(async () => {
-    await running.stop();
-  });
-  return async () => {
+  const { running, capture } = made;
+  const sweep = async () => {
+    const seen = capture.lines().length;
     await running.tasks.runOnce('accounting.sweep');
     // a task that throws is logged and runs again (4.1): a row must not pass on a sweep that failed
-    const failed = made.capture.lines().filter((l) => l.level === 'error' || l.level === 'fatal');
-    if (failed.length > 0) throw new Error(`gate: the sweep logged ${JSON.stringify(failed[0])}`);
+    const failed = capture.lines().slice(seen).filter((l) => l.level === 'error' || l.level === 'fatal');
+    if (failed.length > 0) throw new Error(`gate: an error was logged during the sweep: ${JSON.stringify(failed[0])}`);
   };
+  return { sweep, stop: () => running.stop() };
 }
 
 export interface Row6 {
@@ -79,7 +77,7 @@ export async function footprint6(h: Harness, companyId: string): Promise<unknown
   const all = async (from: string) =>
     (await h.ownerQuery<{ row: string }>(`SELECT to_jsonb(t)::text AS row FROM ${from} t WHERE company_id = $1 ORDER BY 1`, [companyId])).rows;
   const out: Record<string, unknown> = {};
-  for (const table of ['settings', 'providers', 'sync_records', 'sync_attempts', 'send_requests']) out[table] = await all(`accounting.${table}`);
+  for (const table of ['settings', 'providers', 'sync_records', 'sync_attempts', 'send_requests', 'sweep_state']) out[table] = await all(`accounting.${table}`);
   out.audit = await all('audit.audit_entries');
   out.events = await all('intelligence.event_outbox');
   return out;

@@ -18,14 +18,17 @@ let h: Harness;
 let g: Gate5;
 let sweep: () => Promise<void>;
 let other: () => Promise<void>;
+const stops: Array<() => Promise<void>> = [];
 beforeAll(async () => {
   h = await createHarness();
   await h.fixtures();
   g = await gate6(h);
-  sweep = await sweeper();
-  other = await sweeper();
+  const [first, second] = [await sweeper(), await sweeper()];
+  [sweep, other] = [first.sweep, second.sweep];
+  stops.push(first.stop, second.stop);
 });
 afterAll(async () => {
+  for (const stop of stops) await stop();
   await g?.worker.stop();
   g?.close();
   await h?.close();
@@ -164,6 +167,34 @@ describe('G6-20 late rows and a long window', () => {
   }, 180_000);
 });
 
+describe('G6-20 the recent pass goes on from its cursor', () => {
+  it('G6-20: with a saved cursor the next run starts after it, not at the watermark', async () => {
+    const { b, ceo } = await books();
+    const company = b.w.companyId;
+    await enable(g, ceo, day(-30));
+    await sweep();
+    const known = await ids(company);
+    await manyCosts(h, b, 1_200, at(0));
+    const added = (await h.ownerQuery<{ record_id: string; approved_at: Date }>(
+      `SELECT r.record_id, r.approved_at FROM financial.records r JOIN financial.expense_entries e USING (company_id, record_id)
+        WHERE r.company_id = $1 AND NOT r.record_id = ANY($2::uuid[]) ORDER BY r.approved_at, r.record_id`,
+      [company, known],
+    )).rows;
+    expect(added).toHaveLength(1_200);
+    // as a run that spent its time at the 600th leaves them, both passes: more than 500 remain, so the full pass cannot come round
+    await h.ownerQuery(
+      `UPDATE accounting.sweep_state s SET records_recent_cursor_at = r.approved_at, records_recent_cursor_id = r.record_id,
+              records_full_cursor_at = r.approved_at, records_full_cursor_id = r.record_id
+         FROM financial.records r WHERE s.company_id = $1 AND r.company_id = $1 AND r.record_id = $2`,
+      [company, added[599]!.record_id],
+    );
+    await sweep();
+    const made = new Set(await ids(company));
+    expect(added.slice(0, 600).filter((r) => made.has(r.record_id))).toEqual([]);
+    expect(added.slice(600).filter((r) => made.has(r.record_id)).length).toBeGreaterThan(0);
+  }, 120_000);
+});
+
 describe('G6-21 twice is once', () => {
   it('G6-21: a second sweep changes no row and writes no entry', async () => {
     const { b, ceo } = await books();
@@ -215,12 +246,10 @@ describe('G6-21 twice is once', () => {
       WHEN (NEW.record_id = '${fresh}') EXECUTE FUNCTION accounting.gate_pause()`);
     try {
       const held = await holdRowLock(h, `SELECT pg_advisory_xact_lock(${KEY})`);
-      let both: Promise<void>[] = [];
+      // both at once: a unit waits 5 s at most (4.1), so the second must not start late
+      const both = [sweep(), other()];
       try {
-        both = [sweep()];
-        await waitForLockWaiters(h, 1, { timeoutMs: 20_000 });
-        both.push(other());
-        await waitForLockWaiters(h, 2, { timeoutMs: 20_000 });
+        await waitForLockWaiters(h, 2, { timeoutMs: 4_000 });
       } finally {
         await held.release();
       }
