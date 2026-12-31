@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { crc32, deflateSync } from "node:zlib";
+import { constants, crc32, deflateRawSync, deflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { UnreadablePictureError, withoutMetadata } from "./pictures";
 
@@ -287,6 +287,25 @@ describe("PNG", () => {
   it("is refused when it is cut off anywhere", async () => {
     for (let length = 0; length < plain.length; length += 1) await refused(png(plain.subarray(0, length)));
   });
+
+  it("stops unpacking at the size the header claims", async () => {
+    // A stream with no end: the same flushed block, about nine gigabytes of zeros in under 10 MiB.
+    const block = deflateRawSync(Buffer.alloc(1024 * 1024), { finishFlush: constants.Z_SYNC_FLUSH });
+    const endless = Buffer.alloc(block.length * Math.floor((9 * 1024 * 1024) / block.length), block);
+    const source = bytes(SIGNATURE, ihdr(4, 3, 8, 2), chunk("IDAT", bytes([0x78, 0x9c], endless)), IEND);
+    const started = performance.now();
+    await refused(png(source));
+    expect(performance.now() - started).toBeLessThan(2000);
+  }, 60_000);
+
+  it("does not take long over a file of the largest size made of tiny chunks", async () => {
+    const size = 10 * 1024 * 1024;
+    const tiny = (type: string) => Buffer.alloc(size - (size % 12), chunk(type));
+    const started = performance.now();
+    expect(await png(bytes(SIGNATURE, ihdr(4, 3, 8, 2), tiny("IDAT"), chunk("IDAT", zdata), IEND))).toEqual(plain);
+    expect(await png(bytes(SIGNATURE, ihdr(4, 3, 8, 2), tiny("teST"), chunk("IDAT", zdata), IEND))).toEqual(plain);
+    expect(performance.now() - started).toBeLessThan(8000);
+  }, 30_000);
 
   const badCrc = (whole: Buffer) => {
     const copy = Buffer.from(whole);
