@@ -8,9 +8,10 @@ import {
   type Page,
 } from "../../../platform";
 import type { AccountRecord } from "../domain/account";
-import { actorFor, idOf, runAs, type Dependencies } from "./context";
+import { actorFor, idOf, type Dependencies } from "./context";
 
-// The accounts as their CEO sees them (§6.2). Never a hash or a token.
+// The accounts as their CEO sees them (§6.2). Never a hash or a token. A read locks nobody's row:
+// the platform has checked the signed-in person for this request.
 
 export interface AccountDetail extends AccountRecord {
   /** The live list; empty where the account sees all sites. */
@@ -42,14 +43,14 @@ export function createAccountReads(deps: Dependencies) {
         const key = decodeCursor(cursor, cursorSchema);
         after = { position: key.createdAt, accountId: key.accountId };
       }
-      const rows = await runAs(deps, context, "manageAccounts", (uow) => deps.accounts.list(uow, after, limit + 1));
+      const rows = await deps.run(context, (uow) => deps.accounts.list(uow, after, limit + 1));
       return buildPage(rows, limit, (row) => ({ createdAt: row.position, accountId: row.accountId }));
     },
 
     async get(context: ExecutionContext, accountId: unknown): Promise<AccountDetail> {
       actorFor(context, "manageAccounts");
       const id = idOf(accountId);
-      return runAs(deps, context, "manageAccounts", async (uow) => {
+      return deps.run(context, async (uow) => {
         const account = await deps.accounts.find(uow, id);
         if (account === null) throw new NotFoundError();
         return { ...account, siteIds: await deps.accounts.liveSites(uow, id) };

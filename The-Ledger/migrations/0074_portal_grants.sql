@@ -47,7 +47,9 @@ GRANT INSERT (company_id, session_id, token_hash, expires_at) ON portal.refresh_
 --> statement-breakpoint
 GRANT UPDATE (rotated_at) ON portal.refresh_tokens TO ledger_app;
 --> statement-breakpoint
-GRANT SELECT, INSERT, UPDATE ON portal.sign_in_attempts TO ledger_app;
+GRANT SELECT, INSERT ON portal.sign_in_attempts TO ledger_app;
+--> statement-breakpoint
+GRANT UPDATE (failure_count, window_started_at, blocked_until) ON portal.sign_in_attempts TO ledger_app;
 --> statement-breakpoint
 GRANT INSERT (company_id, job_id, summary, written_by) ON portal.job_summaries TO ledger_app;
 --> statement-breakpoint

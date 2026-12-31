@@ -175,6 +175,13 @@ describe("accounts and what hangs on them", () => {
     expect(await attempt("UPDATE portal.sessions SET client_switch_offs = 0 WHERE false", [], "app")).toBe("42501");
   });
 
+  it("lets a counter be counted and not moved to another address or purpose", async () => {
+    const update = (set: string) => attempt(`UPDATE portal.sign_in_attempts SET ${set} WHERE false`, [], "app");
+    expect(await update("failure_count = 0, window_started_at = now(), blocked_until = NULL")).toBe("accepted");
+    expect(await update("purpose = 'reset'")).toBe("42501");
+    expect(await update("address_hash = address_hash")).toBe("42501");
+  });
+
   it("never removes a row, whoever asks", async () => {
     const tables = [
       "accounts", "account_sites", "credentials", "password_tokens", "sessions", "refresh_tokens",

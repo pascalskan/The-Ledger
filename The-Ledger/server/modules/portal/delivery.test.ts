@@ -96,6 +96,34 @@ describe("portal.sendLink", () => {
   });
 });
 
+// Plan 1.0.1, G6a-34.
+describe("portal.sendLink when a send does not arrive as a link", () => {
+  it("leaves every try to be retried and stores no token, so that the old link stays", async () => {
+    const w = world({ email: "bea@example.com", status: "invited" }, {
+      during: () => {
+        throw new Error("the service did not answer");
+      },
+    });
+    for (let tried = 0; tried < 5; tried += 1) {
+      await expect(sendPortalLink(w.deps, event("invitation"), uow)).rejects.toThrow("did not answer");
+    }
+    expect(w.sent).toHaveLength(5);
+    expect(w.calls).toEqual([]);
+  });
+
+  it("stores nothing when the account was deactivated while it was sending", async () => {
+    const account: Account = { email: "bea@example.com", status: "invited" };
+    const w = world(account, {
+      during: () => {
+        w.current.account = { ...account, status: "deactivated" };
+      },
+    });
+    await sendPortalLink(w.deps, event("invitation"), uow);
+    expect(w.sent).toHaveLength(1);
+    expect(w.calls).toEqual([]);
+  });
+});
+
 describe("portal.revokeTenantSessions", () => {
   const run = async (count: number) => {
     const append = vi.fn();

@@ -9,7 +9,6 @@ import {
   createLogger,
   createSystemContext,
   createTestPools,
-  createUnitOfWorkRunner,
   importAuthKeys,
   loadApiConfig,
   noProviderEmailTransport,
@@ -17,14 +16,12 @@ import {
   seedCompanies,
   signPlatformToken,
   type AuthKeys,
+  type OutgoingEmail,
   type TestPools,
 } from "../../platform/testing/index";
 import { createIdentityModule } from "../identity";
 import { tenantModule } from "../tenant";
-import { sendPortalLink } from "./application/delivery";
 import { createPortalModule } from "./index";
-import { sessionRepository, linkRepository } from "./infrastructure/access-repositories";
-import { accountRepository } from "./infrastructure/account-repository";
 
 // UC6a-01 to UC6a-05 (Phase 6a spec §5.1, §6.2, §7, §8) through the real routes and database, and
 // the link's delivery as ledger_worker. Clients, sites, sessions and passwords are made as the
@@ -421,30 +418,68 @@ describe("UC6a-05 links and sessions", () => {
     expect((await good(own.ceo, "get", path)).status).toBe("invited");
     expect((await answer(own.ceo, "post", `${path}/reset-password`, { now: true }))[0]).toBe(400);
   });
+});
 
-  it("delivers as ledger_worker: a link is sent, then stored", async () => {
-    const own = await company();
-    const { account, email } = await provisioned(own);
-    const sent: { kind: string; to: string }[] = [];
-    const runner = createUnitOfWorkRunner({ pool: pools.worker });
-    await runner.run("portal", createSystemContext(own.companyId, "portal-test"), (uow) =>
-      sendPortalLink(
+/** The module's subscribers as the worker builds them, each run in a unit of its own as ledger_worker. */
+async function deliver(eventType: string, companyId: string, payload: Record<string, unknown>) {
+  const mail: OutgoingEmail[] = [];
+  const registries = buildRegistries({
+    modules: [createIdentityModule(), tenantModule, createPortalModule()],
+    process: "worker",
+    pool: pools.worker,
+    logger: createLogger({ service: "worker", level: "fatal" }),
+    nodeEnv: "test",
+    defaultLockTimeoutMs: 5000,
+    appOrigin: "http://localhost:5000",
+    emailTransport: { send: async (message) => void mail.push(message) },
+  });
+  const ran: string[] = [];
+  for (const { module, subscriber } of registries.subscribers.subscribersFor(eventType)) {
+    if (module !== "portal") continue;
+    ran.push(subscriber.name);
+    await registries.runner.run(module, createSystemContext(companyId, "outbox-worker"), (uow) =>
+      subscriber.handle(
         {
-          logger: createLogger({ service: "worker", level: "fatal" }),
-          email: { isConfigured: () => true, send: async (message) => void sent.push(message) },
-          accounts: accountRepository,
-          sessions: sessionRepository,
-          links: linkRepository,
+          eventId: randomUUID(),
+          eventType,
+          eventVersion: "1",
+          occurredAt: new Date().toISOString(),
+          companyId: uow.context.companyId,
+          actorId: null,
+          sourceObjectId: companyId,
+          sourceObjectType: "Company",
+          jobId: null,
+          payload,
         },
-        {
-          companyId: own.companyId,
-          eventType: "PortalPasswordLinkRequested",
-          payload: { accountId: account.accountId, purpose: "invitation" },
-        } as never,
         uow,
       ),
     );
-    expect(sent.map((message) => [message.kind, message.to])).toEqual([["portal_invitation", email]]);
+  }
+  return { ran, mail };
+}
+
+describe("the worker's subscribers", () => {
+  it("sends a link of the portal's own kind, then stores it", async () => {
+    const own = await company();
+    const { account, email } = await provisioned(own);
+    const { ran, mail } = await deliver("PortalPasswordLinkRequested", own.companyId, {
+      accountId: account.accountId,
+      purpose: "invitation",
+    });
+    expect(ran).toEqual(["portal.sendLink"]);
+    expect(mail.map((message) => message.to)).toEqual([email]);
+    expect(JSON.stringify(mail)).toContain("/portal/set-password#token=");
     expect(await access(account.accountId)).toEqual({ sessions: 0, links: 1, passwords: 0 });
+  });
+
+  it("ends a suspended company's older sessions and records it", async () => {
+    const own = await company();
+    const { account } = await provisioned(own);
+    await letIn(own, account.accountId);
+    const { ran } = await deliver("TenantSuspended", own.companyId, { lifecycleVersion: 2 });
+    expect(ran).toEqual(["portal.revokeTenantSessions"]);
+    expect((await access(account.accountId)).sessions).toBe(0);
+    const [row] = await owner("SELECT revoked_reason FROM portal.sessions WHERE account_id = $1", [account.accountId]);
+    expect(row).toEqual({ revoked_reason: "tenant_suspended" });
   });
 });
