@@ -153,6 +153,20 @@ async function unqueued(deps: RecordDependencies, uow: UnitOfWork, recordId: str
   };
 }
 
+/** The records named, as the list shows them, in the order given. Each has a row. */
+export async function recordViews(
+  deps: RecordDependencies,
+  uow: UnitOfWork,
+  recordIds: readonly string[],
+): Promise<RecordView[]> {
+  const rows: RecordRow[] = [];
+  for (const recordId of recordIds) {
+    const row = await deps.records.one(uow, recordId);
+    if (row !== null) rows.push(row);
+  }
+  return viewsOf(deps, uow, rows);
+}
+
 export function createRecordUseCases(deps: RecordDependencies) {
   return Object.freeze({
     async list(context: ExecutionContext, input: Record<string, unknown>): Promise<Page<RecordView>> {

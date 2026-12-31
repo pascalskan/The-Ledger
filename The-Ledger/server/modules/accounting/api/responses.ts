@@ -91,6 +91,16 @@ export const summarySchema = z.strictObject({
   simulated: z.number().int(),
 });
 
+export const sendSchema = z.strictObject({
+  requestId: z.string(),
+  provider: z.string(),
+  scope: z.enum(["all", "records"]),
+  recordCount: z.number().int(),
+  createdAt: z.string(),
+  endedAt: z.string().nullable(),
+  endedHow: z.string().nullable(),
+});
+
 function shaped(schema: z.ZodTypeAny, value: unknown): unknown {
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new Error("A response does not fit its schema");

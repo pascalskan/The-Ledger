@@ -1,10 +1,13 @@
 import { userAuthorityPort, type ModuleRegistration } from "../../platform";
+import { createCommandRouter } from "./api/command-router";
 import { createRecordRouter } from "./api/record-router";
 import { createRouter } from "./api/router";
+import { createCommandUseCases } from "./application/commands";
 import { createProviderUseCases } from "./application/providers";
 import { createRecordUseCases } from "./application/records";
 import { createSettingsUseCases } from "./application/settings";
 import { createSweepTask } from "./application/sweep";
+import { createCommandDependencies } from "./command-dependencies";
 import { createDependencies, createRecordDependencies } from "./dependencies";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "./domain/catalogue";
 import type { AccountingAdapter } from "./domain/providers";
@@ -40,6 +43,7 @@ export function createAccountingModule(options: AccountingModuleOptions = {}): M
         const given = createDependencies(deps, simulatedProvider);
         const router = createRouter(deps, createSettingsUseCases(given), createProviderUseCases(given));
         router.use(createRecordRouter(deps, createRecordUseCases(createRecordDependencies(deps))));
+        router.use(createCommandRouter(deps, createCommandUseCases(createCommandDependencies(deps))));
         return router;
       },
     },
