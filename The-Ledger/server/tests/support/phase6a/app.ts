@@ -15,12 +15,15 @@ import type { Harness, TestWorker } from '../harness.ts';
 import { marker } from '../ids.ts';
 import { TEST_APP_ORIGIN } from '../keys.ts';
 import { forbidInLogs } from '../log-capture.ts';
+import { pollUntil } from '../latch.ts';
+import { freshCompany } from '../phase1/companies.ts';
+import { start } from '../phase2/http.ts';
 import type { IdentityApp, IdentityAppOptions } from '../phase2/identity-app.ts';
 import type { RecordingEmail } from '../phase2/email.ts';
 import { deliver } from '../phase2/users-api.ts';
 import { loadOperational, operationalApp, providesArchivedWork, requiresCeoReentry } from '../phase3/part-1.ts';
 import { portFakes } from '../phase3/ports.ts';
-import { signInAs, type SeededUser } from '../users.ts';
+import { seedUser, signInAs, type SeededUser } from '../users.ts';
 import type { Fixture, FixtureClient } from './fixture.ts';
 
 export const PORTAL = '/portal/v1';
@@ -265,4 +268,45 @@ export async function portalState(h: Harness, companyId: string): Promise<Record
     audit: await table('audit.audit_entries'),
     events: await rows(`SELECT event_id::text AS row FROM intelligence.event_outbox WHERE company_id = $1 ORDER BY 1`),
   };
+}
+
+/** A company of its own with a CEO and one client, for the rows that change a company. */
+export async function ownCompany(h: Harness): Promise<SmallClient> {
+  const companyId = await freshCompany(h, { users: false });
+  return newClient(h, companyId, await seedUser(h, { companyId, role: 'ceo' }));
+}
+
+export async function setCompanyStatus(h: Harness, companyId: string, status: 'active' | 'suspended' | 'terminated'): Promise<void> {
+  await h.ownerQuery(
+    `UPDATE tenant.companies SET status = $2, lifecycle_version = lifecycle_version + 1, status_changed_at = clock_timestamp(),
+            terminated_at = CASE WHEN $2 = 'terminated' THEN clock_timestamp() END
+      WHERE company_id = $1`,
+    [companyId, status],
+  );
+}
+
+/**
+ * Holds the account's row, starts `request`, waits until a backend is stopped by the lock, runs `change` in the holding
+ * transaction and commits: the request must see the change after it gets the lock.
+ */
+export async function acrossAccountLock(h: Harness, accountId: string, request: () => Test, change: string): Promise<Response> {
+  return h.pools.owner.withClient(async (client) => {
+    await client.query('BEGIN');
+    let held = true;
+    try {
+      await client.query('SELECT 1 FROM portal.accounts WHERE account_id = $1 FOR UPDATE', [accountId]);
+      const answer = start(request());
+      await pollUntil(
+        async () =>
+          (await h.ownerQuery(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`)).rowCount !== 0,
+        { label: 'a request waiting for the account' },
+      );
+      await client.query(change, [accountId]);
+      await client.query('COMMIT');
+      held = false;
+      return await answer;
+    } finally {
+      if (held) await client.query('ROLLBACK').catch(() => undefined);
+    }
+  });
 }
