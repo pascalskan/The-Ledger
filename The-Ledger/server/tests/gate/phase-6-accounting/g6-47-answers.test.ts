@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
 import { putSettings } from '../../support/phase6/app.ts';
-import { at, day } from '../../support/phase6/expenses.ts';
+import { at, cost, day } from '../../support/phase6/expenses.ts';
 import { ACCEPT, LOST, REFUSE } from '../../support/phase6/provider.ts';
 import { entryOf, Stage, type Company, type Row } from '../../support/phase6/send.ts';
 
@@ -295,11 +295,32 @@ describe('G6-47 what an answer leaves', () => {
     }
   });
 
+  it.each(['a later send answered `attempt`', 'a later `current`'])('G6-47: `unchanged` is not offered after %s', async (history) => {
+    const c = await corrected();
+    await s.ask(c);
+    const answer = await s.unknownWithAnswerPending(c, history === 'a later `current`' ? ACCEPT : REFUSE);
+    const first = (await s.attempts(c))[1]!.attempt_id;
+    if (history === 'a later `current`') {
+      await s.answered(c, { answer: 'current', sequence: (await s.row(c)).current_sequence });
+    } else {
+      await s.answered(c, { answer: 'unchanged', attemptId: first });
+      s.books.plan(c.reference, LOST);
+      await s.sendAll(c, s.b);
+      await s.answered(c, { answer: 'attempt', attemptId: (await s.attempts(c))[2]!.attempt_id });
+    }
+    await answer();
+    expect((await s.row(c)).needs_check).toBe(true);
+    const before = await s.row(c);
+    await s.refusedWith(s.answer(c, { answer: 'unchanged', attemptId: first }), 409, 'ANSWER_NOT_OFFERED');
+    expect(await s.row(c)).toEqual(before);
+  });
+
   it('G6-47: `attempt` is not offered for a send refused and never accepted', async () => {
     const c = await s.company();
     await s.ask(c);
     const answer = await s.unknownWithAnswerPending(c, REFUSE);
-    await s.answered(c, { answer: 'current', sequence: (await s.row(c)).current_sequence });
+    await s.answered(c, { answer: 'nothing' });
+    await s.sendAll(c, s.b);
     await answer();
     expect((await s.row(c)).needs_check).toBe(true);
     await s.refusedWith(s.answer(c, { answer: 'attempt', attemptId: (await s.attempts(c))[0]!.attempt_id }), 409, 'ANSWER_NOT_OFFERED');
@@ -329,7 +350,8 @@ describe('G6-47 what an answer leaves', () => {
     await s.answered(c, { answer: 'attempt', attemptId: (await s.attempts(c))[1]!.attempt_id });
     const before = await s.row(c);
     await s.refusedWith(s.answer(c, { answer: 'nothing', version: old }), 409, 'RECORD_CHANGED');
-    await s.refusedWith(s.answer(c, { answer: 'current', sequence: before.current_sequence, version: old }), 409, 'RECORD_CHANGED');
+    // a `current` that changes neither what is held nor the status is a repeat, old version or not
+    await s.answered(c, { answer: 'current', sequence: before.current_sequence, version: old });
     expect(await s.row(c)).toEqual(before);
     s.books.delete(c.reference);
     const seen = await s.version(c);
@@ -405,11 +427,14 @@ describe('G6-47 each dead end of 4.6', () => {
 
   it('the wrong start date: moved later, a never-attempted row before it is `not_needed` and nothing goes', async () => {
     const c = await s.company({ auto: true });
-    await putSettings(s.g, c.t.c1, { sendFrom: day(1) });
+    await putSettings(s.g, c.t.c1, { sendFrom: day(-5) });
+    const earlier = await cost(h, { w: c.w }, at(-3));
+    await s.a.sweep();
+    await putSettings(s.g, c.t.c1, { sendFrom: day(0) });
     await s.a.sweep();
     await s.a.send();
-    expect(await s.row(c)).toMatchObject({ status: 'not_needed', failure_code: 'before_send_from' });
-    await s.booksHold(c, null, []);
+    expect(await s.row(c, earlier)).toMatchObject({ status: 'not_needed', failure_code: 'before_send_from' });
+    await s.booksHold(c, null, [], earlier);
   });
 });
 

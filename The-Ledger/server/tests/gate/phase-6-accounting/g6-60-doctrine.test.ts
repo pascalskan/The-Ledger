@@ -205,7 +205,9 @@ describe('G6-60 Gate 1, application: nothing Accounting does writes a financial 
     const failing = await s.failAudit(c);
     await s.a.crashing();
     await failing();
-    expect((await s.row(c, fresh)).status).toBe('pending');
+    // the claim or step 2 failed: nothing was called
+    expect(['pending', 'syncing']).toContain((await s.row(c, fresh)).status);
+    expect(s.books.callsOf(`ledger:${fresh}`)).toEqual([]);
     await s.a.crashing();
 
     // every route answered with success at least once

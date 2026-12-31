@@ -219,6 +219,34 @@ describe('G6-44 retries, limits and the run', () => {
   });
 });
 
+describe('G6-44 a stopped row that is given a new value', () => {
+  it.each(['max_retries', 'cannot_correct'])('G6-44: stopped at `%s`, then corrected: `fresh`, and an older `all` request still open does not send it', async (code) => {
+    const c = await s.company();
+    if (code === 'max_retries') {
+      await putSettings(s.g, c.t.c1, { retryEnabled: false });
+      s.books.plan(c.reference, REFUSE);
+      await s.sendAll(c);
+    } else {
+      await s.sendAll(c);
+      s.books.adapter.canUpdate = false;
+      await s.correct(c, { amount: '15.00' });
+      await s.a.sweep();
+      await s.sendAll(c);
+      s.books.adapter.canUpdate = true;
+    }
+    expect(await s.row(c)).toMatchObject({ status: 'needs_attention', failure_code: code });
+    const before = await s.row(c);
+    const sent = calls(c);
+    await s.correct(c, { amount: '20.00' });
+    await s.a.sweep();
+    const after = await s.row(c);
+    expect(after).toMatchObject({ status: 'pending', send_request_id: null, attempt_count: 0, failure_code: null });
+    expect(after.queued_at.getTime()).toBeGreaterThan(before.queued_at.getTime());
+    await runs();
+    expect(calls(c)).toBe(sent);
+  });
+});
+
 describe('G6-45 whatever the simulated provider touches says so', () => {
   it.each([['accepted', ACCEPT], ['refused', REFUSE], ['unknown', LOST]] as const)('G6-45: `%s`: rows, events, audit and answers say simulated; only an accepted one says sent', async (name, script) => {
     const c = await s.company();
@@ -234,6 +262,34 @@ describe('G6-45 whatever the simulated provider touches says so', () => {
     expect((await good(s.g, 'get', '/records', c.t.c1)).map((r: any) => r.simulated)).toEqual([true]);
     expect((await good(s.g, 'get', '/summary', c.t.c1)).simulated).toBeGreaterThan(0);
     expect(detail.accountingStatus === 'sent').toBe(name === 'accepted');
+  });
+
+  it('G6-45: every accounting audit entry about the simulated provider carries `simulated: true`', async () => {
+    const c = await s.company();
+    s.books.plan(c.reference, REFUSE, ARRIVED_UNKNOWN);
+    const request = await s.ask(c);
+    await s.a.send();
+    expect((await s.post(`/records/${c.record}/retry`, c.t.c1)).status).toBe(200);
+    await s.a.send();
+    await s.answered(c, { answer: 'attempt', attemptId: (await s.attempts(c))[1]!.attempt_id });
+    await s.correct(c, { amount: '20.00' });
+    await s.a.sweep();
+    expect((await s.post('/do-not-send', c.t.c1, exclusion(c))).status).toBe(200);
+    expect((await s.post('/send-again', c.t.c1, exclusion(c))).status).toBe(200);
+    await s.sendAll(c);
+    await s.answered(c, { answer: 'nothing' });
+    const last = await s.ask(c);
+    expect((await s.post(`/send-requests/${last}/withdraw`, c.t.c1)).status).toBe(200);
+    await s.ask(c);
+    expect((await s.post('/providers/simulated/disable', c.t.c1)).status).toBe(200);
+    expect(request).toBeTruthy();
+    // the settings are about no provider
+    const silent = await s.rows(
+      `SELECT entry_type, previous_value, new_value, metadata FROM audit.audit_entries
+        WHERE company_id = $1 AND entry_type LIKE 'accounting\\_%' AND entry_type NOT LIKE '%settings%'
+          AND NOT (COALESCE(new_value, '{}')::jsonb @> '{"simulated":true}' OR COALESCE(metadata, '{}')::jsonb @> '{"simulated":true}')`, [c.id],
+    );
+    expect(silent.map((e) => e.entry_type)).toEqual([]);
   });
 
   it('G6-45: a send not made says nothing was sent', async () => {
