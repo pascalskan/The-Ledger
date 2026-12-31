@@ -1,0 +1,325 @@
+/** G6-18 to G6-23 (PHASE-6 9.2): the sweep (4.4), the provider and settings changes (4.3, 5), tasks stepped by hand. */
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHarness, type Harness } from '../../support/harness.ts';
+import { call } from '../../support/phase3/api.ts';
+import { auditEntries } from '../../support/phase3/part-1.ts';
+import { sent, tokenFor } from '../../support/phase4/intake.ts';
+import { sentExpense, type Bench } from '../../support/phase4/review.ts';
+import { holdRowLock, waitForLockWaiters } from '../../support/phase1/race.ts';
+import { insert } from '../../support/phase4a/seeds.ts';
+import { approved, type Gate5 } from '../../support/phase5/app.ts';
+import { seedBooks } from '../../support/phase5/books.ts';
+import { correctedByRoute, type Values } from '../../support/phase5/corrections.ts';
+import { acct, company6, enable, gate6, good, putSettings, sweeper, syncRow, syncRows } from '../../support/phase6/app.ts';
+import { at, cost, day, expenseIds, manyCosts, voidCost } from '../../support/phase6/expenses.ts';
+
+let h: Harness;
+let g: Gate5;
+let sweep: () => Promise<void>;
+let other: () => Promise<void>;
+beforeAll(async () => {
+  h = await createHarness();
+  await h.fixtures();
+  g = await gate6(h);
+  sweep = await sweeper();
+  other = await sweeper();
+});
+afterAll(async () => {
+  await g?.worker.stop();
+  g?.close();
+  await h?.close();
+});
+
+async function books() {
+  const b = await seedBooks(h);
+  return { b, ceo: await tokenFor(h, b.w.ceo), ceo2: await tokenFor(h, b.w.ceo2) };
+}
+const ids = async (companyId: string) => (await syncRows(h, companyId)).map((r) => r.record_id).sort();
+const queued = async (companyId: string) => ({
+  queued: (await auditEntries(h, companyId, { type: 'accounting_sync_queued' })).length,
+  changed: (await auditEntries(h, companyId, { type: 'accounting_sync_queue_changed' })).length,
+});
+const statusOf = async (companyId: string, recordId: string) => {
+  const r = await syncRow(h, companyId, recordId);
+  return r === undefined ? null : [r.status, r.failure_code];
+};
+
+describe('G6-18 which records get a row', () => {
+  it('G6-18: expenses from `sendFrom` only, never time, stock, equipment, a charge or one voided before; dropped, then back', async () => {
+    const { b, ceo } = await books();
+    const company = b.w.companyId;
+    const old = await cost(h, b, at(-10));
+    const recent = await cost(h, b, at(-2));
+    const voided = await cost(h, b);
+    await voidCost(h, b, voided);
+    await enable(g, ceo, day(-5));
+    await sweep();
+    const [now1, now2] = [b.expense.recordId, b.direct.recordId];
+    expect(await ids(company)).toEqual([now1, now2, recent].sort());
+    for (const r of await syncRows(h, company)) expect([r.status, r.held_state, r.provider]).toEqual(['pending', 'nothing', 'simulated']);
+    expect((await good(g, 'get', `/records/${old}`, ceo)).accountingStatus).toBe('not_queued');
+
+    // later: the never-attempted row before it is dropped
+    await putSettings(g, ceo, { sendFrom: day(0) });
+    await sweep();
+    expect(await statusOf(company, recent)).toEqual(['not_needed', 'before_send_from']);
+    expect(await statusOf(company, now1)).toEqual(['pending', null]);
+    expect(await ids(company)).toEqual([now1, now2, recent].sort());
+
+    // earlier: back, and the older one gets its row
+    await putSettings(g, ceo, { sendFrom: day(-20) });
+    await sweep();
+    expect(await ids(company)).toEqual([now1, now2, recent, old].sort());
+    for (const id of [now1, now2, recent, old]) expect(await statusOf(company, id)).toEqual(['pending', null]);
+    expect(await syncRow(h, company, voided)).toBeUndefined();
+  });
+});
+
+describe('G6-19 no provider, then one', () => {
+  it('G6-19: nothing without a provider; then old records, one whose event is gone and one made while suspended are queued', async () => {
+    const { w, t } = await company6(h);
+    // approved through the route, and its events thrown away: nothing ever delivers them
+    const byRoute = await sentExpense(g as unknown as Bench, t.w1, w.j1);
+    await approved(g, t.c1, 'expenses', byRoute);
+    await h.ownerQuery(`DELETE FROM intelligence.event_outbox WHERE company_id = $1 AND status <> 'delivered'`, [w.companyId]);
+    const b = await seedBooks(h);
+    const old = await cost(h, b, at(-40));
+    await h.ownerQuery(`UPDATE tenant.companies SET status = 'suspended', lifecycle_version = lifecycle_version + 1, status_changed_at = clock_timestamp() WHERE company_id = $1`, [b.w.companyId]);
+    const whileSuspended = await cost(h, b);
+    await sweep();
+    await h.ownerQuery(`UPDATE tenant.companies SET status = 'active', lifecycle_version = lifecycle_version + 1, status_changed_at = clock_timestamp() WHERE company_id = $1`, [b.w.companyId]);
+    await sweep();
+    for (const company of [w.companyId, b.w.companyId]) {
+      expect(await syncRows(h, company)).toEqual([]);
+      expect(await queued(company)).toEqual({ queued: 0, changed: 0 });
+    }
+
+    const ceoAgain = await tokenFor(h, b.w.ceo);
+    await enable(g, t.c1, day(-60));
+    await enable(g, ceoAgain, day(-60));
+    expect((await good(g, 'get', '/settings', ceoAgain)).defaultProvider).toBe('simulated');
+    await sweep();
+    expect(await ids(w.companyId)).toEqual(await expenseIds(h, w.companyId));
+    expect((await ids(w.companyId)).length).toBe(1);
+    expect(await ids(b.w.companyId)).toEqual(await expenseIds(h, b.w.companyId));
+    expect(await ids(b.w.companyId)).toEqual(expect.arrayContaining([old, whileSuspended, b.expense.recordId, b.direct.recordId]));
+    for (const r of await syncRows(h, b.w.companyId)) expect([r.status, r.provider]).toEqual(['pending', 'simulated']);
+  });
+});
+
+const state = async (companyId: string) =>
+  (await h.ownerQuery<{ mark: Date; cursor: string | null; at: Date | null }>(
+    `SELECT records_recent_watermark AS mark, records_recent_cursor_id AS cursor, records_recent_cursor_at AS at FROM accounting.sweep_state WHERE company_id = $1`,
+    [companyId],
+  )).rows[0];
+
+describe('G6-20 late rows and a long window', () => {
+  it('G6-20: a record approved more than 15 minutes behind the watermark is found by the full pass', async () => {
+    const { b, ceo } = await books();
+    await enable(g, ceo, day(-30));
+    await sweep();
+    await sweep();
+    const late = await cost(h, b, at(-2));
+    expect((await state(b.w.companyId))!.mark.getTime() - Date.parse(at(-2))).toBeGreaterThan(15 * 60_000);
+    // the full pass goes round: the next run or the one after it reaches the row
+    await sweep();
+    await sweep();
+    expect(await statusOf(b.w.companyId, late)).toEqual(['pending', null]);
+  });
+
+  it('G6-20: with more than 500 recent rows and the time spent, the recent pass goes on from its cursor, ends, and the watermark moves', async () => {
+    const { b, ceo } = await books();
+    const company = b.w.companyId;
+    await enable(g, ceo, day(-30));
+    await sweep();
+    const before = (await state(company))!;
+    await manyCosts(h, b, 1_200, at(0));
+    const total = (await expenseIds(h, company)).length;
+    // each new row takes 25 ms, so a run's 10 s cannot hold them
+    await h.ownerQuery(`CREATE FUNCTION accounting.gate_slow() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+      BEGIN PERFORM pg_catalog.pg_sleep(0.025); RETURN NEW; END $$`);
+    await h.ownerQuery(`CREATE TRIGGER aaa_gate_slow BEFORE INSERT ON accounting.sync_records FOR EACH ROW
+      WHEN (NEW.company_id = '${company}') EXECUTE FUNCTION accounting.gate_slow()`);
+    try {
+      await sweep();
+      const first = (await state(company))!;
+      expect((await syncRows(h, company)).length).toBeLessThan(total);
+      expect([first.mark, first.cursor !== null]).toEqual([before.mark, true]);
+      let last = first;
+      for (let run = 0; run < 8 && last.mark.getTime() === before.mark.getTime(); run += 1) {
+        await sweep();
+        const next = (await state(company))!;
+        // while the pass goes on its cursor only goes forward
+        if (next.mark.getTime() === before.mark.getTime()) expect(next.at!.getTime()).toBeGreaterThanOrEqual(last.at!.getTime());
+        if (next.mark.getTime() === before.mark.getTime()) expect(next.cursor).not.toBe(last.cursor);
+        last = next;
+      }
+      expect(last.mark.getTime()).toBeGreaterThan(before.mark.getTime());
+      expect([last.cursor, (await syncRows(h, company)).length]).toEqual([null, total]);
+    } finally {
+      await h.ownerQuery('DROP TRIGGER aaa_gate_slow ON accounting.sync_records');
+      await h.ownerQuery('DROP FUNCTION accounting.gate_slow()');
+    }
+  }, 180_000);
+});
+
+describe('G6-21 twice is once', () => {
+  it('G6-21: a second sweep changes no row and writes no entry', async () => {
+    const { b, ceo } = await books();
+    await enable(g, ceo, day(-1));
+    await sweep();
+    const rows = await syncRows(h, b.w.companyId);
+    expect(rows.length).toBe((await expenseIds(h, b.w.companyId)).length);
+    const entries = await queued(b.w.companyId);
+    expect(entries).toEqual({ queued: rows.length, changed: 0 });
+    await sweep();
+    await sweep();
+    expect(await syncRows(h, b.w.companyId)).toEqual(rows);
+    expect(await queued(b.w.companyId)).toEqual(entries);
+  });
+
+  it('G6-21: two sweeps against one held row: one change, one entry', async () => {
+    const { b, ceo, ceo2 } = await books();
+    const company = b.w.companyId;
+    await enable(g, ceo, day(-1));
+    await sweep();
+    await correctedByRoute(g, ceo2, ceo2, b.direct.recordId, { amount: '77.00' });
+    const row = (await syncRow(h, company, b.direct.recordId))!;
+    const before = await queued(company);
+    const held = await holdRowLock(h, 'SELECT 1 FROM accounting.sync_records WHERE sync_id = $1 FOR UPDATE', [row.sync_id]);
+    const both = [sweep(), other()];
+    try {
+      await waitForLockWaiters(h, 2, { timeoutMs: 20_000 });
+    } finally {
+      await held.release();
+    }
+    await Promise.all(both);
+    expect((await syncRow(h, company, b.direct.recordId))!.current_amount).toBe('77.00');
+    expect(await queued(company)).toEqual({ queued: before.queued, changed: before.changed + 1 });
+    expect((await syncRows(h, company)).length).toBe(before.queued);
+  });
+
+  it('G6-21: two sweeps that both find a new record, the first paused while it makes the row: one row, one entry', async () => {
+    const { b, ceo } = await books();
+    const company = b.w.companyId;
+    await enable(g, ceo, day(-1));
+    await sweep();
+    const fresh = await cost(h, b);
+    const before = await queued(company);
+    const KEY = 6_021_001;
+    await h.ownerQuery(`CREATE FUNCTION accounting.gate_pause() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+      BEGIN PERFORM pg_catalog.pg_advisory_xact_lock_shared(${KEY}); RETURN NEW; END $$`);
+    // after the row is made, so that the first holds its unique key while the second tries
+    await h.ownerQuery(`CREATE TRIGGER aaa_gate_pause AFTER INSERT ON accounting.sync_records FOR EACH ROW
+      WHEN (NEW.record_id = '${fresh}') EXECUTE FUNCTION accounting.gate_pause()`);
+    try {
+      const held = await holdRowLock(h, `SELECT pg_advisory_xact_lock(${KEY})`);
+      let both: Promise<void>[] = [];
+      try {
+        both = [sweep()];
+        await waitForLockWaiters(h, 1, { timeoutMs: 20_000 });
+        both.push(other());
+        await waitForLockWaiters(h, 2, { timeoutMs: 20_000 });
+      } finally {
+        await held.release();
+      }
+      await Promise.all(both);
+    } finally {
+      await h.ownerQuery('DROP TRIGGER aaa_gate_pause ON accounting.sync_records');
+      await h.ownerQuery('DROP FUNCTION accounting.gate_pause()');
+    }
+    expect((await syncRows(h, company)).filter((r) => r.record_id === fresh)).toHaveLength(1);
+    expect(await queued(company)).toEqual({ queued: before.queued + 1, changed: before.changed });
+  });
+});
+
+describe('G6-22 the view says what the records route says', () => {
+  it('G6-22: equal after each correction of a chain, in the view and in the row the sweep keeps', async () => {
+    const { b, ceo, ceo2 } = await books();
+    const company = b.w.companyId;
+    const id = b.direct.recordId;
+    await enable(g, ceo, day(-1));
+    const chain: Array<Values | null> = [
+      null, { amount: '21.37' }, { category: 'other' }, { dateIncurred: '2026-01-02' }, 'void', { amount: '8.05' },
+    ];
+    for (const [step, values] of chain.entries()) {
+      if (values !== null) await correctedByRoute(g, ceo2, ceo2, id, values);
+      const shown = sent(await call(g.gate, 'get', `/financial/records/${id}`, ceo), 200);
+      const want = {
+        amount: shown.currentAmount, currency: shown.currency, entryDate: shown.current.dateIncurred,
+        category: shown.current.category, voided: shown.status === 'voided', sequence: shown.sequence,
+      };
+      const view = await h.ownerTransaction(async (c) => {
+        await c.query(`SELECT set_config('app.company_id', $1, true)`, [company]);
+        return (await c.query(
+          `SELECT amount::text AS amount, currency, entry_date::text AS "entryDate", category, voided, sequence
+             FROM financial.accounting_expenses WHERE record_id = $1`, [id],
+        )).rows[0];
+      });
+      expect([step, view]).toEqual([step, want]);
+      await sweep();
+      expect([step, (await good(g, 'get', `/records/${id}`, ceo)).current]).toEqual([step, want]);
+    }
+  });
+});
+
+describe('G6-23 settings and the default (without the attempted rows)', () => {
+  it('G6-23: a stale `version` is `409 RECORD_CHANGED` and changes nothing', async () => {
+    const { w, t } = await company6(h);
+    const body = { version: 0, syncMode: 'manual', retryEnabled: true, retryMinutes: 60, sendFrom: null };
+    const saved = await good(g, 'put', '/settings', t.c1, { ...body, retryMinutes: 30 });
+    const res = await acct(g, 'put', '/settings', t.c2, { ...body, syncMode: 'automatic' });
+    expect([res.status, res.body.error?.code]).toEqual([409, 'RECORD_CHANGED']);
+    expect(await good(g, 'get', '/settings', t.c1)).toEqual(saved);
+    expect((await h.ownerQuery(`SELECT 1 FROM accounting.settings WHERE company_id = $1 AND sync_mode = 'automatic'`, [w.companyId])).rowCount).toBe(0);
+  });
+
+  it('G6-23: with no default the rows that exist are refreshed, shown blocked, and no new one is made', async () => {
+    const { b, ceo, ceo2 } = await books();
+    const company = b.w.companyId;
+    await enable(g, ceo, day(-1));
+    await sweep();
+    await good(g, 'post', '/providers/simulated/disable', ceo);
+    expect((await good(g, 'get', '/settings', ceo)).defaultProvider).toBeNull();
+    await correctedByRoute(g, ceo2, ceo2, b.direct.recordId, { amount: '64.00' });
+    const fresh = await cost(h, b);
+    await sweep();
+    expect(await syncRow(h, company, fresh)).toBeUndefined();
+    expect(await syncRow(h, company, b.direct.recordId)).toMatchObject({ current_amount: '64.00', provider: 'simulated', status: 'pending' });
+    expect(await good(g, 'get', `/records/${b.direct.recordId}`, ceo)).toMatchObject({ blocked: 'provider_off', provider: 'simulated' });
+  });
+
+  it('G6-23: a new default takes the rows holding nothing, their request cleared, and no row that holds something', async () => {
+    const { b, ceo } = await books();
+    const company = b.w.companyId;
+    const extra = await cost(h, b);
+    await enable(g, ceo, day(-1));
+    await sweep();
+    // no other provider is available: a second enabled one is written by the owner
+    await insert(h, 'accounting.providers', { company_id: company, provider: 'xero', enabled: true, changed_by: b.w.ceo.userId, changed_at: at(0) });
+    const notEnabled = await acct(g, 'post', '/providers/zoho/default', ceo, {});
+    expect([notEnabled.status, notEnabled.body.error?.code]).toEqual([409, 'PROVIDER_NOT_ENABLED']);
+    const request = randomUUID();
+    await insert(h, 'accounting.send_requests', {
+      company_id: company, request_id: request, provider: 'simulated', requested_by: b.w.ceo.userId, scope: 'records', record_count: 1,
+    });
+    const set = (recordId: string, sql: string, values: unknown[] = []) =>
+      h.ownerQuery(`UPDATE accounting.sync_records SET ${sql} WHERE company_id = $1 AND record_id = $2`, [company, recordId, ...values]);
+    const [waiting, held, dropped] = [b.direct.recordId, b.expense.recordId, extra];
+    await set(waiting, 'send_request_id = $3', [request]);
+    await set(held, `status = 'synced', held_state = 'present', held_amount = current_amount, held_entry_date = current_entry_date,
+      held_category = current_category, held_sequence = current_sequence, confirmed_how = 'by_hand', confirmed_by = $3, confirmed_at = now()`, [b.w.ceo.userId]);
+    await set(dropped, `status = 'not_needed', failure_code = 'before_send_from'`);
+    const before = (await syncRow(h, company, held))!;
+
+    await good(g, 'post', '/providers/xero/default', ceo);
+    expect((await good(g, 'get', '/settings', ceo)).defaultProvider).toBe('xero');
+    expect(await syncRow(h, company, waiting)).toMatchObject({ provider: 'xero', status: 'pending', send_request_id: null });
+    expect((await syncRow(h, company, dropped))!.provider).toBe('xero');
+    expect(await syncRow(h, company, held)).toEqual(before);
+    await sweep();
+    expect(await syncRow(h, company, held)).toEqual(before);
+    expect((await syncRow(h, company, waiting))!.provider).toBe('xero');
+  });
+});

@@ -24,8 +24,8 @@ export const appModules = async (): Promise<ModuleRegistration[]> => [...(await 
 export interface Gate5 extends IntakeGate {
   readonly worker: TestWorker;
 }
-export async function gate5(h: Harness): Promise<Gate5> {
-  const made = await intakeGate(h, { review: REVIEW, extraModules: BESIDE(), requireArchivedEquipment: true });
+export async function gate5(h: Harness, more: readonly ModuleRegistration[] = []): Promise<Gate5> {
+  const made = await intakeGate(h, { review: REVIEW, extraModules: [...BESIDE(), ...more], requireArchivedEquipment: true });
   const worker = await h.createTestWorker({ modules: await appModules(), settings: { maxAttempts: 1 } });
   return { ...made, worker };
 }
