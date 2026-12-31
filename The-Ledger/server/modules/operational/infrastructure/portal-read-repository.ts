@@ -69,6 +69,33 @@ export const portalReadRepository: PortalReadRepository<UnitOfWork> = {
     return row === undefined ? null : { ...row, status: row.status as ClientStatus };
   },
 
+  async readJobOwner(uow, jobId) {
+    const [row] = await uow.tx
+      .select({
+        jobId: jobs.jobId,
+        siteId: jobs.siteId,
+        clientId: jobs.clientId,
+        status: jobs.status,
+        internalManagerUserId: jobs.assignedPmId,
+      })
+      .from(jobs)
+      .where(tenantWhere(jobs, uow.context, eq(jobs.jobId, jobId)));
+    return row === undefined ? null : { ...row, status: row.status as JobStatus };
+  },
+
+  async readSiteOwner(uow, siteId) {
+    const [row] = await uow.tx
+      .select({
+        siteId: sites.siteId,
+        clientId: sites.clientId,
+        status: sites.status,
+        internalManagerUserId: sites.assignedPmId,
+      })
+      .from(sites)
+      .where(tenantWhere(sites, uow.context, eq(sites.siteId, siteId)));
+    return row === undefined ? null : { ...row, status: row.status as SiteStatus };
+  },
+
   async listSites(uow, filter, after, limit) {
     const rows = await uow.tx
       .select({
