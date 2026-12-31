@@ -544,10 +544,16 @@ describe("the catalogue (§3.2 to §3.6, §3.10)", () => {
       return [`${table} INSERT ${inserted.join(",")}`, ...(changed === undefined ? [] : [`${table} UPDATE ${changed}`])];
     });
     expect(await privileges("ledger_app")).toEqual(expected);
-    for (const role of ["ledger_worker", "ledger_runtime"]) {
-      expect(await privileges(role)).toEqual([]);
-      expect(await lines(`SELECT has_schema_privilege('${role}', 'financial', 'USAGE')::text AS line`)).toEqual(["false"]);
-    }
+    for (const role of ["ledger_worker", "ledger_runtime"]) expect(await privileges(role)).toEqual([]);
+    expect(await lines(`SELECT has_schema_privilege('ledger_runtime', 'financial', 'USAGE')::text AS line`)).toEqual(["false"]);
+    // Phase 6 §3.4: the worker reads the two views of accounting and nothing else of the schema.
+    expect(
+      await lines(
+        `SELECT c.relname || ' ' || r AS line FROM pg_class c, unnest(ARRAY['ledger_worker','ledger_runtime']) AS r
+          WHERE c.relnamespace = 'financial'::regnamespace AND c.relkind IN ('r','v')
+            AND has_any_column_privilege(r, c.oid, 'SELECT, INSERT, UPDATE') ORDER BY c.relname COLLATE "C"`,
+      ),
+    ).toEqual(["accounting_expense_changes ledger_worker", "accounting_expenses ledger_worker"]);
     expect(
       await lines(
         `SELECT c.relname AS line FROM pg_class c WHERE c.relnamespace = 'financial'::regnamespace AND c.relkind = 'r'
