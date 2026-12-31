@@ -1,6 +1,6 @@
 # THE LEDGER — PHASE 6 SPECIFICATION: ACCOUNTING INTEGRATION MODULE
 
-Version: 1.0.2 — December 31, 2026
+Version: 1.0.3 — December 31, 2026
 Status: APPROVED by the owner on December 31, 2026 with every recommendation of §12 (D-52, D-53). Parts 6.1 to 6.3 are built now; part 6.4 later
 Author: backend architect
 Branch: `agent/backend-architect/phase-6-spec`, cut from `backend` at `6d4180f1`
@@ -10,6 +10,7 @@ Depends on: Phases 0 to 5, built and tested. Next free migration: 0066.
 |---|---|
 | 0.1 | First draft |
 | 0.2 | PM rulings on three reviews. An unknown send goes to a person; one command records what the other books hold; only expenses are sent; the worker reads two views and no table; comparison, exceptions and controls are a part that can come later (appendix) |
+| 1.0.3 | PM, after the database review of M1 and M2: evidence only from the send in hand, tighter rules on attempts and provider changes, the first view in cursor order |
 | 1.0.2 | PM, after the review of M1: a new entry never keeps a removed one's id; a row waiting on `send_from` is judged at every sweep; `not_made` with nothing to send is `done`; which answers take an `externalId`; a decision names the provider |
 | 1.0.1 | PM, while building: a late `unknown` says nothing, so it is not stored and changes nothing; who changes which old test |
 | 1.0 | Approved. Answers recorded as D-52 and D-53 |
@@ -170,13 +171,13 @@ A row is **unsettled** (`needs_attention`, `outcome_unknown`) while `attempt_id`
 
 | Name | What it refuses |
 |---|---|
-| `sync_attempts_frozen` | A change to the payload; a second `outcome`, `late_outcome` or `settled_as` |
-| `sync_records_held_needs_evidence` | A change of `held_*`, `external_id` or `confirmed_*` unless (a) `confirmed_how = 'provider'` and the attempt `held_attempt_id`, **of the same row**, has `outcome` or `late_outcome` `accepted` with the same values (`external_id` apart: an accepted `update` or `void` without one keeps the row's; a `create` without one leaves it empty), or (b) the database role is not `ledger_worker` and the result is `by_hand`, `nothing`, or exactly the `prior` of an attempt of this row (the answer `unchanged`) |
-| `sync_records_status_check` | `synced` holding `nothing`; `syncing` without an attempt and a lease; `needs_check` in any other status than `syncing` or `needs_attention` |
-| `sync_records_fixed` | A change of `record_id` or `reference`; of `provider` unless the row holds `nothing`, is not `syncing`, not unsettled and not `needs_check`; the one exception is a role other than `ledger_worker` restoring the provider of an attempt of this row (an answer `attempt` or `unchanged`) |
-| `providers_simulated_test_only`, the same on attempts | The simulated provider unless `accounting.is_test_database(current_database())`, true only for names ending in `_test` |
+| `sync_attempts_frozen` | A change to anything written at insert; a second `outcome`, `late_outcome` or `settled_as`; `not_made` with a `called_at`, any other outcome without one; `called_at` after an outcome; `late_outcome` without an outcome or after `not_made`; `settled_as` on any outcome but `unknown` |
+| `sync_records_held_needs_evidence` | A change of `held_*`, `external_id` or `confirmed_*` unless (a) `confirmed_how = 'provider'` and the attempt `held_attempt_id`, **which is the row's `attempt_id`** and which no person has settled, on a row that was `syncing` or `needs_attention`, has `outcome` or `late_outcome` `accepted` with the same values (`external_id` apart: an accepted `update` or `void` without one keeps the row's; a `create` without one leaves it empty), or (b) the database role is not `ledger_worker` and the result is `by_hand`, `nothing`, or exactly the `prior` of an attempt of this row (the answer `unchanged`) |
+| `sync_records_status_check` | `synced` holding `nothing`; `syncing` without an attempt and a lease; `needs_check` in any other status than `syncing` or `needs_attention`. `ledger_worker` never clears `needs_check` |
+| `sync_records_fixed` | A change of `record_id` or `reference`; of `provider` unless the row holds `nothing`, is not `syncing`, has no unsettled attempt at all and is not `needs_check`; the one exception is a role other than `ledger_worker` restoring the provider of an attempt of this row that was accepted, in time or late, or is unknown (an answer `attempt` or `unchanged`) |
+| `providers_simulated_test_only`, the same on attempts | The simulated provider unless `accounting.is_test_database(current_database())`, true only for names ending in `_test`. `simulated` is true exactly for that provider |
 
-**Write order** in one unit: the attempt's `outcome`, `late_outcome` or `settled_as` first; then `held_*`; then `provider`. No constraint or trigger names a role of a person.
+**Write order** in one unit: the attempt's `outcome`, `late_outcome` or `settled_as` first; then `held_*`; then `provider`, in a statement of its own. No constraint or trigger names a role of a person.
 
 ### 3.4 Grants and the two views
 
@@ -204,7 +205,7 @@ The second view is there because finding recent corrections needs the index on `
 - **Company.** Each filters `company_id = nullif(current_setting('app.company_id', true), '')::uuid`: without a company set it shows nothing. The worker can set any company, so this guards against mistakes, not against a hostile role; one database per company (D-18) is the real limit.
 - **What the worker can still learn:** with the worker ids in its events it can join an expense amount to a person (claims, never pay).
 - **Phase 9.** A view with the owner's rights is not covered by the tables' Row Level Security, and the owner is a superuser here. The filter above is the views' isolation; Phase 9 keeps it or gives the views a non-superuser owner.
-- **Measured** (the PM, December 30, 2026: PostgreSQL 16, one company, 100,000 expenses among 200,000 records, 40,000 corrections, as `ledger_worker`, barrier and filter on): one record 0.1 ms and 500 ids 3.6 ms, by index; a recent page of 30 minutes 0.3 ms by the `approved_at` index; changes 0.1 ms, 53 ms over 90 days. **A page near the start of the full pass takes 185 ms**: the barrier hides the outer `LIMIT`, so all after the cursor is read and sorted. Accepted, once a minute.
+- **Measured** (the PM, December 30, 2026: PostgreSQL 16, one company, 100,000 expenses among 200,000 records, 40,000 corrections, as `ledger_worker`, barrier and filter on): one record 0.1 ms and 500 ids 3.6 ms, by index; a recent page of 30 minutes 0.3 ms by the `approved_at` index; changes 0.1 ms, 53 ms over 90 days. A page near the start of the full pass took 185 to 346 ms, because every later record's correction was looked up before sorting. The view now ends in `ORDER BY approved_at, record_id`, so only the page's are: about 55 ms. No reader relies on that order.
 - **Latest correction** is written once, in the first view. The records route keeps its own fragment; G6-22 compares them.
 
 The worker reads `identity` and `tenant.companies`, which `ledger_runtime` already may.
@@ -451,7 +452,7 @@ Send     { requestId, provider, scope, recordCount, createdAt, endedAt|null, end
 Summary  { counts by accountingStatus, correctionRequired, simulated }
 ```
 
-`jobTitle` comes from Operational's `getJobContexts` (at most 200 ids, one page). A record of the company with no row answers `not_queued`; a screen joins this to the Phase 5 record. `externalId` and `errorCode` are at most 100 characters of the one-line text rule; a provider's free text is never stored. Nothing says `sent` unless `held.how = provider` and the row is `synced`; with `simulated: true` the screen says "simulated".
+`jobTitle` comes from Operational's `getJobContexts` (at most 200 ids, one page). A record of the company with no row answers `not_queued`; a screen joins this to the Phase 5 record. `externalId` and `errorCode` are at most 100 characters of the one-line text rule (checked by the tables too); a provider's free text is never stored. Nothing says `sent` unless `held.how = provider` and the row is `synced`; with `simulated: true` the screen says "simulated".
 
 **Refusals:** `400`; `400 CREDENTIALS_NOT_ACCEPTED`; `401`; `403`; `404`; `409` `RECORD_CHANGED`, `PROVIDER_NOT_ENABLED`, `NOT_WAITING`, `NOT_RETRYABLE`, `SETTLE_FIRST`, `SENDING`, `NOT_UNSETTLED`, `ANSWER_NOT_OFFERED`, `EXCLUDED`, `ID_IN_USE`; `422 PROVIDER_NOT_AVAILABLE`; `429`; `503 SERVICE_BUSY`.
 
