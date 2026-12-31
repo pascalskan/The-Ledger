@@ -16,8 +16,11 @@ export type Operation = (typeof OPERATIONS)[number];
 export const OUTCOMES = ["accepted", "refused", "not_reached", "unknown", "not_made"] as const;
 export type Outcome = (typeof OUTCOMES)[number];
 
-/** What an answer arriving after the outcome can say: there was a call, so never `not_made`. */
-export const LATE_OUTCOMES = ["accepted", "refused", "not_reached", "unknown"] as const;
+/**
+ * What an answer arriving after the outcome can say: there was a call, so never `not_made`. A late
+ * `unknown` says nothing and is not stored.
+ */
+export const LATE_OUTCOMES = ["accepted", "refused", "not_reached"] as const;
 export type LateOutcome = (typeof LATE_OUTCOMES)[number];
 
 /** A person's four answers to "what do the other books hold now" (§4.6). */

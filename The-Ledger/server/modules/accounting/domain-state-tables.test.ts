@@ -16,6 +16,7 @@ import {
   type RowFacts,
   type StateName,
   type Trigger,
+  wasRefused,
 } from "./domain/state-machine";
 
 // Every cell of the tables of Phase 6 §4.3, named by trigger and state. The expected values are the
@@ -90,10 +91,26 @@ const done = (row: RowFacts, held: Held = row.held): Change => ({
 });
 
 type Cell = "keep" | "n/a" | ((row: RowFacts) => Change) | `✗${string}`;
-const expected = (cell: Cell, row: RowFacts): Decision => {
+/** A change that leaves a row holding nothing and free to move takes it to the default provider. */
+const placed = (change: Change, held: Held): Change =>
+  held.state === "nothing" &&
+  change.status !== "syncing" &&
+  !change.needsCheck &&
+  change.failureCode !== "outcome_unknown"
+    ? { ...change, provider: "default" }
+    : change;
+const MOVING: readonly Trigger["type"][] = ["sweep", "claim", "new_default", "answer"];
+
+const expected = (cell: Cell, row: RowFacts, trigger: Trigger): Decision => {
   if (cell === "keep") return { kind: "keep" };
   if (cell === "n/a") return { kind: "not_applicable" };
-  if (typeof cell === "function") return { kind: "change", change: cell(row) };
+  if (typeof cell === "function") {
+    const held = trigger.type === "answer" ? trigger.held : row.held;
+    const change = cell(row);
+    const namesAttempt = trigger.type === "answer" && (trigger.answer === "attempt" || trigger.answer === "unchanged");
+    if (namesAttempt && held.state !== "nothing") return { kind: "change", change: { ...change, provider: "attempt" } };
+    return { kind: "change", change: MOVING.includes(trigger.type) ? placed(change, held) : change };
+  }
   return { kind: "refused", code: cell.slice(1) } as Decision;
 };
 
@@ -107,9 +124,10 @@ function tableRow(
   describe(name, () => {
     it.each(STATES.map((state, index) => [state, cells[index]!] as const))("%s", (state, cell) => {
       const row = adjust(ROWS[state]);
-      const got = decide(row, typeof trigger === "function" ? trigger(row) : trigger);
+      const given = typeof trigger === "function" ? trigger(row) : trigger;
+      const got = decide(row, given);
       const shape = got.kind === "change" ? { kind: got.kind, change: got.change } : got;
-      expect(shape).toEqual(expected(cell, row));
+      expect(shape).toEqual(expected(cell, row, given));
     });
   });
 }
@@ -238,18 +256,70 @@ tableRow(
   (row) => ({ ...row, sendFrom: "2026-04-01" }),
 );
 
-// The cells written "—" hold rows that were never shut out: they stay as they are.
-tableRow(
-  "sendFrom earlier (sweep), was before_send_from",
-  ["keep", "keep", "keep", "keep", "keep", "keep", "keep", "keep", fresh],
-  { type: "send_from_earlier" },
-  (row) => (row.status === "not_needed" ? { ...row, failureCode: "before_send_from" } : row),
-);
-describe("sendFrom earlier", () => {
-  it("leaves a row still before the date, and one that is not needed for another reason", () => {
-    const row = { ...ROWS.X, failureCode: "before_send_from", sendFrom: "2026-04-01" };
-    expect(decide(row, { type: "send_from_earlier" })).toEqual({ kind: "keep" });
-    expect(decide(ROWS.X, { type: "send_from_earlier" })).toEqual({ kind: "keep" });
+// The plan's "sendFrom earlier" is seen by the sweep: an X row that differs and is no longer shut out.
+describe("an X row that holds nothing, is not shut out and differs", () => {
+  const reinstated = { ...ROWS.X, current: value("12.00") };
+  const reopened = { kind: "change", change: { ...fresh(reinstated), provider: "default" } };
+  it.each([null, "before_send_from"])("is fresh at any sweep, new value or not (code %s)", (failureCode) => {
+    const row = { ...reinstated, failureCode };
+    const want = { kind: "change", change: { ...fresh(row), provider: "default" } };
+    expect(decide(row, { type: "sweep", previous: row.current })).toEqual(want);
+    expect(decide(row, { type: "sweep", previous: value("1.00") })).toEqual(want);
+  });
+  it("stays while shut out, and reopens once send_from is earlier", () => {
+    const row = { ...reinstated, sendFrom: "2026-04-01" };
+    expect(decide(row, { type: "sweep", previous: row.current })).toEqual({ kind: "keep" });
+    expect(decide(reinstated, { type: "sweep", previous: reinstated.current })).toEqual(reopened);
+  });
+  it("loses before_send_from once it is not shut out and nothing differs", () => {
+    const row = { ...ROWS.X, failureCode: "before_send_from" };
+    expect(decide(row, { type: "sweep", previous: row.current })).toEqual({
+      kind: "change",
+      change: { ...done(row), provider: "default" },
+    });
+    expect(decide({ ...row, sendFrom: "2026-04-01" }, { type: "sweep", previous: row.current })).toEqual({
+      kind: "keep",
+    });
+  });
+});
+
+describe("where the decision says the row goes", () => {
+  const change = (row: RowFacts, trigger: Trigger) => {
+    const got = decide(row, trigger);
+    return got.kind === "change" ? got.change.provider : got.kind;
+  };
+  const answer = (answered: "attempt" | "unchanged", held: Held): Trigger => ({
+    type: "answer",
+    answer: answered,
+    held,
+    operation: "update",
+    laterAccepted: false,
+    refusedSend: false,
+  });
+  it("to the attempt's, when `attempt` or `unchanged` leaves something held", () => {
+    expect(change(ROWS.U, answer("attempt", holding("11.00")))).toBe("attempt");
+    expect(change(ROWS.C, answer("unchanged", holding("12.00")))).toBe("attempt");
+    expect(change(ROWS.U, answer("attempt", removed))).toBe("attempt");
+  });
+  it("to the default, when it then holds nothing and may move", () => {
+    expect(change(ROWS.U, answer("unchanged", nothing))).toBe("default");
+    expect(change(ROWS.Y, { type: "answer", answer: "nothing", held: nothing })).toBe("default");
+  });
+  it("nowhere else, while something is held", () => {
+    expect(change(ROWS.Y, { type: "answer", answer: "current", held: holding("12.00") })).toBe("kept");
+    expect(change(ROWS.K, { type: "retry" })).toBe("kept");
+  });
+  it("to the default after an outcome that frees the row, and not while it may have arrived", () => {
+    const to = (of: Recorded["outcome"], row: RowFacts = make({ status: "syncing" })) => {
+      const got = recordOutcome(row, outcome(of));
+      return got.kind === "change" ? got.change.provider : got.kind;
+    };
+    expect([to("refused"), to("not_reached"), to("not_made")]).toEqual(["default", "default", "default"]);
+    expect([to("unknown"), to("accepted"), to("refused", make({ status: "syncing", needsCheck: true }))]).toEqual([
+      "kept",
+      "kept",
+      "kept",
+    ]);
   });
 });
 
@@ -313,6 +383,7 @@ const attemptAnswer = (held: Held, operation: "create" | "update" | "void" = "up
   held,
   operation,
   laterAccepted: false,
+  refusedSend: false,
 });
 
 tableRow(
@@ -358,14 +429,14 @@ describe("Answers before send_from", () => {
     const row = make({ status: "synced", held: holding("12.00"), neverAttempted: true, sendFrom: "2026-04-01" });
     expect(decide(row, { type: "answer", answer: "nothing", held: nothing })).toEqual({
       kind: "change",
-      change: { ...shut(row), ...settle },
+      change: { ...shut(row), ...settle, provider: "default" },
     });
   });
   it("an attempted row is not shut out", () => {
     const row = make({ status: "synced", held: holding("12.00"), sendFrom: "2026-04-01" });
     expect(decide(row, { type: "answer", answer: "nothing", held: nothing })).toEqual({
       kind: "change",
-      change: answerFresh(row),
+      change: { ...answerFresh(row), provider: "default" },
     });
   });
 });
@@ -376,6 +447,26 @@ const unchanged = (held: Held, operation: "create" | "update" | "void", laterAcc
   held,
   operation,
   laterAccepted,
+  refusedSend: false,
+});
+
+describe("a send the provider refused and never accepted", () => {
+  it.each([
+    ["refused", null, true],
+    ["not_reached", null, true],
+    ["unknown", "refused", true],
+    ["unknown", "not_reached", true],
+    ["refused", "not_reached", true],
+    ["refused", "accepted", false],
+    ["accepted", "refused", false],
+    ["unknown", null, false],
+  ] as const)("outcome %s, late %s: refused %s", (outcome, late, refused) => {
+    expect(wasRefused(outcome, late)).toBe(refused);
+  });
+  it("is not offered as `attempt`", () => {
+    const trigger: Trigger = { ...attemptAnswer(holding("12.00")), refusedSend: true } as Trigger;
+    expect(decide(ROWS.C, trigger)).toEqual({ kind: "refused", code: "ANSWER_NOT_OFFERED" });
+  });
 });
 tableRow(
   "Answer unchanged, record then differs",
@@ -435,7 +526,7 @@ describe("Outcome table, row without needs_check", () => {
   });
   it.each(["refused", "not_reached"] as const)("%s: again if the sent value changed", (of) => {
     const row = { ...sendingS, current: value("13.00"), attemptCount: 4 };
-    expect(recorded(row, outcome(of, { retryEnabled: false }))).toEqual(again(row));
+    expect(recorded(row, outcome(of, { retryEnabled: false }))).toEqual(placed(again(row), row.held));
   });
   it.each(["refused", "not_reached"] as const)("%s: done if the value changed and nothing differs", (of) => {
     const row = { ...sendingS, held: holding("13.00"), current: value("13.00") };
@@ -449,6 +540,7 @@ describe("Outcome table, row without needs_check", () => {
       nextAttempt: "after_retry",
       attemptCount: 4,
       failureCode: of === "refused" ? "duplicate" : null,
+      provider: "default",
     });
   });
   it.each([
@@ -462,6 +554,7 @@ describe("Outcome table, row without needs_check", () => {
       nextAttempt: "cleared",
       attemptCount: attemptCount + 1,
       failureCode: "max_retries",
+      provider: "default",
     });
   });
   it("unknown: U", () => {
@@ -480,7 +573,12 @@ describe("Outcome table, row without needs_check", () => {
       status: "pending",
       nextAttempt: "cleared",
       failureCode: null,
+      provider: "default",
     });
+  });
+  it("not_made: done when nothing differs any more", () => {
+    const row = { ...sendingS, held: holding("12.00") };
+    expect(recorded(row, outcome("not_made"))).toEqual(done(row));
   });
 });
 
@@ -528,7 +626,6 @@ describe("Late answer to the attempt the row is unsettled on", () => {
     expect(lateAnswer(ROWS.U, late(of, to))).toEqual(recordOutcome(ROWS.U, outcome(of)));
     expect(lateAnswer(ROWS.U, late(of, to)).kind).toBe("change");
   });
-  it("unknown changes nothing", () => expect(lateAnswer(ROWS.U, late("unknown", to))).toEqual({ kind: "keep" }));
 });
 
 describe("Late answer otherwise", () => {
@@ -547,14 +644,12 @@ describe("Late answer otherwise", () => {
     ["accepted", "attempt"],
     ["refused", "nothing"],
     ["not_reached", "current"],
-    ["unknown", "attempt"],
-    ["unknown", "nothing"],
   ] as const)("%s after the answer %s is only shown", (of, settledAs) => {
     expect(lateAnswer(ROWS.Y, late(of, { settledAs }))).toEqual({ kind: "keep" });
   });
   it.each(["P", "Y", "F", "M", "K", "C", "X"] as const)("%s becomes C when a newer attempt exists", (state) => {
     const row = ROWS[state];
-    expect(lateAnswer(row, late("unknown", { newerAttempt: true }))).toEqual({ kind: "change", change: toC(row) });
+    expect(lateAnswer(row, late("refused", { newerAttempt: true }))).toEqual({ kind: "change", change: toC(row) });
   });
   it.each(["S", "U"] as const)("%s keeps its status and is flagged", (state) => {
     const row = ROWS[state];
@@ -562,11 +657,18 @@ describe("Late answer otherwise", () => {
   });
 });
 
+describe("A late unknown says nothing", () => {
+  it.each(STATES)("%s: whichever attempt it is", (state) => {
+    for (const over of [{ toUnsettledAttempt: true }, { newerAttempt: true }, { settledAs: "attempt" as const }]) {
+      expect(lateAnswer(ROWS[state], late("unknown", over))).toEqual({ kind: "keep" });
+    }
+  });
+});
+
 describe("an unsettled attempt", () => {
   const unknown = { outcome: "unknown", settledAs: null, lateOutcome: null } as const;
   it("is unknown, unanswered and not answered late", () => {
     expect(isUnsettled(unknown)).toBe(true);
-    expect(isUnsettled({ ...unknown, lateOutcome: "unknown" })).toBe(true);
     expect(isUnsettled({ ...unknown, lateOutcome: "refused" })).toBe(false);
     expect(isUnsettled({ ...unknown, settledAs: "nothing" })).toBe(false);
     expect(isUnsettled({ ...unknown, outcome: "accepted" })).toBe(false);

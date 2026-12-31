@@ -1,6 +1,6 @@
 {
-  "id": "09cb3269-7f01-40f3-8713-1c6d03162e57",
-  "prevId": "93d4df40-f41f-49c9-aa13-19b2cbdc10e4",
+  "id": "69d51fce-5997-4ead-b1ab-ed219157a4c8",
+  "prevId": "81063abe-b97a-419e-ad10-3e917024b5e8",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1132,6 +1132,15 @@
             "attempt_no"
           ],
           "nullsNotDistinct": false
+        },
+        "sync_attempts_row_key": {
+          "name": "sync_attempts_row_key",
+          "columns": [
+            "company_id",
+            "sync_id",
+            "attempt_id"
+          ],
+          "nullsNotDistinct": false
         }
       },
       "policies": {},
@@ -1166,11 +1175,27 @@
         },
         "sync_attempts_late_outcome_check": {
           "name": "sync_attempts_late_outcome_check",
-          "value": "late_outcome IN ('accepted','refused','not_reached','unknown')"
+          "value": "late_outcome IN ('accepted','refused','not_reached')"
         },
         "sync_attempts_settled_check": {
           "name": "sync_attempts_settled_check",
           "value": "settled_as IN ('attempt','unchanged','current','nothing','another') AND (settled_as IS NULL) = (settled_by IS NULL) AND (settled_as IS NULL) = (settled_at IS NULL)"
+        },
+        "sync_attempts_called_check": {
+          "name": "sync_attempts_called_check",
+          "value": "outcome IS NULL OR (outcome = 'not_made') = (called_at IS NULL)"
+        },
+        "sync_attempts_late_after_call_check": {
+          "name": "sync_attempts_late_after_call_check",
+          "value": "late_outcome IS NULL OR (outcome IS NOT NULL AND outcome <> 'not_made')"
+        },
+        "sync_attempts_settled_unknown_check": {
+          "name": "sync_attempts_settled_unknown_check",
+          "value": "settled_as IS NULL OR outcome IS NOT DISTINCT FROM 'unknown'"
+        },
+        "sync_attempts_simulated_check": {
+          "name": "sync_attempts_simulated_check",
+          "value": "simulated = (provider = 'simulated')"
         },
         "sync_attempts_error_code_check": {
           "name": "sync_attempts_error_code_check",

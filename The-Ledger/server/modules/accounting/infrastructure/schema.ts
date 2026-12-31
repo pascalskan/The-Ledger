@@ -20,6 +20,9 @@ import {
 // holds company_id. The keys into other schemas, the keys from a row to its attempts and requests, the
 // triggers and the grants are in custom migrations. A CHECK passes on null, so each rule that could meet
 // one says IS NULL or IS NOT DISTINCT FROM.
+//
+// Writes of one unit, in this order: the attempt's outcome, late_outcome or settled_as; then held_*, with
+// status and needs_check in the same statement; then provider, in a statement of its own.
 
 export const accountingSchema = pgSchema("accounting");
 
@@ -33,7 +36,8 @@ const textRule = (column: SQL, min: SQL, max: SQL, forbidden: SQL = forbiddenCha
 const code = (column: SQL) => textRule(column, sql`1`, sql`100`);
 const note = (column: SQL, max: SQL) => textRule(column, sql`10`, max, forbiddenInLines);
 
-const at = (name: string) => timestamp(name, { withTimezone: true });
+// Text, not a Date: keyset cursors and `prior` hold times to the microsecond.
+const at = (name: string) => timestamp(name, { withTimezone: true, mode: "string" });
 const stamped = (name: string) => at(name).notNull().default(sql`clock_timestamp()`);
 const companyId = () => uuid("company_id").notNull();
 const money = (name: string) => numeric(name, { precision: 30, scale: 2 });
@@ -218,6 +222,8 @@ export const syncAttempts = accountingSchema.table(
   (table) => [
     primaryKey({ name: "sync_attempts_pkey", columns: [table.companyId, table.attemptId] }),
     unique("sync_attempts_number_key").on(table.companyId, table.syncId, table.attemptNo),
+    // For the keys from a row to its own attempts.
+    unique("sync_attempts_row_key").on(table.companyId, table.syncId, table.attemptId),
     foreignKey({
       name: "sync_attempts_sync_id_fkey",
       columns: [table.companyId, table.syncId],
@@ -230,11 +236,19 @@ export const syncAttempts = accountingSchema.table(
     check("sync_attempts_request_check", sql`(request_id IS NULL) = (requested_by IS NULL)`),
     check("sync_attempts_prior_check", sql`jsonb_typeof(prior) = 'object'`),
     check("sync_attempts_outcome_check", sql`outcome IN ('accepted','refused','not_reached','unknown','not_made')`),
-    check("sync_attempts_late_outcome_check", sql`late_outcome IN ('accepted','refused','not_reached','unknown')`),
+    check("sync_attempts_late_outcome_check", sql`late_outcome IN ('accepted','refused','not_reached')`),
     check(
       "sync_attempts_settled_check",
       sql`settled_as IN ('attempt','unchanged','current','nothing','another') AND (settled_as IS NULL) = (settled_by IS NULL) AND (settled_as IS NULL) = (settled_at IS NULL)`,
     ),
+    // Without a call there is `not_made` and nothing else; only a call can answer late or be settled.
+    check("sync_attempts_called_check", sql`outcome IS NULL OR (outcome = 'not_made') = (called_at IS NULL)`),
+    check(
+      "sync_attempts_late_after_call_check",
+      sql`late_outcome IS NULL OR (outcome IS NOT NULL AND outcome <> 'not_made')`,
+    ),
+    check("sync_attempts_settled_unknown_check", sql`settled_as IS NULL OR outcome IS NOT DISTINCT FROM 'unknown'`),
+    check("sync_attempts_simulated_check", sql`simulated = (provider = 'simulated')`),
     check("sync_attempts_error_code_check", code(sql`error_code`)),
     check("sync_attempts_external_id_check", code(sql`external_id`)),
     check("sync_attempts_late_external_id_check", code(sql`late_external_id`)),

@@ -132,11 +132,12 @@ const finish = (attemptId: string, outcome: string, externalId: string | null = 
   );
 
 /** `held_*` of an accepted attempt, with the status in the same statement. */
-const holdAccepted = (row: Row6, attemptId: string, change = ""): [string, string[]] => [
-    `UPDATE accounting.sync_records SET status = 'synced', held_state = CASE a.operation WHEN 'void' THEN 'removed' ELSE 'present' END,
+const holdAccepted = (row: Row6, attemptId: string, change = "", status = "synced"): [string, string[]] => [
+    `UPDATE accounting.sync_records SET status = '${status}', held_state = CASE a.operation WHEN 'void' THEN 'removed' ELSE 'present' END,
        held_amount = CASE a.operation WHEN 'void' THEN 0 ELSE a.amount END, held_entry_date = a.entry_date,
        held_category = a.category, held_sequence = a.sequence, held_attempt_id = a.attempt_id,
-       external_id = coalesce(a.external_id, a.late_external_id, sync_records.external_id),
+       external_id = coalesce(a.external_id, a.late_external_id,
+         CASE WHEN a.operation <> 'create' THEN sync_records.external_id END),
        confirmed_how = 'provider', confirmed_by = NULL, confirmed_at = now(), leased_until = NULL${change}
       FROM accounting.sync_attempts AS a
      WHERE sync_records.sync_id = $1 AND a.attempt_id = $2`,
@@ -377,6 +378,232 @@ describe("sync_records_fixed judges the row as it was", () => {
     await settle(row.attemptId, "nothing");
     expect(await set(row, "status = 'pending', failure_code = NULL", "app")).toBe("accepted");
     expect(await set(row, "provider = 'xero'", "app")).toBe("accepted");
+  });
+});
+
+const update = (attemptId: string, assignments: string, role: Role = "worker") =>
+  attempt(`UPDATE accounting.sync_attempts SET ${assignments} WHERE attempt_id = $1`, [attemptId], role);
+const flag = (row: Row6, attemptId: string) =>
+  ok(
+    `UPDATE accounting.sync_records SET status = 'needs_attention', needs_check = true, check_attempt_id = $2,
+       failure_code = 'late_answer', send_request_id = NULL, next_attempt_at = NULL WHERE sync_id = $1`,
+    [row.syncId, attemptId],
+    "worker",
+  );
+const heldFrom = (attemptId: string) =>
+  `held_state = 'present', held_amount = 12.00, held_entry_date = '2026-03-02', held_category = 'travel',
+   held_sequence = 0, held_attempt_id = '${attemptId}', external_id = 'X1', confirmed_how = 'provider',
+   confirmed_by = NULL, confirmed_at = now()`;
+
+describe("what the rules refuse", () => {
+  it("moving an unsettled row by way of attempt_id, or naming another row's attempt", async () => {
+    const other = await sent();
+    const row = await waiting();
+    const first = await claim(row);
+    await finish(first, "refused");
+    await ok("UPDATE accounting.sync_records SET status = 'pending' WHERE sync_id = $1", [row.syncId], "worker");
+    const open = await unsettled(row);
+    for (const column of ["attempt_id", "held_attempt_id", "check_attempt_id"]) {
+      const held = column === "held_attempt_id" ? `${PRESENT}, ${byHand()}, ` : "";
+      expect(await set(open, `${held}${column} = '${other.attemptId}'`, "owner"), column).toBe(
+        `23503 sync_records_${column}_fkey`,
+      );
+    }
+    for (const attemptId of ["NULL", `'${first}'`]) {
+      expect(await set(row, `status = 'pending', attempt_id = ${attemptId}, failure_code = NULL`, "worker")).toBe("accepted");
+      expect(await set(row, "provider = 'xero'", "worker")).toBe(FIXED);
+      expect(await set(row, "provider = 'xero'", "app")).toBe(FIXED);
+    }
+  });
+
+  it("an older accepted attempt, one a person has corrected, or one a person settled", async () => {
+    const row = await sent("X1");
+    const newer = await claim(row, "update", "13.00");
+    await finish(newer, "accepted");
+    await ok(...holdAccepted(row, newer), "worker");
+    const older = `${heldFrom(row.attemptId)}`;
+    expect(await set(row, older, "worker")).toBe(EVIDENCE);
+    // Nor while a later send is in hand.
+    await claim(row, "update", "14.00");
+    expect(await set(row, older, "worker")).toBe(EVIDENCE);
+
+    const corrected = await sent("X1");
+    expect(await set(corrected, `held_amount = 14, ${byHand()}`, "app")).toBe("accepted");
+    expect(await set(corrected, heldFrom(corrected.attemptId), "worker")).toBe(EVIDENCE);
+
+    const settled = await unsettled();
+    await settle(settled.attemptId, "nothing");
+    await ok(
+      "UPDATE accounting.sync_attempts SET late_outcome = 'accepted', late_external_id = 'X1', late_at = now() WHERE attempt_id = $1",
+      [settled.attemptId],
+      "worker",
+    );
+    expect(await set(settled, `status = 'synced', failure_code = NULL, ${heldFrom(settled.attemptId)}`, "worker")).toBe(EVIDENCE);
+  });
+
+  it("an attempt brought back in two statements, by way of status or attempt_id", async () => {
+    const status = (row: Row6, assignments: string) =>
+      ok(`UPDATE accounting.sync_records SET ${assignments} WHERE sync_id = $1`, [row.syncId], "worker");
+    const corrected = await sent("X1");
+    expect(await set(corrected, `held_amount = 14, ${byHand()}`, "app")).toBe("accepted");
+    await status(corrected, "status = 'needs_attention'");
+    expect(await set(corrected, `status = 'synced', ${heldFrom(corrected.attemptId)}`, "worker")).toBe(EVIDENCE);
+
+    const emptied = await sent("X1");
+    expect(await set(emptied, `status = 'pending', ${NOTHING}, ${byHand()}`, "app")).toBe("accepted");
+    await status(emptied, "status = 'needs_attention'");
+    expect(await set(emptied, `status = 'synced', ${heldFrom(emptied.attemptId)}`, "worker")).toBe(EVIDENCE);
+
+    const row = await sent("X1");
+    const newer = await claim(row, "update", "13.00");
+    await finish(newer, "accepted");
+    await ok(...holdAccepted(row, newer), "worker");
+    await status(row, `status = 'needs_attention', attempt_id = '${row.attemptId}'`);
+    expect(await set(row, `status = 'synced', ${heldFrom(row.attemptId)}`, "worker")).toBe(EVIDENCE);
+  });
+
+  it("an accepted create without an id keeping the removed entry's", async () => {
+    const row = await sent("X1");
+    const voided = await claim(row, "void");
+    await finish(voided, "accepted");
+    await ok(...holdAccepted(row, voided), "worker");
+    const created = await claim(row);
+    await finish(created, "accepted");
+    const present = `status = 'synced', ${PRESENT}, held_attempt_id = '${created}', confirmed_how = 'provider', confirmed_at = now()`;
+    expect(await set(row, `${present}, external_id = 'X1'`, "worker")).toBe(EVIDENCE);
+    expect(await set(row, `${present}, external_id = NULL`, "worker")).toBe("accepted");
+  });
+
+  it("moving a held row to the provider of a send that was refused", async () => {
+    const row = await waiting();
+    const first = await claim(row);
+    await finish(first, "refused");
+    await ok("UPDATE accounting.sync_records SET status = 'failed' WHERE sync_id = $1", [row.syncId], "worker");
+    await ok("UPDATE accounting.sync_records SET provider = 'xero' WHERE sync_id = $1", [row.syncId], "worker");
+    expect(await set(row, `status = 'synced', ${PRESENT}, ${byHand()}`, "app")).toBe("accepted");
+    expect(await set(row, "provider = 'simulated'", "app")).toBe(FIXED);
+  });
+
+  it("the worker clearing a late answer's flag", async () => {
+    const row = await sent();
+    await flag(row, row.attemptId);
+    expect(await set(row, "status = 'synced', needs_check = false", "worker")).toBe(FIXED);
+    expect(await set(row, "status = 'synced', needs_check = false, failure_code = NULL", "app")).toBe("accepted");
+  });
+
+  it("an attempt that says two things of its call", async () => {
+    const row = await waiting();
+    const open = await claim(row);
+    const called = "23514 sync_attempts_called_check";
+    const settledNothing = `settled_as = 'nothing', settled_by = '${company.userId}', settled_at = now()`;
+    expect(await update(open, "outcome = 'not_made'")).toBe(called);
+    expect(await update(open, "late_outcome = 'accepted'")).toBe("23514 sync_attempts_late_after_call_check");
+    expect(await update(open, settledNothing, "app")).toBe("23514 sync_attempts_settled_unknown_check");
+    await finish(open, "refused");
+    expect(await update(open, settledNothing, "app")).toBe("23514 sync_attempts_settled_unknown_check");
+    expect(await update(open, "late_outcome = 'unknown'")).toBe("23514 sync_attempts_late_outcome_check");
+    expect(await update(open, "called_at = NULL")).toBe(FROZEN);
+
+    const uncalled = await waiting();
+    const attemptId = randomUUID();
+    const insert = (simulated: boolean, provider: string) =>
+      attempt(
+        `INSERT INTO accounting.sync_attempts (attempt_id, company_id, sync_id, attempt_no, provider, reference,
+           operation, send_key, amount, currency, entry_date, category, job_id, sequence, follows_correction,
+           simulated, prior)
+         VALUES ($1, $2, $3, 1, $4, 'r', 'create', gen_random_uuid(), 1, 'GBP', '2026-03-02', 'travel', $5, 0, false,
+           $6, '{}')`,
+        [attemptId, company.id, uncalled.syncId, provider, company.jobId, simulated],
+        "worker",
+      );
+    expect(await insert(false, "simulated")).toBe("23514 sync_attempts_simulated_check");
+    expect(await insert(true, "xero")).toBe("23514 sync_attempts_simulated_check");
+    expect(await insert(true, "simulated")).toBe("accepted");
+    expect(await update(attemptId, "outcome = 'refused'")).toBe(called);
+    expect(await update(attemptId, "outcome = 'not_made'")).toBe("accepted");
+    expect(await update(attemptId, "called_at = now()")).toBe(FROZEN);
+    expect(await update(attemptId, "late_outcome = 'accepted'")).toBe("23514 sync_attempts_late_after_call_check");
+  });
+});
+
+// Every kind of write of §4.3 to §4.6 that the cases above do not make, so that no rule refuses one.
+describe("the writes the rules allow", () => {
+  const status = (row: Row6, assignments: string, role: Role = "worker") =>
+    ok(`UPDATE accounting.sync_records SET ${assignments} WHERE sync_id = $1`, [row.syncId], role);
+
+  it.each(["refused", "not_reached"])("%s: again, failed, a person needed; flagged; then a new default", async (outcome) => {
+    for (const then of [
+      "status = 'pending'",
+      "status = 'failed', attempt_count = 1, next_attempt_at = now()",
+      "status = 'needs_attention', attempt_count = 5, failure_code = 'max_retries'",
+      "status = 'needs_attention', needs_check = true, attempt_count = 1",
+    ]) {
+      const row = await waiting();
+      await finish(await claim(row), outcome);
+      await status(row, `${then}, leased_until = NULL`);
+      if (!then.includes("needs_check")) await status(row, "provider = 'xero'");
+    }
+  });
+
+  it("not_made: waiting again, or done", async () => {
+    for (const then of ["pending", "not_needed"]) {
+      const row = await waiting();
+      const attemptId = randomUUID();
+      await ok(
+        `INSERT INTO accounting.sync_attempts (attempt_id, company_id, sync_id, attempt_no, provider, reference,
+           operation, send_key, amount, currency, entry_date, category, job_id, sequence, follows_correction,
+           simulated, prior)
+         VALUES ($1, $2, $3, 1, 'simulated', 'r', 'create', gen_random_uuid(), 1, 'GBP', '2026-03-02', 'travel', $4, 0,
+           false, true, '{}')`,
+        [attemptId, company.id, row.syncId, company.jobId],
+        "worker",
+      );
+      await status(row, `status = 'syncing', attempt_id = '${attemptId}', leased_until = now()`);
+      expect(await update(attemptId, "outcome = 'not_made', finished_at = now()")).toBe("accepted");
+      await status(row, `status = '${then}', leased_until = NULL`);
+      await status(row, "provider = 'xero'");
+    }
+  });
+
+  it("accepted on a flagged row: held, still flagged, the flag answered by a person", async () => {
+    const row = await waiting();
+    const open = await claim(row);
+    await status(row, "needs_check = true");
+    await finish(open, "accepted", "X1");
+    await ok(...holdAccepted(row, open, "", "needs_attention"), "worker");
+    expect(await set(row, `status = 'synced', ${byHand()}`, "app")).toBe("accepted");
+  });
+
+  it("a late refusal of an unsettled send frees the row, for the worker to move", async () => {
+    const row = await unsettled();
+    expect(await update(row.attemptId, "late_outcome = 'refused', late_at = now()")).toBe("accepted");
+    await status(row, "status = 'failed', failure_code = NULL, attempt_count = 1, next_attempt_at = now()");
+    await status(row, "provider = 'xero'");
+  });
+
+  it("a flagged row that moved: `attempt` puts it back, in two statements", async () => {
+    const row = await unsettled();
+    await settle(row.attemptId, "nothing");
+    await status(row, "status = 'pending', failure_code = NULL", "app");
+    await status(row, "provider = 'xero'", "app");
+    expect(await update(row.attemptId, "late_outcome = 'accepted', late_external_id = 'X1', late_at = now()")).toBe(
+      "accepted",
+    );
+    await flag(row, row.attemptId);
+    await status(row, `status = 'synced', failure_code = NULL, ${heldFrom(row.attemptId).replace("'provider'", "'by_hand'").replace("confirmed_by = NULL", `confirmed_by = '${company.userId}'`)}, needs_check = false`, "app");
+    await status(row, "provider = 'simulated'", "app");
+  });
+
+  it("a person's answer from a waiting, failed or excluded row, then a new default", async () => {
+    for (const from of ["pending", "failed", "not_needed"]) {
+      const row = await waiting();
+      await status(row, `status = '${from}'`);
+      await status(row, `excluded_at = now(), excluded_by = '${company.userId}', exclude_reason = 'already entered by hand'`, "app");
+      await status(row, "excluded_at = NULL, excluded_by = NULL, exclude_reason = NULL", "app");
+      await status(row, `status = 'synced', ${PRESENT}, ${byHand()}`, "app");
+      await status(row, `status = 'not_needed', ${NOTHING}, ${byHand()}`, "app");
+      await status(row, "provider = 'xero'", "app");
+    }
   });
 });
 
