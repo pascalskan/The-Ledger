@@ -202,6 +202,20 @@ function newValue(spec: Field, field: string, raw: unknown, now: Date): Correcti
 }
 
 /**
+ * What a field says now: the last correction's value for it, else what is stored. `changes` is every
+ * change of the item's corrections, oldest first. A value of null is a value.
+ */
+export function correctedValue(
+  changes: readonly ItemChange[],
+  field: string,
+  lineNo: number | null,
+  stored: CorrectionValue,
+): CorrectionValue {
+  const last = changes.filter((change) => change.field === field && change.lineNo === lineNo).at(-1);
+  return last === undefined ? stored : last.value;
+}
+
+/**
  * The changes to store, each with what it replaces. `earlier` is every change of the item's earlier
  * corrections, oldest first. `now` is the database's: neither a time nor a cost's date is in the future.
  */
@@ -225,9 +239,7 @@ export function planChanges(
     if (seen.has(key)) throw new InvalidValueError("changes", "not_allowed", "A field is corrected once at a time.");
     seen.add(key);
     const next = newValue(spec, field, value, now);
-    const last = earlier.filter((change) => change.field === field && change.lineNo === lineNo).at(-1);
-    // A value of null is a value: only a field never corrected takes the stored one.
-    const previous = last === undefined ? stored[line === null ? field : line.name]! : last.value;
+    const previous = correctedValue(earlier, field, lineNo, stored[line === null ? field : line.name]!);
     if (next === previous) throw new InvalidValueError("changes", "not_allowed", "That is what it says already.");
     return { field, lineNo, previous, value: next };
   });

@@ -19,7 +19,14 @@ import {
   type ModuleDeps,
   type PlatformFileStorage,
 } from "../testing";
-import { incomingFileKey, MAX_FILE_BYTES, storedFileKey } from "../index";
+import {
+  incomingFileKey,
+  MAX_FILE_BYTES,
+  PORTAL_URL_LIFETIME_SECONDS,
+  storedFileKey,
+  UnreadablePictureError,
+} from "../index";
+import * as pictures from "./pictures";
 import { createUrlSigner } from "./signed-url";
 
 // Phase 4 spec §6.5: the signed local URLs, the /files-local route, the disk adapter and the wiring.
@@ -33,7 +40,13 @@ vi.mock("node:fs/promises", async (importActual) => {
     if (code !== undefined) throw Object.assign(new Error(`${code}: ${String(to)}`), { code });
     return actual.rename(from, to);
   };
-  return { ...actual, default: { ...actual, rename }, rename };
+  // A copy takes its name with a link: it fails as a rename does.
+  const link: typeof actual.link = async (from, to) => {
+    const code = renameFaults.shift();
+    if (code !== undefined) throw Object.assign(new Error(`${code}: ${String(to)}`), { code });
+    return actual.link(from, to);
+  };
+  return { ...actual, default: { ...actual, rename, link }, rename, link };
 });
 
 const TEN_MIB = 10 * 1024 * 1024;
@@ -465,7 +478,7 @@ describe("uploads", () => {
     expect(lines.filter((line) => line.includes('"level":"ERROR"'))).toEqual([]);
   });
 
-  it("retries the rename of a copy too, and gives up with no part left", async () => {
+  it("retries the last step of a copy too, and gives up with no part left", async () => {
     const { storage, put } = await setup();
     const from = incoming();
     const to = final();
@@ -521,6 +534,116 @@ describe("copy, inspect, delete and download", () => {
     expect(await storage.inspect(to)).toBeNull();
     await expect(storage.delete(to)).resolves.toBeUndefined();
     expect(filesUnder(root)).toEqual([from]);
+  });
+
+  /** A JPEG of one component, with a comment and bytes after its end. */
+  const photo = Buffer.from(
+    "ffd8" + "fffe0008534543524554" + "ffc0000b080008000801011100" + "ffda0008010100003f00" + "12ff0034" + "ffd9" + "534543524554",
+    "hex",
+  );
+
+  it("(PA6a-10) copies a picture without its metadata, once, and leaves the source as it was", async () => {
+    const { storage, put } = await setup();
+    const [from, to] = [incoming(), final()];
+    expect(await storage.copyWithoutMetadata(from, to, "image/jpeg")).toBe(false);
+    expect(existsSync(path.join(base, "data"))).toBe(false);
+
+    await put(from, photo);
+    expect(await storage.copyWithoutMetadata(from, to, "image/jpeg")).toBe(true);
+    const copy = await readFile(path.join(root, to));
+    expect(copy.includes("SECRET")).toBe(false);
+    expect(copy.length).toBeGreaterThan(30);
+    expect(await readFile(path.join(root, from))).toEqual(photo);
+    // Written once: neither the copy nor any other object is written over.
+    await expect(storage.copyWithoutMetadata(from, to, "image/jpeg")).rejects.toThrow("there is an object");
+    for (const target of [from, incoming()]) {
+      await expect(storage.copyWithoutMetadata(from, target, "image/jpeg")).rejects.toThrow("accepted form");
+    }
+    expect(await readFile(path.join(root, to))).toEqual(copy);
+    expect(filesUnder(root).sort()).toEqual([from, to].sort());
+  });
+
+  it("(PA6a-10) copies between keys of one company only", async () => {
+    const { storage, put } = await setup();
+    const from = incoming();
+    await put(from, photo);
+    const theirs = `${randomUUID()}/files/${randomUUID()}`;
+    await expect(storage.copy(from, theirs)).rejects.toThrow("two companies");
+    await expect(storage.copyWithoutMetadata(from, theirs, "image/jpeg")).rejects.toThrow("two companies");
+    await expect(storage.copy(theirs, final())).rejects.toThrow("two companies");
+    expect(filesUnder(root)).toEqual([from]);
+  });
+
+  it("(PA6a-10) lets one of several copies made at once take a key, and replaces nothing", async () => {
+    const { storage, put } = await setup();
+    const [from, to] = [incoming(), final()];
+    await put(from, photo);
+    const outcomes = await Promise.allSettled([
+      storage.copy(from, to),
+      storage.copyWithoutMetadata(from, to, "image/jpeg"),
+      storage.copy(from, to),
+      storage.copy(from, to),
+    ]);
+    expect(outcomes.filter((o) => o.status === "fulfilled")).toHaveLength(1);
+    for (const outcome of outcomes) {
+      if (outcome.status === "rejected") expect(String(outcome.reason)).toContain("there is an object");
+    }
+    const first = await readFile(path.join(root, to));
+    await put(from, Buffer.from("other"));
+    await expect(storage.copy(from, to)).rejects.toThrow("there is an object");
+    expect(await readFile(path.join(root, to))).toEqual(first);
+    expect(filesUnder(root).sort()).toEqual([from, to].sort());
+  });
+
+  it("(PA6a-10) leaves nothing where a picture is refused or the write fails", async () => {
+    const { storage, put } = await setup();
+    const from = incoming();
+    await put(from, photo);
+    for (const type of ["image/png", "application/pdf"] as const) {
+      await expect(storage.copyWithoutMetadata(from, final(), type)).rejects.toBeInstanceOf(UnreadablePictureError);
+    }
+    renameFaults.push("EIO");
+    await expect(storage.copyWithoutMetadata(from, final(), "image/jpeg")).rejects.toThrow("the operation failed (EIO)");
+    // Larger than an upload may be: put there by hand, and refused without being read.
+    const large = final();
+    await mkdir(path.dirname(path.join(root, large)), { recursive: true });
+    await writeFile(path.join(root, large), Buffer.concat([photo, Buffer.alloc(TEN_MIB)]));
+    await expect(storage.copyWithoutMetadata(large, final(), "image/jpeg")).rejects.toBeInstanceOf(UnreadablePictureError);
+    expect(filesUnder(root).sort()).toEqual([from, large].sort());
+    // A refusal or a failure does not hold up the next picture.
+    expect(await storage.copyWithoutMetadata(from, final(), "image/jpeg")).toBe(true);
+  });
+
+  it("(PA6a-10) removes metadata from one picture at a time", async () => {
+    const { storage, put } = await setup();
+    const from = incoming();
+    await put(from, photo);
+    const steps: string[] = [];
+    const real = pictures.withoutMetadata;
+    vi.spyOn(pictures, "withoutMetadata").mockImplementation(async (input, type) => {
+      steps.push("in");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      steps.push("out");
+      return real(input, type);
+    });
+    await Promise.all([1, 2, 3].map(() => storage.copyWithoutMetadata(from, final(), "image/jpeg")));
+    expect(steps).toEqual(["in", "out", "in", "out", "in", "out"]);
+  });
+
+  it("(PA6a-10) signs a download for less than the usual life, never for more", async () => {
+    const { storage, app, put } = await setup();
+    const from = incoming();
+    await put(from, photo);
+    const signed = await storage.signDownload(from, "image/jpeg", PORTAL_URL_LIFETIME_SECONDS);
+    expect(signed.expiresAt.getTime()).toBe(now + 60_000);
+    expect((await storage.signDownload(from, "image/jpeg")).expiresAt.getTime()).toBe(now + 15 * 60_000);
+    now += 59_999;
+    expect((await request(app).get(signed.url)).status).toBe(200);
+    now += 1;
+    expect((await request(app).get(signed.url)).status).toBe(403);
+    for (const life of [0, -1, 1.5, 901, Number.NaN]) {
+      await expect(storage.signDownload(from, "image/jpeg", life)).rejects.toThrow("the link's life");
+    }
   });
 
   /** The route behind a step of the test's own, on a server, with the errors it passes on. */
@@ -631,18 +754,30 @@ describe("copy, inspect, delete and download", () => {
     await mkdir(path.join(root, company, "incoming"), { recursive: true });
     await writeFile(path.join(root, good), "mine");
 
+    // A source of the same company, where the company itself is a real folder.
+    const beside = async (of: string) => {
+      const source = `${of}/files/${randomUUID()}`;
+      await mkdir(path.join(root, of, "files"), { recursive: true });
+      await writeFile(path.join(root, source), "mine");
+      return source;
+    };
+    const sources = new Map<string, string>([[linkedArea, await beside(linkedArea)], [linkedTarget, await beside(linkedTarget)]]);
+
     for (const key of [`${linkedCompany}/incoming/${id}`, `${linkedArea}/incoming/${id}`, `${linkedTarget}/incoming/${id}`]) {
       await expect(storage.inspect(key)).rejects.toThrow("File storage:");
       await expect(storage.delete(key)).rejects.toThrow("File storage:");
       await expect(storage.copy(key, final())).rejects.toThrow("File storage:");
-      await expect(storage.copy(good, key)).rejects.toThrow("File storage:");
+      const from = sources.get(key.slice(0, key.indexOf("/")));
+      if (from !== undefined) await expect(storage.copy(from, key)).rejects.toThrow(/plain folder|regular file/);
       const down = await request(app).get((await storage.signDownload(key, "image/png")).url);
       expect(down.status).toBe(500);
       const up = await request(app).put((await storage.signUpload(key, "image/png", 4)).url).send(Buffer.from("zzzz"));
       expect(up.status).toBe(500);
     }
     // Under the linked company there is a `files` folder to be made: it must not be, outside.
-    await expect(storage.copy(good, `${linkedCompany}/files/${randomUUID()}`)).rejects.toThrow("File storage:");
+    await expect(storage.copy(`${linkedCompany}/incoming/${id}`, `${linkedCompany}/files/${randomUUID()}`)).rejects.toThrow(
+      "File storage:",
+    );
     expect(filesUnder(outside).sort()).toEqual(before);
     expect(existsSync(path.join(outside, "files"))).toBe(false);
     expect(await readFile(path.join(outside, "incoming", id), "utf8")).toBe("secret");
@@ -692,10 +827,11 @@ describe("wiring", () => {
   const build = (options: Partial<Parameters<typeof buildRegistries>[0]> = {}) =>
     buildRegistries({ modules: [stubTenantModule()], process: "api", pool: db, logger: logger(), nodeEnv: "test", ...options });
 
-  const operations = (storage: Pick<PlatformFileStorage, "signUpload" | "signDownload" | "copy" | "inspect" | "delete">) => [
+  const operations = (storage: Pick<PlatformFileStorage, "signUpload" | "signDownload" | "copy" | "copyWithoutMetadata" | "inspect" | "delete">) => [
     storage.signUpload(incoming(), "image/png", 4),
     storage.signDownload(final(), "image/png"),
     storage.copy(incoming(), final()),
+    storage.copyWithoutMetadata(incoming(), final(), "image/jpeg"),
     storage.inspect(final()),
     storage.delete(final()),
   ];

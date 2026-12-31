@@ -1619,6 +1619,14 @@ Lists use the Phase 1 pagination helper with the orders and indexes of §3.12, t
 
 **Interface** (`server/platform`; no package is added). `signUpload(key, contentType, byteSize)` and `signDownload(key, contentType)` → `{ url, method, expiresAt }`; `copy(from, to)` → false when there is no source; `inspect(key)` → `{ byteSize, head }` (the first 16 bytes) or null; `delete(key)`, silent when absent.
 
+**Added for the client portal (D-59; Phase 6a §4.5, PA6a-10).**
+
+- `copyWithoutMetadata(from, to, contentType)`: a JPEG or PNG copied with only what draws it, to a new `files/` key; false when there is no source. A picture that cannot be read, is not of the type named, or is of any other type is `UnreadablePictureError`. One picture at a time in the process.
+- `signDownload(key, contentType, lifetimeSeconds?)`: 1 to 900 seconds, 900 when not given. A link for a client is asked for with `PORTAL_URL_LIFETIME_SECONDS` (60).
+- Both copies are between keys of one company only, and neither replaces an object that is there.
+
+**The Phase 9 adapter must keep all of this:** the stripping (`files/pictures.ts` serves it unchanged), the shorter life, one company per copy, and a copy whose last step fails when the target exists.
+
 **Wiring (OQ4-29).** `buildRegistries` makes `deps`, and `startApi` calls it before `createApiApp`. So:
 
 - `BuildRegistriesOptions.fileStorage` is optional; the default is built there. `Registries.fileStorage` carries the instance, and `deps.fileStorage` is that same object. `createApiApp` mounts `/files-local` from it.

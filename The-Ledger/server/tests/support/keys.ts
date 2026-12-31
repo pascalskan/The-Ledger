@@ -10,10 +10,10 @@
  *
  * Claim sets follow §4.3 exactly:
  *   platform: iss 'the-ledger', aud 'ledger-platform', sub, company_id, role, email, sid, iat, exp (15 min), ES256
- *   portal:   iss 'the-ledger', aud 'ledger-portal',   sub, company_id, client_id, role 'client', iat, exp, HS256
+ *   portal:   iss 'the-ledger', aud 'ledger-portal',   sub, company_id, client_id, role 'client', sid, iat, exp, HS256
  */
 import { createHash, createHmac, generateKeyPairSync, randomBytes, sign as cryptoSign } from 'node:crypto';
-import { GATE_SESSION_IDS } from './ids.ts';
+import { GATE_PORTAL_SESSION_ID, GATE_SESSION_IDS } from './ids.ts';
 import { forbidInLogs } from './log-capture.ts';
 
 export const TOKEN_ISSUER = 'the-ledger';
@@ -205,6 +205,7 @@ export function portalClaims(input: PortalClaimsInput, o: ClaimOverrides = {}): 
       company_id: input.companyId,
       client_id: input.clientId,
       role: 'client',
+      sid: GATE_PORTAL_SESSION_ID,
       iat,
       exp: o.exp ?? iat + TOKEN_LIFETIME_SECONDS,
     },

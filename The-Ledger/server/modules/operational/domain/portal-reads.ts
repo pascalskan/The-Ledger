@@ -59,6 +59,22 @@ export interface ClientMilestone {
   readonly completedDate: CalendarDate | null;
 }
 
+/** Whose a job is, for the portal's staff use cases: they take the client and site from the job. */
+export interface JobOwner {
+  readonly jobId: string;
+  readonly siteId: string;
+  readonly clientId: string;
+  readonly status: JobStatus;
+  readonly internalManagerUserId: string;
+}
+
+export interface SiteOwner {
+  readonly siteId: string;
+  readonly clientId: string;
+  readonly status: SiteStatus;
+  readonly internalManagerUserId: string | null;
+}
+
 export interface ClientDeliverable {
   readonly title: string;
   readonly status: string;
@@ -90,6 +106,8 @@ export interface JobPosition {
 /** Every filter arrives checked: ids are ids, and no list is empty. */
 export interface PortalReadRepository<Unit> {
   readClient(unit: Unit, clientId: string): Promise<ClientSummary | null>;
+  readJobOwner(unit: Unit, jobId: string): Promise<JobOwner | null>;
+  readSiteOwner(unit: Unit, siteId: string): Promise<SiteOwner | null>;
   listSites(unit: Unit, filter: ClientSiteFilter, after: string | null, limit: number): Promise<ClientSite[]>;
   listSiteRefs(unit: Unit, clientId: string, siteIds: SiteSelection): Promise<ClientSiteRef[]>;
   countSites(unit: Unit, filter: ClientSiteFilter): Promise<number>;

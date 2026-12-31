@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Harness } from './harness.ts';
 import { forbidInLogs } from './log-capture.ts';
-import { issuedGateIds, seededUserId, syntheticEmail } from './ids.ts';
+import { issuedGateIds, seededClientId, seededUserId, syntheticEmail } from './ids.ts';
 import { platformToken, portalToken, type PlatformRole } from './keys.ts';
 import { seedCompanyUsers } from './users.ts';
 
@@ -105,7 +105,7 @@ export function companyTokens(companyId: string): CompanyTokens {
     return () => platformToken({ userId, companyId, role, email });
   };
   const portalAccountId = randomUUID();
-  const clientId = randomUUID();
+  const clientId = seededClientId(portalAccountId);
   return {
     ceo: platform('ceo'),
     pm: platform('pm'),

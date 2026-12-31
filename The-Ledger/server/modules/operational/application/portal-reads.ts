@@ -1,5 +1,5 @@
 import type { UnitOfWork } from "../../../platform";
-import { companyDate } from "../domain/calendar-date";
+import { companyDate, parseCalendarDate } from "../domain/calendar-date";
 import { isUuid } from "../domain/ids";
 import { parseJobStatus, type JobStatus } from "../domain/job";
 import type {
@@ -13,8 +13,10 @@ import type {
   ClientSiteRef,
   ClientSummary,
   JobCrewMember,
+  JobOwner,
   JobPosition,
   PortalReadRepository,
+  SiteOwner,
   SiteSelection,
 } from "../domain/portal-reads";
 import { parseSiteStatus } from "../domain/site";
@@ -74,6 +76,14 @@ export async function getClientSummary(deps: Reads, uow: UnitOfWork, clientId: s
   return isUuid(clientId) ? deps.portal.readClient(uow, clientId) : null;
 }
 
+export async function getJobOwner(deps: Reads, uow: UnitOfWork, jobId: string): Promise<JobOwner | null> {
+  return isUuid(jobId) ? deps.portal.readJobOwner(uow, jobId) : null;
+}
+
+export async function getSiteOwner(deps: Reads, uow: UnitOfWork, siteId: string): Promise<SiteOwner | null> {
+  return isUuid(siteId) ? deps.portal.readSiteOwner(uow, siteId) : null;
+}
+
 export async function listClientSites(
   deps: Reads,
   uow: UnitOfWork,
@@ -108,8 +118,10 @@ export async function listClientJobs(
   { after, limit }: ClientPage<JobPosition>,
 ): Promise<ClientJob[]> {
   checkedLimit(limit);
-  if (after !== null && (knownJobId(after.jobId) === null || !/^\d{4}-\d{2}-\d{2}$/.test(after.scheduledDate))) {
-    throw new Error("A page starts after a job's date and id");
+  if (after !== null) {
+    if (knownJobId(after.jobId) === null) throw new Error("A page starts after a job's date and id");
+    // A day that does not exist is refused here, not by the database.
+    parseCalendarDate("scheduledDate", after.scheduledDate);
   }
   const filter = jobFilter(asked);
   return filter === null ? [] : deps.portal.listJobs(uow, filter, after, limit);
