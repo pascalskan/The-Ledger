@@ -7,7 +7,14 @@ import {
   seedCompanies,
   type TestPools,
   type WorkerTaskJob,
+  buildRegistries,
+  createLogger,
+  noProviderEmailTransport,
+  toCompanyId,
 } from "../../platform/testing/index";
+import { createIdentityModule } from "../identity";
+import { tenantModule } from "../tenant";
+import { createAccountingModule } from "./index";
 import { BUDGET_MS, createSweepTask, SWEEP_PAGE } from "./application/sweep";
 import { AUDIT_CATALOGUE } from "./domain/catalogue";
 import type { SweepRepository } from "./domain/sweep-store";
@@ -474,6 +481,71 @@ describe("a run", () => {
     expect(await rows("SELECT provider FROM accounting.sync_records WHERE company_id = $1", [own.id])).toEqual([
       { provider: "simulated" },
     ]);
+  });
+
+  it("keeps the provider of a row with a send called and not yet answered, without failing", async () => {
+    const own = await company();
+    const id = await entry(own);
+    await sweep(own);
+    await seeded(
+      `INSERT INTO accounting.sync_attempts (company_id, attempt_id, sync_id, attempt_no, provider, reference, operation,
+         send_key, amount, currency, entry_date, category, job_id, sequence, follows_correction, simulated, prior, called_at)
+       SELECT company_id, gen_random_uuid(), sync_id, 1, provider, reference, 'create', gen_random_uuid(), 12, 'GBP',
+         '2026-02-01', 'travel', job_id, 0, false, true, '{}', now() FROM accounting.sync_records
+       WHERE company_id = $1`,
+      [own.id],
+    );
+    await seeded("INSERT INTO accounting.providers (company_id, provider, enabled, changed_by) VALUES ($1, 'xero', true, $2)", [
+      own.id,
+      own.userId,
+    ]);
+    await rows("UPDATE accounting.settings SET default_provider = 'xero' WHERE company_id = $1", [own.id]);
+    expect(await sweep(own)).toEqual([]);
+    expect(await queued(own)).toEqual([id]);
+    expect(await rows("SELECT provider FROM accounting.sync_records WHERE company_id = $1", [own.id])).toEqual([
+      { provider: "simulated" },
+    ]);
+  });
+
+  it("ends quietly when the state itself is held, and the next run saves it", async () => {
+    const own = await company();
+    await sweep(own);
+    let release!: () => void;
+    let held!: () => void;
+    const locked = new Promise<void>((resolve) => (held = resolve));
+    const holding = pools.owner.inTransaction(async (client) => {
+      await client.query("SELECT 1 FROM accounting.sweep_state WHERE company_id = $1 FOR UPDATE", [own.id]);
+      held();
+      await new Promise<void>((resolve) => (release = resolve));
+    });
+    await locked;
+    expect(await sweep(own, { lockTimeoutMs: 200 })).toEqual([]);
+    release();
+    await holding;
+  });
+
+  it("runs as the worker registers it", async () => {
+    const own = await company();
+    const id = await entry(own);
+    const logger = createLogger({ service: "worker", level: "fatal" });
+    const registries = buildRegistries({
+      modules: [createIdentityModule(), tenantModule, createAccountingModule()],
+      process: "worker",
+      pool: pools.worker,
+      logger,
+      nodeEnv: "test",
+      defaultLockTimeoutMs: 5000,
+      appOrigin: "http://localhost:5000",
+      emailTransport: noProviderEmailTransport,
+    });
+    const task = registries.workerTasks.find((found) => found.task.name === "accounting.sweep")!.task;
+    await task.run({
+      companyId: toCompanyId(own.id),
+      context: createSystemContext(toCompanyId(own.id), "accounting.sweep"),
+      runInTransaction: (unit, work) => registries.runner.run("accounting", unit, work),
+      stopSignal: new AbortController().signal,
+    });
+    expect(await queued(own)).toEqual([id]);
   });
 
   it("waits while the providers are switched, and takes the new default", async () => {

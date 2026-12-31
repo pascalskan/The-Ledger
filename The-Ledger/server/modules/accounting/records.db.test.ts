@@ -322,7 +322,7 @@ describe("one record", () => {
       accountingStatus: "needs_attention",
       simulated: true,
       unsettledAttemptId: second,
-      held: { state: "present", externalId: "X1", how: "provider", confirmedAt: "2026-03-02T11:00:00.000001Z" },
+      held: { state: "present", externalId: "X1", how: "provider", confirmedAt: "2026-03-02T11:00:00.000Z" },
     });
     expect(found.attempts.data.map((attempt) => attempt.attemptId)).toEqual([second]);
     const next = await use.one(ceo, made.recordId, { limit: "1", cursor: found.attempts.pagination.nextCursor! });

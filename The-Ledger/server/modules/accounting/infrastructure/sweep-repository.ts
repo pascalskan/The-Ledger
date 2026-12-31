@@ -51,6 +51,7 @@ async function rowsWhere(uow: UnitOfWork, condition: SQL): Promise<SweepRow[]> {
       outcome: syncAttempts.outcome,
       settledAs: syncAttempts.settledAs,
       lateOutcome: syncAttempts.lateOutcome,
+      calledAt: syncAttempts.calledAt,
     })
     .from(syncAttempts)
     .where(
@@ -71,6 +72,10 @@ async function rowsWhere(uow: UnitOfWork, condition: SQL): Promise<SweepRow[]> {
       )
       .map((send) => send.syncId),
   );
+  const attempted = new Set(sends.map((send) => send.syncId));
+  const callOut = new Set(
+    sends.filter((send) => send.calledAt !== null && send.outcome === null).map((send) => send.syncId),
+  );
   return found.map((row) => ({
     syncId: row.syncId,
     recordId: row.recordId,
@@ -80,8 +85,8 @@ async function rowsWhere(uow: UnitOfWork, condition: SQL): Promise<SweepRow[]> {
     failureCode: row.failureCode,
     needsCheck: row.needsCheck,
     unsettled: unsettled.has(row.syncId),
-    // A row names its latest attempt for good once it has had one.
-    neverAttempted: row.attemptId === null,
+    neverAttempted: !attempted.has(row.syncId),
+    callOut: callOut.has(row.syncId),
     excluded: row.excludedAt !== null,
     attemptCount: row.attemptCount,
     heldState: row.heldState as HeldState,

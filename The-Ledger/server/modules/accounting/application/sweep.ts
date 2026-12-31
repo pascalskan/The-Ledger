@@ -151,7 +151,7 @@ function runFor(deps: SweepDependencies, job: WorkerTaskJob) {
     await unit((uow) => rows.saveFull(uow, token, ended ? null : (done.last ?? after)));
   }
 
-  return async (): Promise<void> => {
+  async function passes(): Promise<void> {
     const begun = await unit(async (uow) => {
       const settings = await rows.settings(uow);
       // With no start date nothing was ever enabled: there is no row and none to make.
@@ -165,6 +165,15 @@ function runFor(deps: SweepDependencies, job: WorkerTaskJob) {
     // Without a default no row can be made: the watermark stays, so that enabling one finds them at once.
     if (settings.defaultProvider !== null && !(await recent("records", entries, state))) return;
     await full(state);
+  }
+
+  return async (): Promise<void> => {
+    try {
+      await passes();
+    } catch (error) {
+      // The state's row can be held too, by the change that resets it: the next run carries on.
+      if (!lockTimedOut(error)) throw error;
+    }
     if (failures.length > 0) throw new AggregateError(failures, "The sweep could not write every record");
   };
 }

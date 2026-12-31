@@ -31,6 +31,8 @@ export interface SweepRow extends RowColumns {
   readonly currentCorrectionId: string | null;
   readonly unsettled: boolean;
   readonly neverAttempted: boolean;
+  /** A send called and not yet answered: the row keeps its provider (§3.3). */
+  readonly callOut: boolean;
   readonly sendRequestId: string | null;
   readonly nextAttempt: boolean;
   readonly correctionRequiredFor: string | null;
@@ -112,7 +114,8 @@ export function judge(row: SweepRow | null, facts: ExpenseFacts, settings: Sweep
   let now = after(before, swept);
   const decisions = [swept];
   // A row the table lets move, holding nothing, takes the default provider, however it came to be elsewhere.
-  const moves = defaultProvider !== null && defaultProvider !== row.provider && mayMoveProvider(now);
+  const moves =
+    !row.callOut && defaultProvider !== null && defaultProvider !== row.provider && mayMoveProvider(now);
   if (moves) {
     const moved = decide(now, { type: "new_default" });
     decisions.push(moved);

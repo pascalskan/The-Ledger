@@ -75,6 +75,9 @@ const filters = z.strictObject({
     .optional(),
 });
 
+/** Responses carry milliseconds; only a cursor keeps the database's microseconds. */
+const millis = (time: string | null): string | null => (time === null ? null : new Date(time).toISOString());
+
 async function viewsOf(
   deps: RecordDependencies,
   uow: UnitOfWork,
@@ -104,13 +107,13 @@ async function viewsOf(
       simulated: row.provider === "simulated",
       failureCode: row.failureCode,
       attemptCount: row.attemptCount,
-      nextAttemptAt: row.nextAttemptAt,
+      nextAttemptAt: millis(row.nextAttemptAt),
       excludedReason: row.excludedReason,
       unsettledAttemptId: row.unsettledAttemptId,
       checkAttemptId: row.checkAttemptId,
       answerNote: row.answerNote,
       current: row.current,
-      held: row.held,
+      held: { ...row.held, confirmedAt: millis(row.held.confirmedAt) },
     };
   });
 }
@@ -180,7 +183,10 @@ export function createRecordUseCases(deps: RecordDependencies) {
         const view = row === null ? await unqueued(deps, uow, recordId) : (await viewsOf(deps, uow, [row]))[0]!;
         const found = row === null ? [] : await deps.records.attempts(uow, row.syncId, before, limit + 1);
         const page = buildPage(found, limit, (attempt) => ({ no: attempt.attemptNo }));
-        const data = page.data.map(({ attemptNo: _, ...attempt }) => attempt);
+        const data = page.data.map(({ attemptNo: _, ...attempt }) => ({
+          ...attempt,
+          createdAt: millis(attempt.createdAt)!,
+        }));
         return { ...view, attempts: { data, pagination: page.pagination } };
       });
     },
