@@ -1165,6 +1165,7 @@ describe("uploading a file for a client", () => {
     expect((await put(url, bytes("%PDF-", "x".repeat(PDF.length - 5)), "application/pdf")).status).toBe(204);
     expect(code(await complete(w.pm, uploadId))).toEqual([409, "STEP_NOT_ALLOWED"]);
     expect(await rowOf(uploadId)).toEqual(row);
+    expect(await disk.inspect(incomingFileKey(w.companyId, uploadId))).toBeNull();
     expect(((await download((await disk.signDownload(row.storage_key!, "application/pdf")).url)).body as Buffer).equals(PDF)).toBe(true);
   });
 
@@ -1262,7 +1263,11 @@ describe("uploading a file for a client", () => {
     const ofSite = (await call(w.pm, "get", `/client-portal/shareable?siteId=${w.depot}`)).body;
     expect([ids(ofSite), ofSite.data.reports, ofSite.data.hasPortalAccess]).toEqual([[siteDoc.uploadId], [], true]);
     expect(ofSite.data.uploads[0]).toMatchObject({ keptAsItIs: true, uploadedBy: w.pm.userId, jobId: null });
-    expect(ids((await call(w.pm, "get", `/client-portal/shareable?jobId=${w.live}`)).body)).toEqual([jobDoc.uploadId]);
+    const second = await uploaded(w.pm, w.depot, PDF, "application/pdf", { jobId: w.live });
+    // A job's documents are not cut to the reports' page.
+    expect(ids((await call(w.pm, "get", `/client-portal/shareable?jobId=${w.live}&limit=1`)).body)).toEqual([
+      second.uploadId, jobDoc.uploadId,
+    ]);
     expect((await call(w.otherPm, "get", `/client-portal/shareable?siteId=${w.depot}`)).status).toBe(403);
     for (const query of ["", `?jobId=${w.live}&siteId=${w.depot}`]) {
       expect((await call(w.ceo, "get", `/client-portal/shareable${query}`)).status).toBe(400);
@@ -1284,6 +1289,36 @@ describe("uploading a file for a client", () => {
     expect(Number(res.headers["retry-after"])).toBeGreaterThan(86_000);
     expect((await asked(w.ceo, w.depot, PDF, "application/pdf")).status).toBe(201);
     expect(await uploadsOf(w.companyId)).toBe(301);
+  });
+
+  it("keeps the checked copy where the commit that names it fails, and the file sent", async () => {
+    const w = await world();
+    const { uploadId } = await sending(w.pm, w.depot, PHOTO, "image/jpeg");
+    const before = copied.length;
+    await owner(`CREATE FUNCTION public.test_fail_upload() RETURNS trigger LANGUAGE plpgsql AS
+      $$ BEGIN RAISE EXCEPTION 'the commit fails'; END $$`);
+    try {
+      await owner(`CREATE CONSTRAINT TRIGGER test_fail_upload AFTER UPDATE ON portal.uploads
+        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.upload_id = '${uploadId}') EXECUTE FUNCTION public.test_fail_upload()`);
+      expect((await complete(w.pm, uploadId)).status).toBe(500);
+    } finally {
+      await owner("DROP TRIGGER IF EXISTS test_fail_upload ON portal.uploads");
+      await owner("DROP FUNCTION public.test_fail_upload()");
+    }
+    const [taken, kept] = copied.slice(before) as [string, string];
+    expect(await disk.inspect(taken)).toBeNull();
+    expect(await disk.inspect(kept)).not.toBeNull();
+    expect(await disk.inspect(incomingFileKey(w.companyId, uploadId))).not.toBeNull();
+    const said = (message: string) => logged.filter((line) => line.includes(message) && line.includes(w.companyId));
+    expect(said("upload_copy_commit_unknown")).toEqual([expect.stringContaining(kept.split("/")[2]!)]);
+    // Both copies were logged by their object id before they were made, with no key.
+    const started = said("upload_copy_started");
+    expect(started).toHaveLength(2);
+    for (const [index, key] of [taken, kept].entries()) {
+      expect(started[index]).toContain(key.split("/")[2]);
+      expect(started[index]).not.toContain("/files/");
+    }
+    expect((await complete(w.pm, uploadId)).status).toBe(200);
   });
 
   it("has the database name an upload's file once and share no other", async () => {

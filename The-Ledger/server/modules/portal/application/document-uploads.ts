@@ -75,14 +75,13 @@ export function createStaffUploads(deps: UploadDependencies) {
     return storedFileKey(context.companyId, objectId);
   }
 
-  /** The upload, asked for by this person and not yet completed, where they may still share. */
+  /** The upload, asked for by this person, where they may still share. */
   async function openUpload(uow: UnitOfWork, uploadId: string, actor: Sharer, locked: boolean) {
     const seen = await deps.uploads.find(uow, uploadId);
     if (seen === null || seen.uploadedBy !== actor.userId) throw new NotFoundError();
     await sharingPlace(uow, seen, actor);
     // Read again under the place's lock and, to name the copy, its own.
     const upload = locked ? (await deps.uploads.lock(uow, uploadId))! : (await deps.uploads.find(uow, uploadId))!;
-    if (upload.storageKey !== null) throw new RefusedError("STEP_NOT_ALLOWED");
     return upload;
   }
 
@@ -126,6 +125,11 @@ export function createStaffUploads(deps: UploadDependencies) {
       const uploadId = idOf(id);
       const incoming = incomingFileKey(context.companyId, uploadId);
       const declared = await runAs(deps, context, "shareDocuments", (uow) => openUpload(uow, uploadId, actor, false));
+      if (declared.storageKey !== null) {
+        // The link lives on after a completion: what was put under it since is not kept.
+        await discard(context, incoming);
+        throw new RefusedError("STEP_NOT_ALLOWED");
+      }
 
       // What is checked and what is kept are copies: the upload URL can change the incoming object only.
       const taken = newCopy(context);
@@ -149,11 +153,16 @@ export function createStaffUploads(deps: UploadDependencies) {
           const stripped = await deps.storage.inspect(kept);
           if (stripped === null) throw new Error("The copy of an upload is not there");
           // A header written anew can add a few bytes to a picture at the limit.
-          if (stripped.byteSize > MAX_FILE_BYTES) throw new RefusedError("NOT_SHAREABLE");
+          if (stripped.byteSize > MAX_FILE_BYTES) {
+            await discard(context, incoming);
+            throw new RefusedError("NOT_SHAREABLE");
+          }
           sizeBytes = stripped.byteSize;
         }
         const done = await runAs(deps, context, "shareDocuments", async (uow) => {
           const upload = await openUpload(uow, uploadId, actor, true);
+          // Another completion won.
+          if (upload.storageKey !== null) throw new RefusedError("STEP_NOT_ALLOWED");
           await deps.uploads.complete(uow, uploadId, kept, sizeBytes);
           // The last statement of the work: only the commit is left, and one that fails may have happened.
           named = true;

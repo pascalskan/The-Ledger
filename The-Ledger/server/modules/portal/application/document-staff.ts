@@ -83,7 +83,7 @@ export interface ShareableReport {
 }
 
 export interface Shareable extends Page<ShareableReport> {
-  /** Completed uploads: a site's own are paged, a job's are its newest, on the first page. */
+  /** Completed uploads: a site's own are paged, a job's are its newest 50, on the first page. */
   readonly uploads: readonly (CompletedUpload & { readonly uploadedBy: string; readonly createdAt: Date })[];
   /** Whether the client can sign in to the portal, and no more about the account. */
   readonly hasPortalAccess: boolean;
@@ -453,7 +453,7 @@ export function createStaffDocuments(deps: UploadDependencies) {
         }
         const uploads =
           visible && after === null
-            ? await deps.uploads.listCompleted(uow, { siteId: owner.siteId, jobId: owner.jobId }, null, limit)
+            ? await deps.uploads.listCompleted(uow, { siteId: owner.siteId, jobId: owner.jobId }, null, SHAREABLE_PAGE_MAX)
             : [];
         return {
           data,
