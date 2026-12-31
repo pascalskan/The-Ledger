@@ -159,6 +159,7 @@ describe("the operational schema of part 3.1", () => {
       clients: [
         uuid("client_id"), uuid("company_id"), text("name"), status, nullable("email"), nullable("phone"),
         nullable("billing_address"), nullable("payment_terms_days", "integer"), ...made,
+        "switch_offs integer not null default 0",
       ],
       pm_profiles: [uuid("user_id"), uuid("company_id"), nullable("profile_label"), ...made],
       previous_addresses: [
@@ -229,7 +230,7 @@ describe("the operational schema of part 3.1", () => {
     );
     expect(actual).toEqual([
       "clients_billing_address_check", "clients_email_check", "clients_name_check",
-      "clients_payment_terms_days_check", "clients_phone_check", "clients_status_check",
+      "clients_payment_terms_days_check", "clients_phone_check", "clients_status_check", "clients_switch_offs_check",
       "pm_profiles_profile_label_check",
       "previous_addresses_address_check", "previous_addresses_target_check",
       "site_contacts_email_check", "site_contacts_kind_check", "site_contacts_name_check",

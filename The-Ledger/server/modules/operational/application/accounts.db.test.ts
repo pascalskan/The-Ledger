@@ -164,6 +164,23 @@ describe("changing a client", () => {
     await unchanged(c, "NOT_ELIGIBLE", () => newSite(c.pm, client.clientId));
   });
 
+  it("counts each switch off in switch_offs, and nothing else moves it (Phase 6a section 4.3)", async () => {
+    const c = await h.company();
+    const { client } = await newClient(c.pm);
+    const count = async () => {
+      const [row] = await h.owner("SELECT switch_offs FROM operational.clients WHERE client_id = $1", [client.clientId]);
+      return (row as { switch_offs: number }).switch_offs;
+    };
+    const seen: number[] = [await count()];
+    for (const status of ["active", "inactive", "inactive", "active", "inactive"]) {
+      expect(await clientStatus(c.pm, client.clientId, status)).not.toHaveProperty("switchOffs");
+      seen.push(await count());
+    }
+    await editClient(c.pm, client.clientId, { name: "Off" });
+    seen.push(await count());
+    expect(seen).toEqual([0, 0, 1, 1, 1, 2, 2]);
+  });
+
   it("is refused to a PM with no right, and 404 to another company", async () => {
     const [c, b] = [await h.company(), await h.company()];
     const { client } = await newClient(c.ceo);

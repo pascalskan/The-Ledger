@@ -209,6 +209,7 @@ describe("the catalogue of part 3.2", () => {
       `jobs_company_id_scheduled_date_job_id_idx (company_id, scheduled_date, job_id)`,
       `jobs_company_id_site_id_scheduled_date_idx (company_id, site_id, scheduled_date, job_id)`,
       `jobs_company_id_status_scheduled_date_idx (company_id, status, scheduled_date, job_id)`,
+      `jobs_job_id_site_id_client_id_key unique (company_id, job_id, site_id, client_id)`,
       `jobs_pkey unique (company_id, job_id)`,
       `rate_requests_company_id_job_id_pending_idx (company_id, job_id) ${pending}`,
       `rate_requests_company_id_requested_at_request_id_idx (company_id, requested_at, request_id)`,
@@ -295,7 +296,7 @@ describe("the catalogue of part 3.2", () => {
       job_worker_rates: [companyKey, jobKey, primary("job_rate_id"), userKey("set_by"), workerKey],
       jobs: [
         userKey("assigned_pm_id"), userKey("cancelled_by"), userKey("closed_by"), companyKey, userKey("created_by"),
-        primary("job_id"),
+        "job_id_site_id_client_id_key UNIQUE (company_id, job_id, site_id, client_id)", primary("job_id"),
         "site_id_fkey FOREIGN KEY (company_id, site_id, client_id) REFERENCES operational.sites(company_id, site_id, client_id) ON DELETE RESTRICT",
       ],
       rate_requests: [
