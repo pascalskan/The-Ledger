@@ -48,7 +48,7 @@ describe("the testing surface builds a full-mode app by itself", () => {
     const token = await signPlatformToken(claims, auth.platform);
     expect(await verifyPlatformToken(token, auth.platform)).toEqual(claims);
     const portal = await signPortalToken(
-      { sub: randomUUID(), company_id: claims.company_id, client_id: randomUUID(), role: "client" },
+      { sub: randomUUID(), company_id: claims.company_id, client_id: randomUUID(), role: "client", sid: randomUUID() },
       auth.portal,
     );
 

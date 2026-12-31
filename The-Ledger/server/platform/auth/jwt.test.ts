@@ -49,7 +49,7 @@ const company = randomUUID();
 const user = randomUUID();
 const client = randomUUID();
 const platformClaims = { sub: user, company_id: company, role: "pm" as const, email: "pm@example.test", sid: randomUUID() };
-const portalClaims = { sub: randomUUID(), company_id: company, client_id: client, role: "client" as const };
+const portalClaims = { sub: randomUUID(), company_id: company, client_id: client, role: "client" as const, sid: randomUUID() };
 const now = () => Math.floor(Date.now() / 1000);
 
 /** Hand-crafted platform-style token, so each rule can be broken on its own. */
@@ -236,7 +236,7 @@ describe("platform token verification (G0-32)", () => {
     const expired = await craft({ iat: now() - 1000, exp: now() - 100 });
     expect(await rejection(verifyPlatformToken(expired, auth.platform))).toBeInstanceOf(TokenExpiredError);
     // the same for portal tokens
-    const portal = await new SignJWT({ company_id: company, client_id: client, role: "client", iat: now() - 1200, exp: now() + 600 })
+    const portal = await new SignJWT({ company_id: company, client_id: client, role: "client", sid: portalClaims.sid, iat: now() - 1200, exp: now() + 600 })
       .setProtectedHeader({ alg: "HS256" })
       .setIssuer("the-ledger")
       .setAudience("ledger-portal")
@@ -267,7 +267,7 @@ describe.each([
     "portal",
     async (iat: number, exp: number) => {
       await authPromise;
-      return new SignJWT({ company_id: company, client_id: client, role: "client", iat, exp })
+      return new SignJWT({ company_id: company, client_id: client, role: "client", sid: portalClaims.sid, iat, exp })
         .setProtectedHeader({ alg: "HS256" })
         .setIssuer("the-ledger")
         .setAudience("ledger-portal")
@@ -324,7 +324,7 @@ describe("portal token verification and token types (G0-33)", () => {
       if (exp !== null) payload.exp = exp;
       return new SignJWT(payload).setProtectedHeader({ alg: "HS256" }).setIssuer("the-ledger").setAudience(aud).setSubject(portalClaims.sub).sign(auth.portal);
     };
-    const claims = { company_id: company, client_id: client, role: "client" };
+    const claims = { company_id: company, client_id: client, role: "client", sid: portalClaims.sid };
     await expect(verifyPortalToken(await sign(claims, now(), now() + 600), auth.portal)).resolves.toMatchObject({ role: "client" });
     expect(await rejection(verifyPortalToken(await sign(claims, now() - 1000, now() - 100), auth.portal))).toBeInstanceOf(TokenExpiredError);
     for (const bad of [
@@ -339,17 +339,22 @@ describe("portal token verification and token types (G0-33)", () => {
     }
   });
 
-  it("a portal token carrying sid loses it: only platform tokens name a session", async () => {
+  it("(PA6a-02) a portal token names its session: signed with it, read with it, refused without", async () => {
     await authPromise;
-    const token = await new SignJWT({ company_id: company, client_id: client, role: "client", sid: randomUUID() })
-      .setProtectedHeader({ alg: "HS256" })
-      .setIssuer("the-ledger")
-      .setAudience("ledger-portal")
-      .setSubject(portalClaims.sub)
-      .setIssuedAt()
-      .setExpirationTime("600s")
-      .sign(auth.portal);
-    expect(await verifyPortalToken(token, auth.portal)).not.toHaveProperty("sid");
+    const signed = await signPortalToken(portalClaims, auth.portal);
+    expect((await verifyPortalToken(signed, auth.portal)).sid).toBe(portalClaims.sid);
+    await expect(signPortalToken({ ...portalClaims, sid: undefined } as never, auth.portal)).rejects.toThrow();
+    for (const sid of [undefined, "abc", 7, ""]) {
+      const token = await new SignJWT({ company_id: company, client_id: client, role: "client", sid })
+        .setProtectedHeader({ alg: "HS256" })
+        .setIssuer("the-ledger")
+        .setAudience("ledger-portal")
+        .setSubject(portalClaims.sub)
+        .setIssuedAt()
+        .setExpirationTime("600s")
+        .sign(auth.portal);
+      expect(await rejection(verifyPortalToken(token, auth.portal))).toBeInstanceOf(TokenInvalidError);
+    }
   });
 
   it("a portal token signed with a different secret", async () => {

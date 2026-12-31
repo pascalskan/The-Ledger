@@ -6,7 +6,7 @@ import type { ExecutionContext } from "../context/execution-context";
 import type { RunInTransaction, UnitOfWork } from "../db/unit-of-work";
 import type { Subscriber } from "../events/subscriber-registry";
 import type { WorkerTask } from "../tasks/types";
-import type { AuthCapability, Capability, EmailCapability } from "./capabilities";
+import type { AuthCapability, Capability, EmailCapability, PortalAuthCapability } from "./capabilities";
 import type { PortBinding, PortToken, Ports } from "./ports";
 
 export type { Subscriber };
@@ -90,6 +90,8 @@ export interface ModuleDeps {
   readonly fileStorage: FileStorage;
   /** Set only for a module that declared `auth`, in the API. Built from commit P3a. */
   readonly auth?: AuthCapability;
+  /** Set only for a module that declared `portal_auth` (the portal), in the API. */
+  readonly portalAuth?: PortalAuthCapability;
   /** Set only for a module that declared `email`, in the API and the worker. Built from commit P3b. */
   readonly email?: EmailCapability;
 }

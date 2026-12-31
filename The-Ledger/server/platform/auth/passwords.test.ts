@@ -565,3 +565,73 @@ main();
     expect(passwordWorkerBuild.outfile).toBe("dist/password-worker.cjs");
   });
 });
+
+describe("a limited share of the queue (PA6a-08)", () => {
+  const busy = async (promise: Promise<unknown>) => expect(await caught(promise)).toBeInstanceOf(ServiceBusyError);
+  const compare = (passwords: PasswordService["passwords"], req?: Request) =>
+    passwords.withTurn(req, (turn) => turn.compare("p", "h"));
+
+  it("holds at most its places, waiting or working, and leaves the rest of the queue alone", async () => {
+    const { engine, held } = heldEngine(1);
+    const made = service({ engine });
+    await made.start();
+    const portal = made.limited(5);
+    // made together, before anything has been awaited
+    const calls = Array.from({ length: 5 }, () => compare(portal));
+    await busy(compare(portal));
+    const staff = compare(made.passwords);
+    await settle();
+    expect(held).toHaveLength(1);
+    for (let done = 0; done < 6; done += 1) {
+      held.shift()!(true);
+      await settle();
+    }
+    await expect(Promise.all([...calls, staff])).resolves.toEqual(Array(6).fill(true));
+    // every place came back
+    const again = Array.from({ length: 5 }, () => compare(portal));
+    for (let done = 0; done < 5; done += 1) {
+      await settle();
+      held.shift()!(false);
+    }
+    await expect(Promise.all(again)).resolves.toEqual(Array(5).fill(false));
+  });
+
+  it("keeps a place while a job is still working after the caller has gone on", async () => {
+    const { engine, held } = heldEngine(1);
+    const made = service({ engine });
+    await made.start();
+    const portal = made.limited(1);
+    // the work returns without waiting for its job
+    await portal.withTurn(undefined, async (turn) => void turn.compare("p", "h"));
+    await busy(compare(portal));
+    held.shift()!(true);
+    await settle();
+    const next = compare(portal);
+    await settle();
+    held.shift()!(true);
+    await expect(next).resolves.toBe(true);
+  });
+
+  it("gets its place back from a waiter that leaves and from a wait that ends", async () => {
+    const { engine, held } = heldEngine(1);
+    const made = service({ engine });
+    await made.start();
+    vi.useFakeTimers();
+    const working = compare(made.passwords);
+    const portal = made.limited(1);
+    const client = fakeRequest();
+    const left = caught(compare(portal, client.req));
+    await vi.advanceTimersByTimeAsync(0);
+    client.drop();
+    expect(await left).toBeInstanceOf(ClientGoneError);
+    const waited = caught(compare(portal));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await waited).toBeInstanceOf(ServiceBusyError);
+    const last = compare(portal);
+    await vi.advanceTimersByTimeAsync(0);
+    held.shift()!(true);
+    await vi.advanceTimersByTimeAsync(0);
+    held.shift()!(true);
+    await expect(Promise.all([working, last])).resolves.toEqual([true, true]);
+  });
+});

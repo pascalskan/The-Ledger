@@ -44,8 +44,8 @@ function contextFor(req: Request, companyId: string, actor: Actor): ExecutionCon
   });
 }
 
-/** Ends with the request's response, as the token middleware's context does. */
-function requestContext(req: Request, companyId: string, actor: Actor): ExecutionContext {
+/** Ends with the request's response, as the token middleware's context does. Platform-internal. */
+export function requestContext(req: Request, companyId: string, actor: Actor): ExecutionContext {
   // Without the response the context could never expire.
   if (req.res === undefined) throw new Error("A request context needs the request's response");
   const context = contextFor(req, companyId, actor);

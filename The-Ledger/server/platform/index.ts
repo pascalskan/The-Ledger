@@ -95,7 +95,10 @@ export type {
   Capability,
   EmailCapability,
   EmailMessage,
+  PortalAccessTokenClaims,
+  PortalAuthCapability,
   SealedSecret,
+  VerifiedPortalAccount,
   VerifiedUser,
 } from "./registry/capabilities";
 

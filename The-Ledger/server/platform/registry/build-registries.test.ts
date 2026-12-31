@@ -667,6 +667,21 @@ describe("capability declarations", () => {
     expect(() => build([identity], "script")).not.toThrow();
   });
 
+  it("api: portal_auth without the portal's key stops start-up; a worker and a script need none", () => {
+    const portal: ModuleRegistration = { name: "portal", capabilities: ["portal_auth"] };
+    // the staff keys are no substitute
+    expectRegistryError(() => build([portal], "api", capabilityInputs), 'capability "portal_auth"');
+    expect(() => build([portal], "api", { portalTokenKey: new Uint8Array(32) })).not.toThrow();
+    expect(() => build([portal], "worker")).not.toThrow();
+    expect(() => build([portal], "script")).not.toThrow();
+  });
+
+  it("an API whose only password user is the portal starts the threads", async () => {
+    const portal: ModuleRegistration = { name: "portal", capabilities: ["portal_auth"] };
+    const broken = { portalTokenKey: new Uint8Array(32), passwordThreadOptions: { file: path.resolve("no-such-thread.cjs") } };
+    await expect(build([portal], "api", broken).startPasswords()).rejects.toThrow("No password thread");
+  });
+
   it("only an API with deps.auth starts password threads", async () => {
     const identity: ModuleRegistration = { name: "identity", capabilities: ["auth"] };
     // a thread file that cannot run: starting anything at all would reject
@@ -710,9 +725,12 @@ describe("capability declarations", () => {
 
 
   it.each(["api", "worker", "script"] as const)("%s: another module, or an unknown capability, stops start-up", (process) => {
-    for (const capability of ["auth", "email"] as const) {
+    for (const capability of ["auth", "email", "portal_auth"] as const) {
       expectRegistryError(() => build([alpha({ capabilities: [capability] })], process), `may not declare the capability "${capability}"`);
     }
+    // PA6a-01: each side's signer is its own
+    expectRegistryError(() => build([{ name: "portal", capabilities: ["auth"] }], process), 'may not declare the capability "auth"');
+    expectRegistryError(() => build([{ name: "identity", capabilities: ["portal_auth"] }], process), 'may not declare the capability "portal_auth"');
     expectRegistryError(
       () => build([{ name: "identity", capabilities: ["toString" as "auth"] }], process),
       "unknown capability",

@@ -45,7 +45,7 @@ beforeAll(async () => {
 const platformToken = () =>
   signPlatformToken({ sub: randomUUID(), company_id: company, role: "ceo", email: "ceo@example.test", sid: TEST_SESSION_IDS.ceo }, auth.platform);
 const portalToken = () =>
-  signPortalToken({ sub: randomUUID(), company_id: company, client_id: randomUUID(), role: "client" }, auth.portal);
+  signPortalToken({ sub: randomUUID(), company_id: company, client_id: randomUUID(), role: "client", sid: randomUUID() }, auth.portal);
 
 const SURFACES = [
   { mount: "/api/v1", token: platformToken },

@@ -44,7 +44,7 @@ beforeAll(async () => {
 const db: DbPool = { role: "ledger_app", withClient: async () => ({}) as never, end: async () => undefined };
 const token = () => signPlatformToken({ sub: user, company_id: company, role: "pm", email: "pm@example.test", sid: TEST_SESSION_IDS.pm }, auth.platform);
 const portalToken = () =>
-  signPortalToken({ sub: randomUUID(), company_id: company, client_id: randomUUID(), role: "client" }, auth.portal);
+  signPortalToken({ sub: randomUUID(), company_id: company, client_id: randomUUID(), role: "client", sid: randomUUID() }, auth.portal);
 
 const alpha: ModuleRegistration = {
   name: "alpha",

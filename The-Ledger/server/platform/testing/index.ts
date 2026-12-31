@@ -80,7 +80,10 @@ export {
   type Capability,
   type EmailCapability,
   type EmailMessage,
+  type PortalAccessTokenClaims,
+  type PortalAuthCapability,
   type SealedSecret,
+  type VerifiedPortalAccount,
   type VerifiedUser,
 } from "../registry/capabilities";
 export type {

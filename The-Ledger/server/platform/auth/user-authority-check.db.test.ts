@@ -317,7 +317,7 @@ describe("where there is no session", () => {
   it("a portal request is not checked, and has no sid to give", async () => {
     const { get, seen, keys, subject } = await api();
     const portal = await signPortalToken(
-      { sub: randomUUID(), company_id: subject.company_id, client_id: randomUUID(), role: "client" },
+      { sub: randomUUID(), company_id: subject.company_id, client_id: randomUUID(), role: "client", sid: randomUUID() },
       keys.portal,
     );
     expect((await get("/portal/v1/__probe/x", portal)).status).toBe(200);

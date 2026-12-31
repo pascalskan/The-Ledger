@@ -53,7 +53,7 @@ beforeAll(async () => {
 const platformToken = (role: "ceo" | "pm" | "worker" = "pm") =>
   signPlatformToken({ sub: user, company_id: company, role, email: "pm@example.test", sid: TEST_SESSION_IDS[role] }, auth.platform);
 const portalToken = () =>
-  signPortalToken({ sub: portalAccount, company_id: company, client_id: client, role: "client" }, auth.portal);
+  signPortalToken({ sub: portalAccount, company_id: company, client_id: client, role: "client", sid: randomUUID() }, auth.portal);
 
 function capture() {
   const lines: string[] = [];

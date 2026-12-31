@@ -69,6 +69,8 @@ const portalClaimsSchema = z
     company_id: uuid,
     client_id: uuid,
     role: z.literal("client"),
+    // The session's id (PA6a-02): a portal token without one is invalid.
+    sid: uuid,
   });
 
 export type PlatformTokenClaims = z.infer<typeof platformClaimsSchema>;
@@ -162,7 +164,7 @@ export async function signPlatformToken(
 /** Signs a portal access token. First called by Phase 6a (portal login). */
 export async function signPortalToken(claims: PortalTokenClaims, secret: JoseSigningKey): Promise<string> {
   const valid = portalClaimsSchema.parse(claims);
-  return new SignJWT({ company_id: valid.company_id, client_id: valid.client_id, role: valid.role })
+  return new SignJWT({ company_id: valid.company_id, client_id: valid.client_id, role: valid.role, sid: valid.sid })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(valid.sub)
     .setIssuer(TOKEN_ISSUER)
