@@ -26,7 +26,8 @@ export interface PortalSubject {
 /** Resolves when the request may proceed; rejects with the refusal. */
 export type CheckPortalAccount = (subject: PortalSubject, companyLifecycleVersion: number) => Promise<void>;
 
-const unauthenticated = () => new UnauthenticatedError(NOT_AUTHENTICATED, { invalidToken: true });
+const unauthenticated = (reason: string) =>
+  new UnauthenticatedError(NOT_AUTHENTICATED, { invalidToken: true, reason });
 
 export function createPortalAuthorityCheck(registries: Pick<Registries, "runner" | "platformPorts">): CheckPortalAccount {
   async function read({ companyId, accountId, sessionId, requestId }: PortalSubject): Promise<PortalAuthority | null> {
@@ -54,14 +55,16 @@ export function createPortalAuthorityCheck(registries: Pick<Registries, "runner"
   return async (subject, companyLifecycleVersion) => {
     const authority = await read(subject);
     // 2: no such account, another client than the token's, or a session that is unknown or not live.
-    if (authority === null || authority.clientId !== subject.clientId) throw unauthenticated();
+    if (authority === null) throw unauthenticated("portal_account_unknown");
+    if (authority.clientId !== subject.clientId) throw unauthenticated("portal_client_mismatch");
     const { session } = authority;
-    if (!session || session.live !== true) throw unauthenticated();
+    if (!session) throw unauthenticated("session_missing");
+    if (session.live !== true) throw unauthenticated("session_not_live");
     // 3: versions that cannot be compared.
     if (!Number.isInteger(session.tenantLifecycleVersion) || !Number.isInteger(companyLifecycleVersion)) {
       throw new PortalAuthorityCheckError({ cause: new Error("A lifecycle version is not an integer") });
     }
     // 4: a session older than the company's last suspension. A higher one passes: the cache may be behind.
-    if (session.tenantLifecycleVersion < companyLifecycleVersion) throw unauthenticated();
+    if (session.tenantLifecycleVersion < companyLifecycleVersion) throw unauthenticated("older_than_suspension");
   };
 }

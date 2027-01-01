@@ -1,5 +1,6 @@
 import { errors, jwtVerify, SignJWT } from "jose";
 import { z } from "zod";
+import { TokenCheckError } from "../errors/platform-errors";
 
 // PS-09, Phase 0 spec §4.3: JWT utilities. No I/O, no transaction, nothing logged. Tokens
 // are never logged.
@@ -33,9 +34,12 @@ export class TokenExpiredError extends Error {
   }
 }
 
-/** Every other failure: signature, algorithm, issuer, audience, claim shape, malformed token. It never says which. */
+/**
+ * Every other fault of a token: signature, algorithm, issuer, audience, claim shape, malformed token.
+ * The caller is never told which; `reason` is for the log: a jose error code, or a check of ours.
+ */
 export class TokenInvalidError extends Error {
-  constructor() {
+  constructor(readonly reason: string) {
     super("The token is not valid");
     this.name = "TokenInvalidError";
   }
@@ -86,12 +90,12 @@ const registered = z.object({
 
 function checkTiming(payload: Record<string, unknown>): void {
   const parsed = timing.safeParse(payload);
-  if (!parsed.success) throw new TokenInvalidError();
+  if (!parsed.success) throw new TokenInvalidError("timing");
   const { iat, exp } = parsed.data;
   const lifetime = exp - iat;
-  if (lifetime <= 0 || lifetime > TOKEN_LIFETIME_SECONDS) throw new TokenInvalidError();
+  if (lifetime <= 0 || lifetime > TOKEN_LIFETIME_SECONDS) throw new TokenInvalidError("timing");
   // A token issued in the future is refused (R2-14), but for a clock that stepped back a little (D-55).
-  if (iat > Math.floor(Date.now() / 1000) + IAT_TOLERANCE_SECONDS) throw new TokenInvalidError();
+  if (iat > Math.floor(Date.now() / 1000) + IAT_TOLERANCE_SECONDS) throw new TokenInvalidError("issued_ahead");
 }
 
 async function verifyToken<T>(
@@ -115,23 +119,30 @@ async function verifyToken<T>(
   } catch (error) {
     // Only a token whose `exp` has passed is "expired", which the frontend answers by refreshing.
     if (error instanceof errors.JWTExpired) throw new TokenExpiredError();
-    throw new TokenInvalidError();
+    // Two faults are ours, and no token can cause either: an error that is not jose's own (a key or
+    // the crypto library), and a signature check that threw, which jose reports as a failed one
+    // with the error as its cause. A signature that is merely wrong carries no cause.
+    if (!(error instanceof errors.JOSEError)) throw new TokenCheckError(error);
+    if (error instanceof errors.JWSSignatureVerificationFailed && error.cause !== undefined) {
+      throw new TokenCheckError(error.cause);
+    }
+    throw new TokenInvalidError(error.code);
   }
   checkTiming(payload);
-  if (!registered.safeParse(payload).success) throw new TokenInvalidError();
+  if (!registered.safeParse(payload).success) throw new TokenInvalidError("registered_claims");
   // Only the typed claims leave this function; nothing downstream reads the raw payload.
   const { iss: _iss, aud: _aud, iat: _iat, exp: _exp, ...claims } = payload;
   const parsed = schema.safeParse(claims);
-  if (!parsed.success) throw new TokenInvalidError();
+  if (!parsed.success) throw new TokenInvalidError("claims");
   return parsed.data;
 }
 
-/** Verifies a platform access token (ES256). Throws TokenExpiredError or TokenInvalidError. */
+/** Verifies a platform access token (ES256). Throws TokenExpiredError, TokenInvalidError or TokenCheckError. */
 export function verifyPlatformToken(token: string, keys: Pick<PlatformKeys, "publicKey">): Promise<PlatformTokenClaims> {
   return verifyToken(token, keys.publicKey, { algorithm: "ES256", audience: PLATFORM_AUDIENCE }, platformClaimsSchema);
 }
 
-/** Verifies a portal access token (HS256). Throws TokenExpiredError or TokenInvalidError. */
+/** Verifies a portal access token (HS256). Throws TokenExpiredError, TokenInvalidError or TokenCheckError. */
 export function verifyPortalToken(token: string, secret: JoseKey): Promise<PortalTokenClaims> {
   return verifyToken(token, secret, { algorithm: "HS256", audience: PORTAL_AUDIENCE }, portalClaimsSchema);
 }

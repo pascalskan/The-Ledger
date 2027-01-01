@@ -106,6 +106,7 @@ export function buildLoggerOptions(service: Service, level: LogLevel = "info"): 
       if (context?.companyId !== undefined) fields.companyId = context.companyId;
       if (context?.userId !== undefined) fields.userId = context.userId;
       if (context?.runId !== undefined) fields.runId = context.runId;
+      if (context?.authRefusal !== undefined) fields.authRefusal = context.authRefusal;
       return fields;
     },
     hooks: {

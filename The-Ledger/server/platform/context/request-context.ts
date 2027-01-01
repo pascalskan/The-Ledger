@@ -8,6 +8,8 @@ export interface LogContext {
   companyId?: string;
   userId?: string;
   runId?: string;
+  /** A fixed code: why the token middleware refused the request. */
+  authRefusal?: string;
 }
 
 const storage = new AsyncLocalStorage<LogContext>();

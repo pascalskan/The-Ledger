@@ -191,6 +191,20 @@ export class PoolBusyError extends ServiceBusyError {
   }
 }
 
+/**
+ * A token could not be checked: a fault of ours, not a bad token. Still refused, as SERVICE_BUSY.
+ * It holds the fault's class name alone: nothing of the fault or the token.
+ */
+export class TokenCheckError extends ServiceBusyError {
+  readonly fault: string;
+  constructor(cause: unknown) {
+    super();
+    const name = (cause as { name?: unknown } | null | undefined)?.name;
+    this.fault = typeof name === "string" && /^[A-Za-z]{1,40}$/.test(name) ? name : "unknown";
+    this.name = "TokenCheckError";
+  }
+}
+
 /** 429 RATE_LIMITED with `Retry-After`: a portal account over its request limit (PA6a-09). */
 export class RateLimitedError extends AppError {
   readonly retryAfterSeconds: number;
