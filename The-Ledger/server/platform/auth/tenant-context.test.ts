@@ -314,24 +314,74 @@ describe("createApiApp in full mode (G0-35)", () => {
     expect(checks).toBe(60);
   });
 
-  it("(PA6a-09) a refused account check uses up nothing of the allowance", async () => {
-    let ended = true;
+  /** The portal token middleware alone, with a limit whose clock stands still. */
+  function limited(check: Parameters<typeof createPortalAuth>[2]) {
     const logger = createLogger({ service: "api", level: "fatal", destination: { write: () => undefined } });
     const app = express();
-    const check = async () => {
-      if (ended) throw new UnauthenticatedError("ended", { invalidToken: true });
-    };
     app.use(
       "/portal/v1",
       createPortalAuth(auth, anyTenant, check, createPortalRequestLimit(() => 0)),
       (_req: express.Request, res: express.Response) => void res.json({}),
       createErrorHandler(logger),
     );
-    const token = await portalToken();
-    const get = () => request(app).get("/portal/v1/x").set("Authorization", bearer(token));
-    for (let n = 0; n < 70; n += 1) expect((await get()).status).toBe(401);
-    ended = false;
-    expect((await get()).status).toBe(200);
+    return app;
+  }
+  const sessionToken = (sid: string = randomUUID(), sub: string = portalAccount) =>
+    signPortalToken({ sub, company_id: company, client_id: client, role: "client", sid }, auth.portal);
+  /** The statuses of `count` requests of one token, one after another. */
+  async function inARow(app: express.Express, token: string, count: number): Promise<number[]> {
+    const seen: number[] = [];
+    for (let n = 0; n < count; n += 1) seen.push((await request(app).get("/portal/v1/x").set("Authorization", bearer(token))).status);
+    return seen;
+  }
+  const times = (count: number, status: number) => Array<number>(count).fill(status);
+
+  it("(PA6a-09) requests of one session sent together open at most 60 checks", async () => {
+    let checks = 0;
+    let refused = 0;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    // Every check stays open until each of the 200 requests is either in one or answered.
+    const releaseWhenAllArrived = () => void (checks + refused === 200 && release());
+    const server = limited(async () => {
+      checks += 1;
+      releaseWhenAllArrived();
+      await held;
+    }).listen(0);
+    try {
+      const token = await sessionToken();
+      const statuses = await Promise.all(
+        Array.from({ length: 200 }, async () => {
+          const res = await request(server).get("/portal/v1/x").set("Authorization", bearer(token));
+          if (res.status === 429) {
+            refused += 1;
+            releaseWhenAllArrived();
+          }
+          return res.status;
+        }),
+      );
+      expect(checks).toBe(60);
+      expect(statuses.sort()).toEqual([...times(60, 200), ...times(140, 429)]);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("(PA6a-09) an ended session opens at most 60 checks a minute and uses up nothing of its account's allowance", async () => {
+    const endedSid = randomUUID();
+    let checks = 0;
+    const app = limited(async (account) => {
+      checks += 1;
+      if (account.sessionId === endedSid) throw new UnauthenticatedError("ended", { invalidToken: true });
+    });
+    const ended = await sessionToken(endedSid);
+    expect(await inARow(app, ended, 100)).toEqual([...times(60, 401), ...times(40, 429)]);
+    expect(checks).toBe(60);
+    const res = await request(app).get("/portal/v1/x").set("Authorization", bearer(ended));
+    expect(res.headers["retry-after"]).toBe("60");
+    // Another session of the same account has the account's whole allowance.
+    expect(await inARow(app, await sessionToken(), 61)).toEqual([...times(60, 200), 429]);
+    expect(await inARow(app, await sessionToken(randomUUID(), randomUUID()), 1)).toEqual([200]);
   });
 
   it("(PA6a-03) a full pool under the portal's check is 503 SERVICE_BUSY, not 500", async () => {

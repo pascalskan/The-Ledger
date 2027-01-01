@@ -1,8 +1,9 @@
 import { RateLimitedError } from "../errors/platform-errors";
 
-// PA6a-09: a request limit for each portal account, held in the process. A window of a minute starts
-// with an account's first request in it. An account that stops calling is dropped by the next sweep,
-// which any account's call starts once a window has passed, so the map holds only the recently active.
+// PA6a-09: the portal's request limit, held in the process. It counts by key: a portal session and a
+// portal account each have their own (the portal token middleware makes them). A window of a minute
+// starts with a key's first request in it. A key that stops calling is dropped by the next sweep,
+// which any call starts once a window has passed, so the map holds only the recently active.
 
 export const PORTAL_REQUESTS_PER_WINDOW = 60;
 export const PORTAL_REQUEST_WINDOW_MS = 60_000;
@@ -45,7 +46,7 @@ export function createPortalRequestLimit(now: () => number = () => performance.n
         windows.set(key, { startedAt: at, count: 1 });
         return;
       }
-      // Requests made together all pass the question above: the count itself holds the limit.
+      // A caller may have asked refuseIfSpent and then waited: the count itself holds the limit.
       refuseIfSpent(key);
       window.count += 1;
     },
