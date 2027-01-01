@@ -352,14 +352,10 @@ describe('G6a-28: uploads', () => {
       expectCode(await ask(ceo, bad), 400, 'VALIDATION_ERROR', JSON.stringify(bad));
     }
     for (const siteId of [w.other.c.sites[0].siteId, randomUUID()]) expectCode(await ask(ceo, { ...good, siteId }), 404, 'NOT_FOUND', siteId);
-    // A job that is not on the site: refused, and another company's answers as one that is not there at all.
-    const answers = [];
-    for (const jobId of [w.y.c.jobs.scheduled.jobId, w.other.c.jobs.scheduled.jobId, randomUUID()]) {
-      const res = await ask(ceo, { ...good, jobId });
-      expect([404, 422]).toContain(res.status);
-      answers.push([res.status, res.body.error.code]);
-    }
-    expect(answers[1]).toEqual(answers[2]);
+    // A job that cannot be named with this site. The plan gives no code for a job (G6a-28 names sites only); these are
+    // the code's: one of the company's on another site is not shareable, another company's is as one that is not there.
+    expectCode(await ask(ceo, { ...good, jobId: w.y.c.jobs.scheduled.jobId }), 422, 'NOT_SHAREABLE', "another client's job");
+    for (const jobId of [w.other.c.jobs.scheduled.jobId, randomUUID()]) expectCode(await ask(ceo, { ...good, jobId }), 404, 'NOT_FOUND', jobId);
     expectCode(await ask(worker, good), 403, 'FORBIDDEN');
     expect([403, 404]).toContain((await ask(nobody, good)).status);
     expect(await nothing()).toEqual(before);
@@ -429,5 +425,14 @@ describe('G6a-28: uploads', () => {
     expect((await complete(ceo, done)).status).toBe(200);
     const uploaded = (await h.ownerQuery<{ storage_key: string }>('SELECT storage_key FROM portal.uploads WHERE upload_id = $1', [done])).rows[0]!.storage_key;
     expect(await insert({ site_id: job.siteId, job_id: job.jobId, kind: 'report_photo', report_submission_id: approved.submissionId, source_file_id: approved.photos[0]!.fileId, storage_key: uploaded, content_type: 'image/jpeg', size_bytes: 10 })).toMatchObject({ ok: false, code: '23514' });
+    // And the other way: no upload is completed with a key a report's file or a share holds.
+    const shared = (await h.ownerQuery<{ storage_key: string }>(
+      'SELECT storage_key FROM portal.document_shares WHERE share_id = $1', [w.x.shares.photo])).rows[0]!.storage_key;
+    for (const taken of [approved.photos[0]!.key, shared]) {
+      const got = await asRole(h, 'ledger_app', 'UPDATE portal.uploads SET storage_key = $2, size_bytes = 10 WHERE upload_id = $1', [open, taken]);
+      expect(got, taken).toMatchObject({ ok: false, code: '23514' });
+    }
+    // The same statement with a key of its own is taken: the refusals are the key's.
+    expect(await asRole(h, 'ledger_app', 'UPDATE portal.uploads SET storage_key = $2, size_bytes = 10 WHERE upload_id = $1', [open, `${company()}/files/${randomUUID()}`])).toMatchObject({ ok: true });
   });
 });
