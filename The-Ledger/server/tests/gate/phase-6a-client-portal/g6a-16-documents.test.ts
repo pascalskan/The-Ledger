@@ -424,6 +424,10 @@ describe('G6a-28: uploads', () => {
     const approved = await report({ photos: [jpeg()] });
     expect(await insert({ site_id: job.siteId, job_id: job.jobId, kind: 'report_photo', report_submission_id: approved.submissionId, source_file_id: approved.photos[0]!.fileId, storage_key: approved.photos[0]!.key, content_type: 'image/jpeg', size_bytes: 10 })).toMatchObject({ ok: false, constraint: 'document_shares_copy_only' });
     expect(await insert({ site_id: job.siteId, job_id: job.jobId, kind: 'report_summary', report_submission_id: pending.submissionId, correction_no: 0, work_summary: 'Text' })).toMatchObject({ ok: false, constraint: 'document_shares_approved_report' });
-    expect(await uploads()).not.toEqual([]);
+    // One kept file has one owner: a share that is not of a file never names an upload's copy.
+    const done = await sent(ceo, PDF, 'application/pdf');
+    expect((await complete(ceo, done)).status).toBe(200);
+    const uploaded = (await h.ownerQuery<{ storage_key: string }>('SELECT storage_key FROM portal.uploads WHERE upload_id = $1', [done])).rows[0]!.storage_key;
+    expect(await insert({ site_id: job.siteId, job_id: job.jobId, kind: 'report_photo', report_submission_id: approved.submissionId, source_file_id: approved.photos[0]!.fileId, storage_key: uploaded, content_type: 'image/jpeg', size_bytes: 10 })).toMatchObject({ ok: false, code: '23514' });
   });
 });

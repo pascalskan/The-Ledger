@@ -398,7 +398,6 @@ describe('G6a-22: two at once, one wins', () => {
     expect(await entries(request.requestId)).toEqual([]);
   });
 
-  it.todo('a correction against a share (the share routes are M4a\'s)');
 });
 
 describe('G6a-26: linking a job', () => {

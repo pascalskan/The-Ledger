@@ -28,7 +28,7 @@ const TABLES: Readonly<Record<string, { columns: string; update: string }>> = {
   job_summaries: { columns: 'company_id:u job_id:u summary:s written_by:u updated_at:t', update: 'summary written_by updated_at' },
   staff_client_names: { columns: 'company_id:u user_id:u first_name:s role_label:s set_by:u updated_at:t', update: 'first_name role_label set_by updated_at' },
   // The size is that of the kept copy, known when it is named: the plan names only the key.
-  uploads: { columns: 'company_id:u upload_id:u site_id:u job_id:u? content_type:s size_bytes:i storage_key:s? uploaded_by:u created_at:t', update: 'storage_key size_bytes' },
+  uploads: { columns: 'company_id:u upload_id:u site_id:u job_id:u? content_type:s size_bytes:i declared_size_bytes:i storage_key:s? uploaded_by:u created_at:t', update: 'storage_key size_bytes' },
   document_shares: {
     columns: 'company_id:u share_id:u client_id:u site_id:u job_id:u? kind:s category:s title:s report_submission_id:u? source_file_id:u? upload_id:u? correction_no:i? work_summary:s? storage_key:s? content_type:s? size_bytes:i? status:s shared_by:u shared_at:t revoked_by:u? revoked_at:t?',
     update: 'status revoked_by revoked_at title work_summary',
@@ -179,10 +179,10 @@ describe('G6a-24: what the database itself holds to (§3.5)', () => {
     const uploadId = randomUUID();
     const company = w.f.users.companyId;
     const key = () => `${company}/files/${randomUUID()}`;
-    await h.ownerQuery(`INSERT INTO portal.uploads (company_id, upload_id, site_id, content_type, size_bytes, uploaded_by) VALUES ($1, $2, $3, 'application/pdf', 10, $4)`,
+    await h.ownerQuery(`INSERT INTO portal.uploads (company_id, upload_id, site_id, content_type, size_bytes, declared_size_bytes, uploaded_by) VALUES ($1, $2, $3, 'application/pdf', 10, 10, $4)`,
       [company, uploadId, w.x.c.sites[0].siteId, w.f.users.ceo.userId]);
     await h.ownerQuery('UPDATE portal.uploads SET storage_key = $2 WHERE upload_id = $1', [uploadId, key()]);
-    for (const [set, values] of [['storage_key = $2', [key()]], ['size_bytes = $2', [11]], ['site_id = $2', [w.x.c.sites[1].siteId]]] as const) {
+    for (const [set, values] of [['storage_key = $2', [key()]], ['size_bytes = $2', [11]], ['declared_size_bytes = $2', [11]], ['site_id = $2', [w.x.c.sites[1].siteId]]] as const) {
       expect((await asOwner(h, `UPDATE portal.uploads SET ${set} WHERE upload_id = $1`, [uploadId, ...values])).ok, set).toBe(false);
     }
   });
