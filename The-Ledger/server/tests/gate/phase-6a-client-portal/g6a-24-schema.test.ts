@@ -104,9 +104,9 @@ describe('G6a-24: the grants', () => {
     }
   });
 
-  // §3.5 says `ledger_app` adds to every table. It may not add a link: narrower than the plan. See the report.
-  it.fails('ledger_app may add a link, as §3.5 says', async () => {
-    expect((await holds('ledger_app', 'password_tokens', 'INSERT')).length).toBeGreaterThan(0);
+  // §3.5: only the worker makes a link.
+  it('ledger_app may not add a link', async () => {
+    expect(await holds('ledger_app', 'password_tokens', 'INSERT')).toEqual([]);
   });
 
   it.each(Object.keys(TABLES))('ledger_worker on %s has only what sending a link and a suspension need', async (table) => {

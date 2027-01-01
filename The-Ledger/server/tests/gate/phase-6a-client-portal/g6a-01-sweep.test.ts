@@ -227,8 +227,6 @@ const ROWS: Readonly<Record<string, Row>> = {
 /** The routes with no token. Each has its own rows in g6a-08 and g6a-10; here: the answer, and no unknown field. */
 interface PublicRow {
   readonly status: number;
-  /** False: the route reads no body, and takes whatever is sent (§6 says otherwise). */
-  readonly unknownBody: boolean;
   readonly answer: z.ZodTypeAny;
   /** A request that works, made for each call. */
   readonly works: () => Promise<{ body?: Record<string, unknown>; cookie?: string }>;
@@ -239,15 +237,14 @@ const token = data(z.strictObject({ accessToken: text }));
 const account = async () => activate(gate, await newClient(h, w.f.users.companyId, w.f.users.ceo));
 const PUBLIC_ROWS: Readonly<Record<string, PublicRow>> = {
   'POST /auth/login': {
-    unknownBody: true, status: 200, answer: token, works: async () => ({ body: { email: (await account()).email, password: PASSWORD } }) },
+    status: 200, answer: token, works: async () => ({ body: { email: (await account()).email, password: PASSWORD } }) },
   'POST /auth/refresh': {
-    unknownBody: false, status: 200, answer: token, works: async () => ({ cookie: (await signInPortal(gate, await account())).cookie }) },
+    status: 200, answer: token, works: async () => ({ cookie: (await signInPortal(gate, await account())).cookie }) },
   'POST /auth/refresh/logout': {
-    unknownBody: false, status: 204, answer: empty, works: async () => ({ cookie: (await signInPortal(gate, await account())).cookie }) },
+    status: 204, answer: empty, works: async () => ({ cookie: (await signInPortal(gate, await account())).cookie }) },
   'POST /auth/password-reset': {
-    unknownBody: true, status: 202, answer: z.any(), works: async () => ({ body: { email: freshAddress() } }) },
+    status: 202, answer: z.any(), works: async () => ({ body: { email: freshAddress() } }) },
   'POST /auth/password': {
-    unknownBody: true,
     status: 204, answer: empty,
     works: async () => {
       const made = await account();
@@ -432,12 +429,11 @@ describe.each(Object.entries(PUBLIC_ROWS))('%s, with no token', (key, row) => {
     if (key === 'POST /auth/password-reset') expect(res.text).not.toContain('@');
     if (row.status === 200) expect(cookieOf(res).header).toContain('HttpOnly');
   });
-  const takesBody = row.unknownBody === true ? it : it.fails;
-  takesBody('a body field it does not take is 400', async () => {
+  it('a body field it does not take is 400', async () => {
     expectCode(await call({ body: { companyId: w.x.c.companyId } }), 400, 'VALIDATION_ERROR');
   });
-  // §6 says every schema refuses unknown fields. No route with no token looks at its query: see the report.
-  it.fails('a query field it does not take is 400', async () => {
+  // §6: every schema refuses unknown fields.
+  it('a query field it does not take is 400', async () => {
     expectCode(await call({ query: `?companyId=${w.x.c.companyId}` }), 400, 'VALIDATION_ERROR');
   });
 });

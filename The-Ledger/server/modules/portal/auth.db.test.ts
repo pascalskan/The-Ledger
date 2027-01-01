@@ -583,6 +583,23 @@ describe("refresh and sign-out", () => {
     expect(row!.n).toBe(1);
   });
 
+  it("a refused query or body costs the session nothing, and an empty body is no body", async () => {
+    const own = await account();
+    const { cookie } = await signedIn(own);
+    for (const res of [
+      await post("/refresh?x=1", undefined, cookie),
+      await post("/refresh", { x: 1 }, cookie),
+      await post("/refresh/logout?x=1", undefined, cookie),
+      await post("/refresh/logout", { x: 1 }, cookie),
+    ]) {
+      expect([...code(res), cookieLine(res)]).toEqual([400, "VALIDATION_ERROR", undefined]);
+    }
+    expect(await liveSessions(own)).toBe(1);
+    const rotated = await post("/refresh", {}, cookie);
+    expect(rotated.status).toBe(200);
+    expect((await post("/refresh/logout", {}, cookieOf(rotated))).status).toBe(204);
+  });
+
   it("clears the cookie of a request with none", async () => {
     const res = await post("/refresh");
     expect([res.status, cookieLine(res)]).toEqual([401, CLEARED]);

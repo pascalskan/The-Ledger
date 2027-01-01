@@ -1,4 +1,4 @@
-import type { Request, Response } from "express";
+import { Router, type Request, type RequestHandler, type Response } from "express";
 import {
   clearPortalRefreshCookie,
   readPortalRefreshCookie,
@@ -12,9 +12,11 @@ import { RefusedError } from "../application/refusals";
 import { refreshSession, signOut, type SessionAnswer } from "../application/sessions";
 import { signIn } from "../application/sign-in";
 import { handle } from "./errors";
+import { noBody, noQuery } from "./guards";
 
 // The routes a client uses with no access token (§6.1). `req.body` is passed straight on and kept by
-// no handler.
+// no handler. A query, or a body a route does not take, is refused before the handler's work; where a
+// body is taken, its schema refuses the unknown fields.
 
 /** The refresh token goes into the cookie and never into the body. */
 function sendSession(res: Response, { accessToken, refresh }: SessionAnswer): void {
@@ -27,6 +29,7 @@ export function portalPublicRoutes(dependenciesFor: (deps: ModuleDeps) => AuthDe
     path: string,
     origin: "required" | "same_if_sent",
     work: (deps: AuthDependencies, req: Request, res: Response) => Promise<void>,
+    ...guards: RequestHandler[]
   ): PublicRoute => ({
     surface: "portal",
     method: "POST",
@@ -34,7 +37,7 @@ export function portalPublicRoutes(dependenciesFor: (deps: ModuleDeps) => AuthDe
     origin,
     handler: (given) => {
       const deps = dependenciesFor(given);
-      return handle((req, res) => work(deps, req, res));
+      return Router().use(noQuery, ...guards, handle((req, res) => work(deps, req, res)));
     },
   });
 
@@ -51,12 +54,12 @@ export function portalPublicRoutes(dependenciesFor: (deps: ModuleDeps) => AuthDe
         if (error instanceof RefusedError && error.code !== "REFRESH_SUPERSEDED") clearPortalRefreshCookie(res);
         throw error;
       }
-    }),
+    }, noBody),
     post("/auth/refresh/logout", "required", async (deps, req, res) => {
       await signOut(deps, req, readPortalRefreshCookie(req));
       clearPortalRefreshCookie(res);
       res.status(204).end();
-    }),
+    }, noBody),
     post("/auth/password-reset", "same_if_sent", async (deps, req, res) => {
       await requestPasswordReset(deps, req, req.body);
       res.status(202).end();
