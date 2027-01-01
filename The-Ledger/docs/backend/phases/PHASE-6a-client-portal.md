@@ -148,7 +148,7 @@ Indexes: one for each list's keyset, by company and by client, every one ending 
 
 | Role | Grants in `portal` |
 |---|---|
-| `ledger_app` | `SELECT` all; `INSERT` all; column `UPDATE` only of the columns named mutable above (status, stamps, counters, hashes, erasable text) |
+| `ledger_app` | `SELECT` all; `INSERT` all but `password_tokens` (only the worker makes a link); column `UPDATE` only of the columns named mutable above (status, stamps, counters, hashes, erasable text) |
 | `ledger_worker` | `SELECT` `accounts`, `password_tokens`, `sessions`; `INSERT`/`UPDATE` `password_tokens`; `UPDATE` `sessions.revoked_*` (suspension). Nothing else |
 
 `portal` gives neither role any right in another schema. The new columns of §4.1 come with their own modules' grants.
@@ -212,7 +212,7 @@ The check refuses with what staff's ended session answers (`user-authority-check
 
 ### 4.4 What a client may see
 
-**Scope.** Always the `client_id` of the token, never one sent in a request. A site is **in scope** if it is the client's and, where `all_sites` is false, in the account's list, **whatever its status**. A site is **listed** if it is in scope and `active` or `inactive`. A job is **visible** if its site is in scope and it is `scheduled`, `active`, `pending_closure` or `closed`. A share or request is in scope if it names no site or a site in scope; one tied to a job no longer visible stays, with `job: null`. An archived site itself answers `404`; what belongs to it stays readable. Anything else answers `404 NOT_FOUND`, **byte for byte as an id that does not exist**, another company's included. All of this is worked out on every read, in SQL, before paging.
+**Scope.** Always the `client_id` of the token, never one sent in a request. A site is **in scope** if it is the client's and, where `all_sites` is false, in the account's list, **whatever its status**. A site is **listed** if it is in scope and `active` or `inactive`. A job is **visible** if its site is in scope and it is `scheduled`, `active`, `pending_closure` or `closed`. A share or request is in scope if it names no site or a site in scope; one tied to a job no longer visible stays, with `job: null`. An archived site itself answers `404`; what belongs to it stays readable, also by naming that site in a list's filter. Anything else answers `404 NOT_FOUND`, **byte for byte as an id that does not exist**, another company's included. All of this is worked out on every read, in SQL, before paging.
 
 **The field table.** Every portal answer is built by naming these fields; nothing is made by removing fields from a record. A field not marked "shown" never leaves.
 
