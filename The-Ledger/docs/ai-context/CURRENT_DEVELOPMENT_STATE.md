@@ -1,6 +1,6 @@
 # THE LEDGER — CURRENT DEVELOPMENT STATE
 
-Last updated: December 31, 2026
+Last updated: January 1, 2027
 
 The one home for "where are we today?". Keep it under 60 lines: replace what is out of date, and move
 finished detail to the phase's handoff. Earlier states are in `history/DEVELOPMENT_HISTORY.md`.
@@ -17,9 +17,10 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 | 4a Inventory & Asset | Built, gated on the laptop and on Replit (D-43 to D-46) | `docs/handoffs/backend-phase-4a-handoff-2026-12-30.md` |
 | 5 Financial Normalization | Built, gated on the laptop and on Replit (D-47 to D-51) | `docs/handoffs/backend-phase-5-handoff-2026-12-30.md` |
 | 6 Accounting | Parts 6.1 to 6.3 built, gated on the laptop and on Replit (D-52, D-53). Only a simulated accounting system, on test databases. Comparison, exceptions and controls (6.4) wait for the first real one | `docs/handoffs/backend-phase-6-handoff-2026-12-31.md` |
-| 6a to 9, Track F | 6a (client portal): approved (D-59) and being built, without message threads or anything that sends e-mail (D-60). Plan: `docs/backend/phases/PHASE-6a-client-portal.md`. 6b waits for invoices (D-58). The rest not started. Track F may start since the Phase 5 gate | `docs/backend/BACKEND_IMPLEMENTATION_ROADMAP.md` |
+| 6a Client Portal | Built, gated on the laptop and on Replit (D-59). No message threads, no screens; clients cannot sign in until e-mail is set up (D-60). Photos and uploads wait for a file store (Phase 9) | `docs/handoffs/backend-phase-6a-handoff-2027-01-01.md` |
+| 6b to 9, Track F | 6b waits for invoices (D-58). Next by the roadmap: Phase 7 (notifications and automation), its plan first. The rest not started. Track F may start since the Phase 5 gate | `docs/backend/BACKEND_IMPLEMENTATION_ROADMAP.md` |
 
-- Tests now: unit 2997, database 2782, gate 5720 (laptop, December 31, 2026, with D-55 and D-57). Last run on Replit: the end of Phase 6 (2925, 2782, 5718). Playwright: 979 in frontend-only mode (laptop, December 29, 2026).
+- Tests now, on the laptop and on Replit (January 1, 2027): unit 3,169, database 3,042, gate 6,071. Playwright: 979 in frontend-only mode (laptop, December 29, 2026).
 - Job-by-job record: `docs/backend/BACKEND_MERGE_LOG.md`; closed phases in `docs/backend/merge-log/`.
 
 ## Frontend — on `main`
@@ -35,5 +36,5 @@ finished detail to the phase's handoff. Earlier states are in `history/DEVELOPME
 3. How to close the audit-trigger gap (Phase 0 OQ-20). Needed before the first production data.
 4. The roles and permissions redesign. Until it is done, do not enforce the prototype's permission keys (decision D-02).
 5. The commercial documents domain (D-07), before Phase 6b (margins), the portal's money pages and any invoice-document, quote, variation, credit note or payment work.
-6. Optional: the decisions of the Project Manager that the owner has not been asked about one by one (§8.1 of the Phase 4, 4a, 5 and 6 handoffs; six of Phase 4 are accepted).
+6. Optional: the decisions of the Project Manager that the owner has not been asked about one by one (§8.1 of the Phase 4, 4a, 5, 6 and 6a handoffs; six of Phase 4 are accepted).
 7. Say so if the first company uses another accounting system than Xero (D-54). The rest of Phase 6 and the real connection wait for it (D-52).

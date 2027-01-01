@@ -20,8 +20,13 @@ Only the PM edits this file.
 
 | Job | Phase | Agent | Branch | Status | Merge SHA |
 |---|---|---|---|---|---|
+| phase-6a last corrections (strict public routes, session limit, clock, refusal codes) | 6a Client Portal | backend-module-engineer; backend-platform-engineer | agent/backend-module-engineer/phase-6a-public-strict; agent/backend-platform-engineer/phase-6a-session-limit and two more | Merged, reviews complete | 92f244f5 |
+| phase-6a gate (T0, G1) | 6a Client Portal | backend-test-engineer | agent/backend-test-engineer/phase-6a-prep; agent/backend-test-engineer/phase-6a-gate | Merged | 67de1aab |
+| phase-6a sharing and uploads (M4a, M4b) | 6a Client Portal | backend-module-engineer (second instance) | agent/backend-module-engineer-2/phase-6a-shares | Merged, reviews complete | bbaa0980 |
+| phase-6a accounts, sign-in, reads, requests (I1, M1a, M1b, M2, M3) | 6a Client Portal | backend-module-engineer (two instances) | agent/backend-module-engineer/phase-6a-portal and the requests branch | Merged, reviews complete | 692a1f23 |
+| phase-6a reads and platform (O1, O1b, R1, P1, P4) | 6a Client Portal | backend-module-engineer; backend-platform-engineer | agent/backend-module-engineer-2/phase-6a-reads; agent/backend-platform-engineer/phase-6a-platform and others | Merged, reviews complete | 105f8fbc |
 | email-and-clock (D-55, D-57) | 0 Infrastructure, 2 Identity | backend-platform-engineer | agent/backend-platform-engineer/email-and-clock | Merged — reviews complete | a02da507 |
-| phase-6a-spec | 6a Client Portal | backend-architect | agent/backend-architect/phase-6a-spec | Merged as a draft; seven questions for the owner in its §12 | 7b629925 |
+| phase-6a-spec | 6a Client Portal | backend-architect | agent/backend-architect/phase-6a-spec | Merged; approved by the owner December 31, 2026 (v1.0, D-59) | 7b629925 |
 | phase-6 gate jobs G2 and G3 | 6 Accounting Integration | backend-test-engineer | agent/backend-test-engineer/phase-6-gate-prep | Merged | c5e911a9 |
 | phase-6-accounting-send and -commands (M4a, M4b) | 6 Accounting Integration | backend-module-engineer (two instances) | agent/backend-module-engineer/phase-6-accounting-send; agent/backend-module-engineer/phase-6-accounting-commands | Merged, reviews complete | 9cc64566 |
 | phase-6-accounting-sweep (M3b) | 6 Accounting Integration | backend-module-engineer | agent/backend-module-engineer/phase-6-accounting-sweep | Merged, reviews complete | 2258e418 |
@@ -172,35 +177,6 @@ Follow-ups: <anything deferred, with owner>
 ---
 
 ## ENTRIES
-
-### phase-6a-spec — backend-architect — Merged as a draft, December 31, 2026
-
-Version 0.3.1. Documents only; not approved; no code. Owner questions: its §12.
-
-| Round | Focus (independent Sonnet reviewers) | Findings | Result |
-|---|---|---|---|
-| A | Rights, leaks, sign-in | None blocking, 9 should fix: a dismissed contact could get back in; a share could publish text nobody had previewed; a photo's thumbnail | Corrected in 0.2 |
-| B | Races, limits, SQL | 3 blocking: an outage would have used up the day's e-mails; the codes' reserve was not guaranteed; lists could not be paged in SQL | Corrected in 0.2 |
-| Recheck of 0.2 | A and B | 3 blocking, all in the rules for late links; a session could survive a client's switch-off | Late links redesigned: one waiting row and a periodic task, the outbox unchanged; a switch-off counter |
-| C | Use, dead ends, fit | None blocking, 8 should fix: a manager who has left still got the requests; no word that nobody is told; an address stuck on the wrong client | Corrected in 0.3; six budget classes cut to four |
-| Recheck of 0.3 | Waiting links, budget, switch-off | None blocking, 7 small | Corrected by the PM in 0.3.1, **read by the PM only** |
-
-Jobs P2 and I0 (the e-mail budget and waiting links) protect the staff sign-in that exists today. They come first and hold nothing of the portal.
-
-### email-and-clock (D-55, D-57) — backend-platform-engineer — Merged, December 31, 2026
-
-Commits c586abff, 84f2d3a7, 18f0bd64. No new package, table or migration.
-
-| Round | Focus | Findings | Result |
-|---|---|---|---|
-| 1 | The PM, every line | None in the code. The engineer found that a link is given up after about 15 seconds | D-57 says so; Phase 6a §4.6 answers it |
-| 2 | Security (independent Sonnet reviewer) | None blocking. `x<victim@co>` passes Identity's address rule | One plain address only, before anything is sent |
-| 3 | Correctness and tests (independent Sonnet reviewer) | None blocking. Two tests depended on timing, one on the network; the words' lifetimes were unguarded | Corrected |
-
-Verification on merge: laptop, at a02da507: check, build, unit 2997, database 2782, gate 5720 (2 expected failures, 13 skipped, 5 todo), all green. **Not run on Replit**; it goes with the next phase's run. **No real e-mail has been sent, and no real key tried.**
-- One slip: while breaking the guard that keeps tests off the real service, the engineer very likely sent one request to Resend, with an invented key and an address that cannot exist. The test now replaces `fetch`.
-- Before first use (Phase 2 §4.7): `idle_in_transaction_session_timeout` is 0 on the laptop (checked). Replit is still to be checked.
-- Public surface: `RESEND_API_KEY`, `EMAIL_FROM`; a database whose name ends in `_test` never sends.
 
 ### phases 3, 4, 4a and 5, D-22 and D-23 — backend-architect — Merged as drafts, December 26, 2026
 
