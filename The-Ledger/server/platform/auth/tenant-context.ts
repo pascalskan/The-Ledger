@@ -33,8 +33,9 @@ import type { PortalRequestLimit } from "../http/portal-request-limit";
 // logged. After verification and before any context exists, the tenant's status is checked
 // (PA-02, Phase 1 section 5.6); a token that fails verification causes no lookup. A platform token
 // then has its user and session checked (PA2-02, Phase 0 §4.11.5), a portal token its account and
-// session (PA6a-03) between the two halves of the account's request limit (PA6a-09). No context exists
-// until every check has passed. Role checks belong to the routes.
+// session (PA6a-03) inside its request limit (PA6a-09): a count of the session's requests before the
+// check, and one of the account's accepted requests after it. No context exists until every check has
+// passed. Role checks belong to the routes.
 //
 // Every refusal here with a 401 puts which check made it, a fixed code, on the request's log line
 // (`authRefusal`); the answer does not say. Nothing of the token is logged.
@@ -199,9 +200,12 @@ export function createPortalAuth(
       actor: { kind: "portal_user", portalAccountId: claims.sub, clientId: claims.client_id, role: "client" },
     }),
     async (claims, companyId, version, requestId) => {
-      const account = `${companyId}:${claims.sub}`;
-      // Before the check: an account over its limit opens no unit on the pool it shares with staff.
+      const account = `account:${companyId}:${claims.sub}`;
+      // Before the check, which is a unit on the pool staff share: an account over its limit opens none,
+      // and one session at most a window's worth, whether it is live or ended and however its requests
+      // arrive. The session is counted with no wait since the question about the account.
       limit.refuseIfSpent(account);
+      limit.take(`session:${companyId}:${claims.sub}:${claims.sid}`);
       await checkAccount(
         {
           companyId,
@@ -212,7 +216,7 @@ export function createPortalAuth(
         },
         version,
       );
-      // After the check: a token whose session has ended cannot use up the account's allowance.
+      // The account is counted after the check: a token whose session has ended cannot use up its allowance.
       limit.take(account);
       return claims.sid;
     },

@@ -260,10 +260,11 @@ describe("fails closed with a 500", () => {
 describe("the request limit (PA6a-09)", () => {
   it("answers the 61st request of a minute 429 with Retry-After, another account unaffected", async () => {
     const { get, seen, keys, subject, state, ok } = await api();
-    // A refused request is not counted: an ended session cannot use up the account's allowance.
+    // A refused request is not counted against the account: an ended session cannot use up its allowance.
     const live = state.check;
     state.check = async () => null;
-    for (let n = 0; n < 5; n += 1) expect((await get()).status).toBe(401);
+    const ended = await signPortalToken({ ...subject, sid: randomUUID() }, keys.portal);
+    for (let n = 0; n < 5; n += 1) expect((await get(ended)).status).toBe(401);
     state.check = live;
     for (let n = 0; n < 60; n += 1) expect((await get()).status).toBe(200);
     const res = await get();

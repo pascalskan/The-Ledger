@@ -174,7 +174,7 @@ Module `server/modules/portal`. It uses the public surfaces of `identity`, `oper
 | PA6a-05 | A public route under `/auth` must declare its origin rule on **both** surfaces |
 | PA6a-06 | E-mail: the capability is opened to `portal` with its own kinds, `portal_invitation` and `portal_reset` (words in `linkEmail`, link `<origin>/portal/set-password#token=`). A module can send only its own kinds |
 | PA6a-08 | Password queue: calls for the portal hold at most 5 places, waiting or working. Above that, `SERVICE_BUSY` |
-| PA6a-09 | A request limit per portal account, in the process: 60 a minute; `429 RATE_LIMITED` |
+| PA6a-09 | A request limit in the process: 60 a minute per portal account, and per portal session before its check; `429 RATE_LIMITED` |
 | PA6a-10 | `FileStorage`: a copy that removes photo metadata (§4.5), and a download link with a shorter life (the portal asks for 60 s). The Phase 9 adapter must keep both |
 
 **In other modules.**
