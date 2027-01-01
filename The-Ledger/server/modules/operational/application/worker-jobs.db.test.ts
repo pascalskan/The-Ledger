@@ -52,7 +52,7 @@ describe("a worker's jobs", () => {
     const page = await list();
     expect(page.data).toEqual([await get()]);
     expect(keysOf(page.data).filter((key) => MONEY.test(key))).toEqual([]);
-    expect(JSON.stringify(page)).not.toMatch(/MARKER-DESCRIPTION|7391|employee/);
+    expect(JSON.stringify(page)).not.toMatch(/MARKER-DESCRIPTION|(?<![0-9A-Za-z.])(?<![0-9A-Fa-f]-)7391(?:17)?(?![0-9A-Za-z])(?!-[0-9A-Fa-f])|employee/);
     await w.force(jobId, "active", "pending_closure");
     expect(await get()).toMatchObject({ accessNotes: null, siteContacts: [] });
     await w.force(jobId, "closed");
@@ -86,7 +86,7 @@ describe("what a PM is shown", () => {
       (await w.assignments().listAssignments(h.as(c.pm), jobId, {})).data,
     ];
     expect(keysOf(views).filter((key) => /rate|currency|amount|classification|payment/i.test(key))).toEqual([]);
-    expect(JSON.stringify(views)).not.toMatch(/7391|employee/);
+    expect(JSON.stringify(views)).not.toMatch(/(?<![0-9A-Za-z.])(?<![0-9A-Fa-f]-)7391(?:17)?(?![0-9A-Za-z])(?!-[0-9A-Fa-f])|employee/);
   });
 });
 

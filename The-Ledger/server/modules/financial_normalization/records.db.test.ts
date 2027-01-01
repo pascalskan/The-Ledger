@@ -31,9 +31,10 @@ import { createFinancialNormalizationModule } from "./index";
 
 /** Figures nothing else holds: none may reach a manager's labour record. */
 const RATE = "7391.17";
-const MARK = "7391";
+/** The rate in any form it is written (7391.17, 7391.1700, 7391, 739117 in minor units), never a part of an id or of a time. */
+const MARK = /(?<![0-9A-Za-z.])(?<![0-9A-Fa-f]-)7391(?:17)?(?![0-9A-Za-z])(?!-[0-9A-Fa-f])/;
 const NEW_RATE = "8642.31";
-const NEW_MARK = "8642";
+const NEW_MARK = /(?<![0-9A-Za-z.])(?<![0-9A-Fa-f]-)8642(?:3[12])?(?![0-9A-Za-z])(?!-[0-9A-Fa-f])/;
 const WHY_LESS = "Lunch was taken";
 
 let pools: TestPools;
@@ -476,7 +477,7 @@ describe("what a manager and the CEO read", () => {
         ].filter((key) => keys.has(key)),
       ).toEqual([]);
       const all = texts.join("|");
-      expect([MARK, NEW_MARK, "1251.14", WHY_LESS].filter((mark) => all.includes(mark))).toEqual([]);
+      expect([MARK.test(all), NEW_MARK.test(all), all.includes("1251.14"), all.includes(WHY_LESS)]).toEqual([false, false, false, false]);
     }
   });
 
@@ -618,7 +619,7 @@ describe("what a manager and the CEO read", () => {
             "correctedUnitValue",
           ].filter((key) => keys.has(key)),
         ).toEqual([]);
-        expect(texts.join("|")).not.toContain(MARK);
+        expect(texts.join("|")).not.toMatch(MARK);
       }
       expect(bodies[0]).toMatchObject({ current: { quantity: "2.500" }, requests: [{ values: {}, valuesHidden: true }] });
       expect(bodies[1]).toMatchObject({ current: { durationMinutes: 90 }, requests: [{ values: {}, valuesHidden: true }] });

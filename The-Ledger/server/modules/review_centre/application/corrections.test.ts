@@ -4,6 +4,9 @@ import { submitExpense } from "./submit-expense";
 import { submitReport } from "./submit-report";
 import { submitTimesheet, type TimesheetCorrectionDependencies } from "./timesheet-correction";
 
+/** The rate in any form it is written (7391.17, 7391.1700, 7391, 739117 in minor units), never a part of an id or of a time. */
+const RATE_MARK = /(?<![0-9A-Za-z.])(?<![0-9A-Fa-f]-)7391(?:17)?(?![0-9A-Za-z])(?!-[0-9A-Fa-f])/;
+
 // The order of a correction, what it copies and what it writes to the audit log and the outbox, with
 // no database: api/intake.db.test.ts has the stored rows.
 
@@ -122,7 +125,7 @@ describe("a correction of hours (UC4-02)", () => {
       ...price, assignmentId: "a", workedSeconds: 3600, breakMinutes: 15, notes: "MARKER words",
       rejectedSubmissionRef: REF, requiresCeo: false, workerId: ME, jobId: JOB,
     });
-    expect(JSON.stringify(answer)).not.toContain("7391");
+    expect(JSON.stringify(answer)).not.toMatch(RATE_MARK);
     expect(types(audit)).toEqual([
       "timesheet_resubmitted", "submission_correction_created", "submission_resubmitted", "timesheet_pending_review",
       "submission_pending_review",

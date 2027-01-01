@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHarness, type Harness } from '../../support/harness.ts';
+import { createPortalModule } from '../../../modules/portal/index.ts';
 import { portalToken } from '../../support/keys.ts';
 import { gateClock } from '../../support/phase2/clock.ts';
 import { apiEnv } from '../../support/test-env.ts';
@@ -137,16 +138,16 @@ function routesOf(stack: Layer[], out: string[] = []): string[] {
 }
 
 /** Every route the real modules register, by namespace. */
-async function registered(): Promise<{ financial: string[]; all: Array<[string, string, string]>; portal: number }> {
+async function registered(): Promise<{ financial: string[]; all: Array<[string, string, string]>; portal: string[] }> {
   const root = mkdtempSync(join(tmpdir(), 'ledger-gate-routes-'));
   try {
-    const modules = await appModules();
+    const modules = [...(await appModules()), createPortalModule()];
     // The same registrations, built where the registries can be read.
     const built = await h.buildApp({
       env: apiEnv({ TENANT_STATUS_CACHE_MS: '0' }), fileStorage: testFileStorage(root), modules,
     });
     const registries = built.registries as unknown as {
-      apiRouters: Array<{ module: string; namespace: string; router: { stack: Layer[] } }>; portalRouters: unknown[];
+      apiRouters: Array<{ module: string; namespace: string; router: { stack: Layer[] } }>; portalRouters: Array<{ namespace: string }>;
     };
     const all: Array<[string, string, string]> = [];
     for (const mounted of registries.apiRouters) {
@@ -158,7 +159,7 @@ async function registered(): Promise<{ financial: string[]; all: Array<[string, 
     return {
       financial: registries.apiRouters.filter((m) => m.module === 'financial_normalization').flatMap((m) => routesOf(m.router.stack)),
       all,
-      portal: registries.portalRouters.length,
+      portal: registries.portalRouters.map((m) => m.namespace).sort(),
     };
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -244,7 +245,8 @@ describe('G5-26 a worker and a portal reach nothing', () => {
 
   it('G5-26: no worker response of any route of the app, and no portal route, holds a financial figure or reason', async () => {
     const { all, portal } = await registered();
-    expect(portal).toBe(0);
+    // Phase 6a §6.1. A worker's token is refused by every portal route: G6a-04.
+    expect(portal).toEqual(['/auth', '/dashboard', '/documents', '/jobs', '/me', '/requests', '/sites']);
     await sweep(all, a.t.w1, [...LABOUR_SECRETS, UNIT, ASSET_RATE, DIRECT, DIRECT_WHY, 'zzq-direct-text', a.payrollRecordId]);
   });});
 

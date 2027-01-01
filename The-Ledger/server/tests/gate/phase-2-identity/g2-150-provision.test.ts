@@ -61,6 +61,10 @@ describe('one company to an instance', () => {
 
   /** Holds any company's insert just before COMMIT, after every lock of the unit is taken, until the gate is opened. */
   const holdCommit = async (): Promise<void> => {
+    // Any of these left in the database's public schema by an earlier run would make its CREATE fail.
+    await h.ownerQuery('DROP TRIGGER IF EXISTS gate_slow_commit ON tenant.companies');
+    await h.ownerQuery('DROP FUNCTION IF EXISTS public.gate_slow_commit()');
+    await h.ownerQuery('DROP TABLE IF EXISTS public.gate_release');
     await h.ownerQuery('CREATE TABLE public.gate_release (open boolean)');
     await h.ownerQuery('GRANT SELECT ON public.gate_release TO ledger_app');
     await h.ownerQuery(

@@ -178,7 +178,7 @@ describe("the routes end to end", () => {
     for (const path of ["/workers", `/workers/${workerId}`, "/workers/assignable", "/workers/managers"]) {
       const answer = await call(c.pm, "get", path);
       expect([path, answer.status]).toEqual([path, 200]);
-      expect(JSON.stringify(answer.body)).not.toMatch(/rate|7391/i);
+      expect(JSON.stringify(answer.body)).not.toMatch(/rate|(?<![0-9A-Za-z.])(?<![0-9A-Fa-f]-)7391(?:17)?(?![0-9A-Za-z])(?!-[0-9A-Fa-f])/i);
     }
     expect((await call(c.ceo, "post", `/workers/${workerId}/rate`, { rate: "8" })).body.data.baseRate).toBe("8.00");
     expect((await call(c.ceo, "post", `/workers/managers/${c.pm.userId}`, { profileLabel: "North" })).status).toBe(200);

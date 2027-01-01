@@ -26,6 +26,9 @@ import { seedCatalogued } from "./catalogue-fixture.test";
 import { createReviewCentreModule, submittersInReview, type UsageCatalogue } from "./index";
 import { warningRepository } from "./infrastructure/warning-repository";
 
+/** The rate in any form it is written (7391.17, 7391.1700, 7391, 739117 in minor units), never a part of an id or of a time. */
+const RATE_MARK = /(?<![0-9A-Za-z.])(?<![0-9A-Fa-f]-)7391(?:17)?(?![0-9A-Za-z])(?!-[0-9A-Fa-f])/;
+
 // Part 4.3 against the real database and through real HTTP: the queue, the history, a submission as a
 // reviewer is shown it, open, reject and a file's download (§4.2 to §4.5, §5.5). Items other than
 // hours are seeded as the owner.
@@ -620,7 +623,7 @@ describe("a submission as a reviewer sees it", () => {
       "arrivedLate", "canDecide", "correctionCount", "decidedAt", "decidedBy", "enteredFor", "isCorrection", "isDirect", "job",
       "openRequired", "opened", "requiresCeo", "status", "submissionId", "submittedAt", "submitter", "type",
     ]);
-    expect(JSON.stringify(before.data)).not.toContain("7391");
+    expect(JSON.stringify(before.data)).not.toMatch(RATE_MARK);
 
     const opened = await post(w.pm, `/timesheets/${id}/open`);
     expect([opened.status, opened.data.openRequired, opened.data.openedBy.userId, opened.data.canApprove]).toEqual([
@@ -648,13 +651,13 @@ describe("a submission as a reviewer sees it", () => {
     await manage(w.jobId, self.userId);
     const seen = await get(self, `/timesheets/${id}`);
     expect([seen.data.openRequired, seen.data.canDecide, seen.data.pricing]).toEqual([false, false, null]);
-    expect(JSON.stringify(seen.data)).not.toContain("7391");
+    expect(JSON.stringify(seen.data)).not.toMatch(RATE_MARK);
     expect((await post(self, `/timesheets/${id}/open`)).code).toBe("OWN_SUBMISSION");
     expect((await post(self, `/timesheets/${id}/reject`, { reason: REASON })).code).toBe("OWN_SUBMISSION");
     expect((await post(w.ceo, `/timesheets/${id}/reject`, { reason: REASON })).status).toBe(200);
     const repeat = await post(self, `/timesheets/${id}/reject`, { reason: REASON });
     expect([repeat.status, repeat.data.status, repeat.data.pricing]).toEqual([200, "rejected", null]);
-    expect(JSON.stringify([repeat.data, (await get(self, "/submissions")).data])).not.toContain("7391");
+    expect(JSON.stringify([repeat.data, (await get(self, "/submissions")).data])).not.toMatch(RATE_MARK);
   });
 
   it("marks what two expenses share, and keeps a CEO-only one from a PM", async () => {

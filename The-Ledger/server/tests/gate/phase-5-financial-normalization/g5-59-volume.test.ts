@@ -137,7 +137,8 @@ describe('G5-59 1,001 entries over 201 jobs and 201 workers', () => {
     const audited = await entriesOf(h, large.w.companyId, 'payroll_exported');
     expect(audited).toHaveLength(1);
     const text = JSON.stringify([audited[0]!.new_value, audited[0]!.metadata]);
-    for (const part of ['2026', ukDay(), '1001', '201', '18018.00']) expect([part, text.includes(part)]).toEqual([part, true]);
+    // The period the export was asked for: the first of the month to today.
+    for (const part of [`${ukDay().slice(0, 8)}01`, ukDay(), '1001', '201', '18018.00']) expect([part, text.includes(part)]).toEqual([part, true]);
 
     expect(many.exportStatements).toBe(two.exportStatements);
     expect(many.downloadStatements).toBe(two.downloadStatements + 2);
