@@ -556,13 +556,16 @@ describe('G0-34 the request limit per portal account (PA6a-09)', () => {
     expect((await asPortal(app, token)).status).toBe(200);
   });
 
-  it('G0-34(limit): a request the check refuses uses up none of the allowance', async () => {
+  it('G0-34(limit): an ended session costs at most 60 checks and uses up none of its account\'s allowance', async () => {
     const { app, portal } = await portalApp(() => 1_000_000);
-    const token = accountToken(randomUUID());
+    const id = randomUUID();
+    const tokenOf = (sid: string) =>
+      portalToken({ portalAccountId: id, companyId: ctx.ids.companyA, clientId: seededClientId(id) }, { set: { sid } });
     portal.answer = async (accountId) => ({ clientId: seededClientId(accountId), session: null });
-    expect(await statuses(app, token, 61)).toEqual(Array.from({ length: 61 }, () => 401));
+    expect(await statuses(app, tokenOf(randomUUID()), 61)).toEqual([...Array.from({ length: 60 }, () => 401), 429]);
+    expect(portal.calls.length).toBe(60);
     portal.answer = async (accountId) => liveAt(accountId);
-    expect(await statuses(app, token, 61)).toEqual([...passes, 429]);
+    expect(await statuses(app, tokenOf(randomUUID()), 61)).toEqual([...passes, 429]);
   });
 });
 
