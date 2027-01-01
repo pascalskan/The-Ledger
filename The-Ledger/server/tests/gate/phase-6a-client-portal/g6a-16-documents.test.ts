@@ -352,10 +352,10 @@ describe('G6a-28: uploads', () => {
       expectCode(await ask(ceo, bad), 400, 'VALIDATION_ERROR', JSON.stringify(bad));
     }
     for (const siteId of [w.other.c.sites[0].siteId, randomUUID()]) expectCode(await ask(ceo, { ...good, siteId }), 404, 'NOT_FOUND', siteId);
-    // A job that cannot be named with this site. The plan gives no code for a job (G6a-28 names sites only); these are
-    // the code's: one of the company's on another site is not shareable, another company's is as one that is not there.
-    expectCode(await ask(ceo, { ...good, jobId: w.y.c.jobs.scheduled.jobId }), 422, 'NOT_SHAREABLE', "another client's job");
-    for (const jobId of [w.other.c.jobs.scheduled.jobId, randomUUID()]) expectCode(await ask(ceo, { ...good, jobId }), 404, 'NOT_FOUND', jobId);
+    // The plan gives no code for a job (G6a-28 names sites only); these are the code's. A job of the company on
+    // another site: 404. A job of another company and one that is nowhere: one and the same 422.
+    expectCode(await ask(ceo, { ...good, jobId: w.y.c.jobs.scheduled.jobId }), 404, 'NOT_FOUND', "another client's job");
+    for (const jobId of [w.other.c.jobs.scheduled.jobId, randomUUID()]) expectCode(await ask(ceo, { ...good, jobId }), 422, 'NOT_SHAREABLE', jobId);
     expectCode(await ask(worker, good), 403, 'FORBIDDEN');
     expect([403, 404]).toContain((await ask(nobody, good)).status);
     expect(await nothing()).toEqual(before);
