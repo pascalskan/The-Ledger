@@ -92,3 +92,7 @@ BEGIN
 END $$;
 --> statement-breakpoint
 GRANT INSERT (declared_size_bytes) ON portal.uploads TO ledger_app;
+--> statement-breakpoint
+-- The key every table with a company has (gate G1-76): 0081 left it off the share lines.
+ALTER TABLE portal.share_observations ADD CONSTRAINT share_observations_company_id_fkey
+  FOREIGN KEY (company_id) REFERENCES tenant.companies(company_id) ON DELETE RESTRICT;

@@ -1421,6 +1421,18 @@ describe("uploading a file for a client", () => {
     expect(code(res)).toEqual([429, "RATE_LIMITED"]);
     expect(Number(res.headers["retry-after"])).toBeGreaterThan(4 * 86_400);
 
+    // The bytes counted are those asked for, not those kept after stripping.
+    const large = await world();
+    await pools.owner.inTransaction(async (client) => {
+      await client.query("SET LOCAL session_replication_role = replica");
+      await client.query(
+        `INSERT INTO portal.uploads (company_id, upload_id, site_id, content_type, size_bytes, declared_size_bytes, uploaded_by)
+         SELECT $1, gen_random_uuid(), $2, 'image/jpeg', 1, 10485760, $3 FROM generate_series(1, 205)`,
+        [large.companyId, large.depot, large.pm.userId],
+      );
+    });
+    expect(code(await asked(large.pm, large.depot, PDF, "application/pdf"))).toEqual([429, "RATE_LIMITED"]);
+
     const two = await world();
     await older(two, 299, "1 hour");
     const both = await Promise.all([
