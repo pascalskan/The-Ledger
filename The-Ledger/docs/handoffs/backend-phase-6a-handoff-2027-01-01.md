@@ -29,7 +29,7 @@ A client of the company using The Ledger can have one sign-in, see their own sit
 | 6a.2 | Sites, jobs, crew, dashboard; what staff write for clients; requests | M2, M3, O1b |
 | 6a.3 | Approved reports and photos; the photo cleaner | R1, P4, M4a |
 | 6a.3u | Uploads | M4b |
-| Gate | Rows G6a-01 to 34 | T0, G1 |
+| Gate | Every row of plan §9 (G6a-01 to 31, and 34). Rows 12, 32 and 33 belong to the e-mail jobs of Appendix A, not built | T0, G1 |
 
 Each job was read line by line by the Project Manager and attacked by an independent reviewer, then by the gate's own attack rows.
 
@@ -92,13 +92,14 @@ Playwright was not run again: no page, page test or development server file chan
 - A PDF is shared as it is, its author's name included.
 - Five sign-in checks for clients run at once. Somebody flooding the sign-in page can keep clients waiting, not staff.
 - A share tried again after a lost connection can appear twice.
+- The limit of 60 requests a minute before the database is asked is for each session: a client who signs in many times on purpose and sends from every session at once can still make staff wait for a moment (not measured).
 - Renewing a sign-in (`/auth/refresh`) has no limit of its own, for clients as for staff. A signed-in client who loops it makes the table of refresh tokens grow.
 
 ## 8.3 Obligations carried to later phases
 
 - **Before e-mail is switched on:** Appendix A of the plan (a daily budget and a retry for waiting links); the Resend account, domain and the two secrets (D-57). Replit's `idle_in_transaction_session_timeout` is one hour, far above what sending needs.
 - **Phase 7:** tell people about requests, most of all emergencies.
-- **Phase 9:** a limit per address on the sign-in routes of both surfaces, `/auth/refresh` included; the file store; clearing left files must count `portal.document_shares` and `portal.uploads` (each copy's id is logged before it is made); erasing an original leaves its shared copy; Node 22.2 or later on the host (the photo cleaner uses `zlib.crc32`; the Replit project has 22.24).
+- **Phase 9:** a limit per address on the sign-in routes of both surfaces, `/auth/refresh` included, and a cap on the checks one portal account has open at once (`createPortalAuth`); keep `TENANT_STATUS_CACHE_MS` above 0; the file store; clearing left files must count `portal.document_shares` and `portal.uploads` (each copy's id is logged before it is made); erasing an original leaves its shared copy; Node 22.2 or later on the host (the photo cleaner uses `zlib.crc32`; the Replit project has 22.24).
 - **Track F:** the screens say that nobody is notified of a request, show the company's phone for an emergency, warn that a PDF keeps its author's name, and that a text is read by the client.
 
 ## 8.4 A fault found on the way, in staff sign-in too
