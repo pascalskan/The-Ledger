@@ -1,0 +1,2 @@
+ALTER TABLE "portal"."uploads" ADD COLUMN "declared_size_bytes" integer NOT NULL;--> statement-breakpoint
+ALTER TABLE "portal"."uploads" ADD CONSTRAINT "uploads_declared_size_bytes_check" CHECK (declared_size_bytes BETWEEN 1 AND 10485760);

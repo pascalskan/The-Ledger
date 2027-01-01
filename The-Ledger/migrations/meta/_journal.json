@@ -624,6 +624,20 @@
       "when": 1798756111640,
       "tag": "0088_portal_upload_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1798759842415,
+      "tag": "0089_portal_upload_declared_size",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1798759846540,
+      "tag": "0090_portal_upload_nets",
+      "breakpoints": true
     }
   ]
 }

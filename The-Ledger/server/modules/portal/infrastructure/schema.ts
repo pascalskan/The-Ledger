@@ -360,6 +360,8 @@ export const uploads = portalSchema.table(
     jobId: uuid("job_id"),
     contentType: text("content_type").notNull(),
     sizeBytes: integer("size_bytes").notNull(),
+    // What was asked for, which the person's limit counts. `size_bytes` becomes what is kept.
+    declaredSizeBytes: integer("declared_size_bytes").notNull(),
     storageKey: text("storage_key"),
     uploadedBy: uuid("uploaded_by").notNull(),
     createdAt: stamped("created_at"),
@@ -369,6 +371,7 @@ export const uploads = portalSchema.table(
     unique("uploads_storage_key_key").on(table.companyId, table.storageKey),
     check("uploads_content_type_check", sql`content_type IN ('application/pdf','image/jpeg','image/png')`),
     check("uploads_size_bytes_check", sql`size_bytes BETWEEN 1 AND 10485760`),
+    check("uploads_declared_size_bytes_check", sql`declared_size_bytes BETWEEN 1 AND 10485760`),
     check(
       "uploads_storage_key_check",
       sql`storage_key ~ ('^' || company_id::text || '/files/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')`,

@@ -98,6 +98,8 @@ const copies: string[] = [];
 const copied: string[] = [];
 /** What a test lets happen between the taking of an uploaded file and the check of what was taken. */
 let afterTaken: () => Promise<unknown> = async () => {};
+/** The store says a stripped picture came out over the limit. */
+let stripsLarge = false;
 const removed: string[] = [];
 const sent: unknown[][] = [];
 let stopRecording: (() => void) | undefined;
@@ -138,6 +140,10 @@ beforeAll(async () => {
           const made = await store.copyWithoutMetadata(from, to, type);
           await afterCopy();
           return made;
+        },
+        inspect: async (key) => {
+          const found = await store.inspect(key);
+          return stripsLarge && found !== null && key === copies.at(-1) ? { ...found, byteSize: 10 * 1024 * 1024 + 1 } : found;
         },
         copy: async (from, to) => {
           copied.push(to);
@@ -1208,10 +1214,16 @@ describe("uploading a file for a client", () => {
     for (const who of [w.ceo, stranger.ceo]) expect(code(await complete(who, job.uploadId))).toEqual([404, "NOT_FOUND"]);
     await owner("UPDATE operational.sites SET assigned_pm_id = $2 WHERE site_id = $1", [w.depot, w.otherPm.userId]);
     await owner("UPDATE operational.jobs SET assigned_pm_id = $2, updated_at = now() WHERE job_id = $1", [w.live, w.otherPm.userId]);
-    for (const id of [site.uploadId, job.uploadId]) expect((await complete(w.pm, id)).status).toBe(403);
+    for (const id of [site.uploadId, job.uploadId]) {
+      expect((await complete(w.pm, id)).status).toBe(403);
+      expect(await disk.inspect(incomingFileKey(w.companyId, id))).toBeNull();
+    }
     await owner("UPDATE operational.sites SET assigned_pm_id = $2 WHERE site_id = $1", [w.depot, w.pm.userId]);
     await owner("UPDATE operational.jobs SET assigned_pm_id = $2, updated_at = now() WHERE job_id = $1", [w.live, w.pm.userId]);
-    for (const id of [site.uploadId, job.uploadId]) expect((await complete(w.pm, id)).status).toBe(200);
+    for (const { uploadId, url } of [site, job]) {
+      expect((await put(url, PDF, "application/pdf")).status).toBe(204);
+      expect((await complete(w.pm, uploadId)).status).toBe(200);
+    }
     // Once completed: shared by whoever manages it then, and by nobody of another company.
     expect(code(await share(stranger.ceo, fileShare(job.uploadId)))).toEqual([422, "NOT_SHAREABLE"]);
     await owner("UPDATE operational.sites SET assigned_pm_id = $2 WHERE site_id = $1", [w.depot, w.otherPm.userId]);
@@ -1229,7 +1241,7 @@ describe("uploading a file for a client", () => {
 
   it("asks the manager again under the lock, after the copy and at the share", async () => {
     const w = await world();
-    const { uploadId } = await sending(w.pm, w.depot, PDF, "application/pdf", { jobId: w.live });
+    const { uploadId, url } = await sending(w.pm, w.depot, PDF, "application/pdf", { jobId: w.live });
     const move = (to: Person) =>
       owner("UPDATE operational.jobs SET assigned_pm_id = $2, updated_at = now() WHERE job_id = $1", [w.live, to.userId]);
     afterTaken = () => move(w.otherPm);
@@ -1238,7 +1250,9 @@ describe("uploading a file for a client", () => {
     expect(res.status).toBe(403);
     expect((await rowOf(uploadId)).storage_key).toBeNull();
     expect(await left(w.companyId)).toEqual([]);
+    expect(await disk.inspect(incomingFileKey(w.companyId, uploadId))).toBeNull();
     await move(w.pm);
+    expect((await put(url, PDF, "application/pdf")).status).toBe(204);
     expect((await complete(w.pm, uploadId)).status).toBe(200);
     const late = await whileHolding(lockJob(w.live), () => share(w.pm, fileShare(uploadId)), [
       ["UPDATE operational.jobs SET assigned_pm_id = $2, updated_at = now() WHERE job_id = $1", [w.live, w.otherPm.userId]],
@@ -1280,8 +1294,8 @@ describe("uploading a file for a client", () => {
   it("limits what one person asks to upload, and counts no one else's", async () => {
     const w = await world();
     await owner(
-      `INSERT INTO portal.uploads (company_id, upload_id, site_id, content_type, size_bytes, uploaded_by)
-       SELECT $1, gen_random_uuid(), $2, 'application/pdf', 10, $3 FROM generate_series(1, 300)`,
+      `INSERT INTO portal.uploads (company_id, upload_id, site_id, content_type, size_bytes, declared_size_bytes, uploaded_by)
+       SELECT $1, gen_random_uuid(), $2, 'application/pdf', 10, 10, $3 FROM generate_series(1, 300)`,
       [w.companyId, w.depot, w.pm.userId],
     );
     const res = await asked(w.pm, w.depot, PDF, "application/pdf");
@@ -1339,8 +1353,8 @@ describe("uploading a file for a client", () => {
     const gates = await w.job(w.acme, w.yard, w.pm, "Gates");
     await expect(
       owner(
-        `INSERT INTO portal.uploads (company_id, upload_id, site_id, job_id, content_type, size_bytes, uploaded_by)
-         VALUES ($1, gen_random_uuid(), $2, $3, 'application/pdf', 10, $4)`,
+        `INSERT INTO portal.uploads (company_id, upload_id, site_id, job_id, content_type, size_bytes, declared_size_bytes, uploaded_by)
+         VALUES ($1, gen_random_uuid(), $2, $3, 'application/pdf', 10, 10, $4)`,
         [w.companyId, w.depot, gates, w.ceo.userId],
       ),
     ).rejects.toMatchObject({ constraint: "uploads_job_site" });
@@ -1357,5 +1371,119 @@ describe("uploading a file for a client", () => {
     await expect(insert(made.uploadId, fresh())).rejects.toMatchObject(refused);
     await expect(insert(made.uploadId, key, w.yard)).rejects.toMatchObject(refused);
     await insert(made.uploadId, key);
+  });
+
+  it("drops what was sent where the job can take no document, and keeps it through a passing fault", async () => {
+    const w = await world();
+    const sent1 = await sending(w.pm, w.depot, PDF, "application/pdf", { jobId: w.live });
+    const incoming = incomingFileKey(w.companyId, sent1.uploadId);
+    // The job held until the lock times out: nothing is final.
+    const busy = await pools.owner.inTransaction(async (client) => {
+      await client.query(...lockJob(w.live));
+      return complete(w.pm, sent1.uploadId);
+    });
+    expect(busy.status).toBe(503);
+    expect(await disk.inspect(incoming)).not.toBeNull();
+    await owner(
+      "UPDATE operational.jobs SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancellation_reason = 'x' WHERE job_id = $1",
+      [w.live, w.ceo.userId],
+    );
+    // Another person's try is of an upload not found, and drops nothing.
+    expect((await complete(w.ceo, sent1.uploadId)).status).toBe(404);
+    expect(await disk.inspect(incoming)).not.toBeNull();
+    expect(code(await complete(w.pm, sent1.uploadId))).toEqual([422, "NOT_SHAREABLE"]);
+    expect(await disk.inspect(incoming)).toBeNull();
+  });
+
+  it("refuses a picture that comes out over the limit, and keeps nothing of it", async () => {
+    const w = await world();
+    const { uploadId } = await sending(w.pm, w.depot, PHOTO, "image/jpeg");
+    stripsLarge = true;
+    const res = await complete(w.pm, uploadId);
+    stripsLarge = false;
+    expect(code(res)).toEqual([422, "NOT_SHAREABLE"]);
+    expect((await rowOf(uploadId)).storage_key).toBeNull();
+    expect(await left(w.companyId)).toEqual([]);
+    expect(await disk.inspect(incomingFileKey(w.companyId, uploadId))).toBeNull();
+  });
+
+  const older = (w: World, count: number, age: string) =>
+    owner(
+      `INSERT INTO portal.uploads (company_id, upload_id, site_id, content_type, size_bytes, declared_size_bytes, uploaded_by, created_at)
+       SELECT $1, gen_random_uuid(), $2, 'application/pdf', 10, 10, $3, now() - $4::interval FROM generate_series(1, $5)`,
+      [w.companyId, w.depot, w.pm.userId, age, count],
+    );
+
+  it("counts a week, and one person's asks one at a time", async () => {
+    const w = await world();
+    await older(w, 600, "2 days");
+    const res = await asked(w.pm, w.depot, PDF, "application/pdf");
+    expect(code(res)).toEqual([429, "RATE_LIMITED"]);
+    expect(Number(res.headers["retry-after"])).toBeGreaterThan(4 * 86_400);
+
+    const two = await world();
+    await older(two, 299, "1 hour");
+    const both = await Promise.all([
+      asked(two.pm, two.depot, PDF, "application/pdf"),
+      asked(two.pm, two.depot, PDF, "application/pdf"),
+    ]);
+    expect(both.map((r) => r.status).sort()).toEqual([201, 429]);
+  });
+
+  it("shows a client a site's own document, and pages the site's uploads for staff", async () => {
+    const w = await world();
+    const first = await uploaded(w.pm, w.depot, PDF, "application/pdf");
+    const second = await uploaded(w.pm, w.depot, PDF, "application/pdf");
+    const page = async (query: string) => (await call(w.pm, "get", `/client-portal/shareable?siteId=${w.depot}&limit=1${query}`)).body;
+    const one = await page("");
+    const two = await page(`&cursor=${encodeURIComponent(one.pagination.nextCursor)}`);
+    expect([...one.data.uploads, ...two.data.uploads].map((u: { uploadId: string }) => u.uploadId)).toEqual([
+      second.uploadId, first.uploadId,
+    ]);
+    expect([one.pagination.hasMore, two.pagination.hasMore]).toEqual([true, false]);
+
+    const made = await shared(w.pm, fileShare(first.uploadId));
+    const listed = (await portalCall(w.client, "get", "/documents")).body.data;
+    expect(listed.map((d: { shareId: string; job: unknown }) => [d.shareId, d.job])).toEqual([[made.shareId, null]]);
+    const detail = await portalCall(w.client, "get", `/documents/${made.shareId}`);
+    expect([detail.status, detail.body.data.job, detail.body.data.site.siteId]).toEqual([200, null, w.depot]);
+    const link = await portalCall(w.client, "post", `/documents/${made.shareId}/download`);
+    expect(((await download(link.body.data.url)).body as Buffer).equals(PDF)).toBe(true);
+  });
+
+  it("shows no upload of a cancelled job", async () => {
+    const w = await world();
+    const made = await uploaded(w.pm, w.depot, PDF, "application/pdf", { jobId: w.live });
+    const shown = async () =>
+      (await call(w.pm, "get", `/client-portal/shareable?jobId=${w.live}`)).body.data.uploads.map((u: { uploadId: string }) => u.uploadId);
+    expect(await shown()).toEqual([made.uploadId]);
+    await owner(
+      "UPDATE operational.jobs SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancellation_reason = 'x' WHERE job_id = $1",
+      [w.live, w.ceo.userId],
+    );
+    expect(await shown()).toEqual([]);
+  });
+
+  it("has the database keep each kept file to one owner", async () => {
+    const w = await world();
+    const r = await report(w);
+    const done = await uploaded(w.ceo, w.depot, PDF, "application/pdf");
+    const open = await sending(w.ceo, w.depot, PDF, "application/pdf");
+    const kept = (await rowOf(done.uploadId)).storage_key!;
+    const photo = await shared(w.ceo, photoShare(r.jpeg.fileId));
+    const [copy] = await owner<{ storage_key: string }>("SELECT storage_key FROM portal.document_shares WHERE share_id = $1", [photo.shareId]);
+    await expect(
+      owner(
+        `INSERT INTO portal.document_shares (company_id, client_id, site_id, job_id, kind, category, title,
+           report_submission_id, source_file_id, storage_key, content_type, size_bytes, shared_by)
+         VALUES ($1, $2, $3, $4, 'report_photo', 'site_photo', 'x', $5, $6, $7, 'image/jpeg', 10, $8)`,
+        [w.companyId, w.acme, w.depot, w.live, r.id, r.jpeg.fileId, kept, w.ceo.userId],
+      ),
+    ).rejects.toMatchObject({ constraint: "document_shares_copy_only" });
+    for (const key of [copy!.storage_key, r.png.key]) {
+      await expect(
+        owner("UPDATE portal.uploads SET storage_key = $2 WHERE upload_id = $1", [open.uploadId, key]),
+      ).rejects.toMatchObject({ constraint: "uploads_own_copy" });
+    }
   });
 });
