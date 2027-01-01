@@ -4,8 +4,6 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createPortalModule } from '../../../modules/portal/index.ts';
-import { createRequestDependencies } from '../../../modules/portal/dependencies.ts';
-import { createStaffRequests } from '../../../modules/portal/application/request-staff.ts';
 import type { ModuleDeps } from '../../../platform/index.ts';
 import { createExecutionContext, toCompanyId } from '../../../platform/testing/index.ts';
 import { ensureGatePlans } from '../../support/companies.ts';
@@ -13,16 +11,31 @@ import { createHarness, type Harness } from '../../support/harness.ts';
 import { drainOutbox } from '../../support/outbox-helpers.ts';
 import { lifecycleArgs, runTenant } from '../../support/phase1/tenant-script.ts';
 import { deliver } from '../../support/phase2/users-api.ts';
-import { activate, expectCode, newClient, ownCompany, portalState, refresh, signInPortal, who } from '../../support/phase6a/app.ts';
-import { requestRow, seedRequest } from '../../support/phase6a/requests.ts';
+import { activate, ceoToken, expectCode, newClient, ownCompany, portalState, refresh, signInPortal, staff, who } from '../../support/phase6a/app.ts';
+import { seedRequest } from '../../support/phase6a/requests.ts';
 import { worldGate, type WorldGate } from '../../support/phase6a/world.ts';
 import { freshCompany } from '../../support/phase1/companies.ts';
 import { seedUser } from '../../support/users.ts';
 
 let h: Harness;
 let gate: WorldGate;
-/** The requests' use cases, built at start-up as the module's own are: a port cannot be asked for later. */
-let requests: ReturnType<typeof createStaffRequests>;
+/**
+ * While on, a request's first reading of its context (the router's role check) is the caller's and every later one
+ * (what the use case is given) is the system's: the router lets a person's request in, and the step itself is asked "as system".
+ */
+let asSystem = false;
+
+function systemBehind(deps: ModuleDeps): ModuleDeps {
+  const read = new WeakSet<object>();
+  return {
+    ...deps,
+    contextOf: (req) => {
+      const context = deps.contextOf(req);
+      if (!asSystem || !read.has(req)) { read.add(req); return context; }
+      return createExecutionContext({ companyId: context.companyId, actor: { kind: 'system', component: 'gate' } });
+    },
+  };
+}
 
 beforeAll(async () => {
   h = await createHarness();
@@ -32,7 +45,7 @@ beforeAll(async () => {
   gate = await worldGate(h, {
     modules: (all) => all.map((m) => (m.name !== 'portal' ? m : {
       ...m,
-      apiRouters: { ...m.apiRouters, '/client-requests': (deps: ModuleDeps) => { requests = createStaffRequests(createRequestDependencies(deps)); return createPortalModule().apiRouters!['/client-requests']!(deps); } },
+      apiRouters: { ...m.apiRouters, '/client-requests': (deps: ModuleDeps) => createPortalModule().apiRouters!['/client-requests']!(systemBehind(deps)) },
     })),
   });
 }, 60_000);
@@ -47,21 +60,25 @@ describe('G6a-19: every step is a person\'s', () => {
     const ceo = await seedUser(h, { companyId, role: 'ceo' });
     const client = await newClient(h, companyId, ceo);
     const account = await activate(gate, client);
-    const system = createExecutionContext({ companyId: toCompanyId(companyId), actor: { kind: 'system', component: 'gate' } });
-    const person = h.userContext({ role: 'ceo', companyId, userId: ceo.userId });
+    const token = await ceoToken(h, ceo);
     const made = async (status: 'open' | 'acknowledged' | 'resolved') =>
       (await seedRequest(h, { companyId, clientId: client.clientId, accountId: account.accountId, by: ceo.userId, status })).requestId;
     const [open, acknowledged, resolved] = [await made('open'), await made('acknowledged'), await made('resolved')];
     const before = await portalState(h, companyId);
-    await expect(requests.acknowledge(system, open)).rejects.toThrow();
-    await expect(requests.decline(system, open, { reason: 'No' })).rejects.toThrow();
-    await expect(requests.start(system, acknowledged)).rejects.toThrow();
-    await expect(requests.resolve(system, acknowledged, { note: 'Done' })).rejects.toThrow();
-    await expect(requests.close(system, resolved)).rejects.toThrow();
+    asSystem = true;
+    try {
+      for (const [id, step, body] of [
+        [open, 'acknowledge'], [open, 'decline', { reason: 'No' }], [acknowledged, 'start'],
+        [acknowledged, 'resolve', { note: 'Done' }], [resolved, 'close'],
+      ] as const) {
+        expectCode(await staff(gate, 'post', `/client-requests/${id}/${step}`, token, body), 403, 'FORBIDDEN', step);
+      }
+    } finally {
+      asSystem = false;
+    }
     expect(await portalState(h, companyId)).toEqual(before);
-    // The same call as a person is taken: the refusals are the actor's.
-    await requests.acknowledge(person, open);
-    expect(await requestRow(h, open)).toContain('acknowledged');
+    // The same call with the person's context is taken: the refusals are the actor's.
+    expect((await staff(gate, 'post', `/client-requests/${open}/acknowledge`, token)).status).toBe(200);
   });
 });
 
