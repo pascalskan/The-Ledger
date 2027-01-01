@@ -13,7 +13,7 @@ import {
   lockJobForSubmission,
   lockSiteForUse,
 } from "../../operational";
-import { JOB_LINK_TYPES, REQUEST_STEPS, type RequestStep } from "../domain/access-policy";
+import { isNamedManager, JOB_LINK_TYPES, REQUEST_STEPS, type RequestStep } from "../domain/access-policy";
 import { AUDIT_CATALOGUE, EVENT_CATALOGUE } from "../domain/catalogue";
 import { RefusedError } from "../domain/errors";
 import { escalatedAt, requestText, TEXT_MAX, type RequestStatus, type RequestType } from "../domain/request";
@@ -89,7 +89,7 @@ export function createStaffRequests(deps: RequestDependencies) {
         : (sites.find((site) => site.siteId === r.siteId)?.assignedPmId ?? null);
     const managers = distinct(requests.map(managerOf));
     const able = (await getUserContexts(uow, managers))
-      .filter((user) => user.status === "active" && user.role !== "worker")
+      .filter(isNamedManager)
       .map((user) => user.userId as string);
     const names = await getDisplayNames(uow, able);
 

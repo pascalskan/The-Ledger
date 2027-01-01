@@ -754,6 +754,28 @@ describe("staff and a request", () => {
     expect([detail.acknowledged.by, detail.routedTo]).toEqual([{ userId: w.pm.userId, name: "Pat" }, null]);
   });
 
+  it("names an invited manager as the one it is routed to, and a deactivated one not", async () => {
+    const w = await world();
+    const byJob = await submit(w.client, { jobId: w.live });
+    const bySite = await submit(w.client, { siteId: w.yard });
+    const routes = async () =>
+      (await call(w.ceo, "get", "/client-requests")).body.data.map((r: { routedTo: unknown }) => r.routedTo);
+    const invited = randomUUID();
+    await owner("INSERT INTO identity.users (company_id, user_id, display_name, status) VALUES ($1, $2, 'Ines', 'invited')", [
+      w.companyId, invited,
+    ]);
+    await owner("INSERT INTO identity.user_roles (company_id, user_id, role) VALUES ($1, $2, 'pm')", [w.companyId, invited]);
+    await owner("UPDATE operational.jobs SET assigned_pm_id = $2, updated_at = now() WHERE job_id = $1", [w.live, invited]);
+    await owner("UPDATE operational.sites SET assigned_pm_id = $2, updated_at = now() WHERE site_id = $1", [w.yard, invited]);
+    const ines = { userId: invited, name: "Ines" };
+    expect(await routes()).toEqual([ines, ines]);
+    for (const id of [byJob, bySite]) {
+      expect((await call(w.ceo, "get", `/client-requests/${id}`)).body.data.routedTo).toEqual(ines);
+    }
+    await owner("UPDATE identity.users SET status = 'deactivated', deactivated_at = now() WHERE user_id = $1", [invited]);
+    expect(await routes()).toEqual([null, null]);
+  });
+
   it("lists a page with the same number of statements however many it holds", async () => {
     const w = await world();
     const statements = async () => {
