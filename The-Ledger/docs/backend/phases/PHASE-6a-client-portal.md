@@ -119,7 +119,7 @@ An address may also be a member of staff's: the stores, tokens and counters are 
 
 | Table | Columns | Rules |
 |---|---|---|
-| `uploads` (6a.3u) | `upload_id`, `site_id`, `job_id?`, `content_type` (pdf, jpeg, png), `size_bytes` (≤10 MB), `storage_key?`, `uploaded_by`, `created_at` | As `review.files`: an incoming key, checked, copied to a stored key, once |
+| `uploads` (6a.3u) | `upload_id`, `site_id`, `job_id?`, `content_type` (pdf, jpeg, png), `size_bytes` (≤10 MB; what is kept, once completed), `declared_size_bytes` (what was asked for: the limit counts it), `storage_key?`, `uploaded_by`, `created_at` | As `review.files`: an incoming key, checked, copied to a stored key, once |
 | `document_shares` | `share_id`, `client_id`, `site_id`, `job_id?`, `kind` (`report_summary`, `report_photo`, `file`), `category` (`work_report`, `qa_summary`, `site_photo`, `risk_assessment`, `method_statement`, `certificate`, `other`), `title` (1–150, written by the sharer), `report_submission_id?`, `source_file_id?`, `upload_id?`, `correction_no?`, `work_summary?`, `storage_key?`, `content_type?`, `size_bytes?`, `status` (`active`, `revoked`), `shared_by`, `shared_at`, `revoked_by?`, `revoked_at?` | Checks tie each `kind` to its columns. FK `(site, client)` to sites and `(job, site, client)` to jobs (Operational adds that unique key). `revoked` iff `revoked_*` set |
 | `share_observations` | `share_id`, `line_no`, `type`, `description` (≤500) | The chosen QA observations, as they read when shared |
 
