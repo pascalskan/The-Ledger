@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  ForbiddenError,
   incomingFileKey,
   MAX_FILE_BYTES,
   NotFoundError,
@@ -75,11 +76,19 @@ export function createStaffUploads(deps: UploadDependencies) {
     return storedFileKey(context.companyId, objectId);
   }
 
-  /** The upload, asked for by this person, where they may still share. */
-  async function openUpload(uow: UnitOfWork, uploadId: string, actor: Sharer, locked: boolean) {
+  /**
+   * The upload, asked for by this person, where they may still share. `refused` is told of a refusal
+   * that stands: the job can take no document, or is no longer theirs.
+   */
+  async function openUpload(uow: UnitOfWork, uploadId: string, actor: Sharer, locked: boolean, refused: () => void) {
     const seen = await deps.uploads.find(uow, uploadId);
     if (seen === null || seen.uploadedBy !== actor.userId) throw new NotFoundError();
-    await sharingPlace(uow, seen, actor);
+    try {
+      await sharingPlace(uow, seen, actor);
+    } catch (error) {
+      if (error instanceof ForbiddenError || (error instanceof RefusedError && error.code === "NOT_SHAREABLE")) refused();
+      throw error;
+    }
     // Read again under the place's lock and, to name the copy, its own.
     const upload = locked ? (await deps.uploads.lock(uow, uploadId))! : (await deps.uploads.find(uow, uploadId))!;
     return upload;
@@ -100,7 +109,8 @@ export function createStaffUploads(deps: UploadDependencies) {
       await runAs(deps, context, "shareDocuments", async (uow) => {
         const place = await sharingPlace(uow, { siteId: fields.siteId, jobId: fields.jobId ?? null }, actor);
         const recent = await deps.uploads.recent(uow, actor.userId, UPLOAD_HISTORY_DAYS);
-        const wait = uploadWait(recent, fields.sizeBytes, new Date());
+        // With nothing to count, no time is needed.
+        const wait = recent.length === 0 ? null : uploadWait(recent, fields.sizeBytes, recent[0]!.now);
         if (wait !== null) throw new RefusedError("RATE_LIMITED", { retryAfterSeconds: wait });
         await deps.uploads.insert(uow, {
           uploadId,
@@ -124,7 +134,18 @@ export function createStaffUploads(deps: UploadDependencies) {
       const actor = sharer(context);
       const uploadId = idOf(id);
       const incoming = incomingFileKey(context.companyId, uploadId);
-      const declared = await runAs(deps, context, "shareDocuments", (uow) => openUpload(uow, uploadId, actor, false));
+      // As review does, a final refusal drops what was sent. A passing fault leaves it for another try.
+      let final = false;
+      const refused = () => {
+        final = true;
+      };
+      const dropIfFinal = async (error: unknown): Promise<never> => {
+        if (final) await discard(context, incoming);
+        throw error;
+      };
+      const declared = await runAs(deps, context, "shareDocuments", (uow) =>
+        openUpload(uow, uploadId, actor, false, refused),
+      ).catch(dropIfFinal);
       if (declared.storageKey !== null) {
         // The link lives on after a completion: what was put under it since is not kept.
         await discard(context, incoming);
@@ -160,7 +181,7 @@ export function createStaffUploads(deps: UploadDependencies) {
           sizeBytes = stripped.byteSize;
         }
         const done = await runAs(deps, context, "shareDocuments", async (uow) => {
-          const upload = await openUpload(uow, uploadId, actor, true);
+          const upload = await openUpload(uow, uploadId, actor, true, refused);
           // Another completion won.
           if (upload.storageKey !== null) throw new RefusedError("STEP_NOT_ALLOWED");
           await deps.uploads.complete(uow, uploadId, kept, sizeBytes);
@@ -179,7 +200,7 @@ export function createStaffUploads(deps: UploadDependencies) {
           await discard(context, incoming);
           throw new RefusedError("NOT_SHAREABLE");
         }
-        throw error;
+        return await dropIfFinal(error);
       } finally {
         if (kept !== taken) await discard(context, taken);
         if (!named) await discard(context, kept);
