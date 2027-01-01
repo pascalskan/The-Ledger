@@ -42,12 +42,15 @@ export class ValidationError extends AppError {
 export class UnauthenticatedError extends AppError {
   /** True for an invalid or expired token: the 401 then carries `error="invalid_token"` (§6.2). */
   readonly invalidToken: boolean;
+  /** Which check refused, as a fixed code, for the request's log line. Never sent to the caller. */
+  readonly reason?: string;
 
   constructor(
     safeMessage = "Authentication is required.",
-    options: { code?: "UNAUTHENTICATED" | "TOKEN_EXPIRED"; invalidToken?: boolean } = {},
+    options: { code?: "UNAUTHENTICATED" | "TOKEN_EXPIRED"; invalidToken?: boolean; reason?: string } = {},
   ) {
     super(options.code ?? "UNAUTHENTICATED", 401, safeMessage);
+    if (options.reason !== undefined) this.reason = options.reason;
     this.invalidToken = options.invalidToken ?? options.code === "TOKEN_EXPIRED";
   }
 }

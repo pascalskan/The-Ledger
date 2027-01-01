@@ -9,10 +9,12 @@ import { expireWithResponse } from "../context/expire-with-response";
 import { setRequestContext } from "../context/request-store";
 import { runWithLogContext, type LogContext } from "../context/request-context";
 import { UnauthenticatedError } from "../errors/app-error";
+import { TokenCheckError } from "../errors/platform-errors";
 import { logContextOf } from "../http/request-id";
 import type { AuthKeys } from "./keys";
 import {
   TokenExpiredError,
+  TokenInvalidError,
   verifyPlatformToken,
   verifyPortalToken,
   type PlatformTokenClaims,
@@ -33,11 +35,31 @@ import type { PortalRequestLimit } from "../http/portal-request-limit";
 // then has its user and session checked (PA2-02, Phase 0 §4.11.5), a portal token its account and
 // session (PA6a-03) between the two halves of the account's request limit (PA6a-09). No context exists
 // until every check has passed. Role checks belong to the routes.
+//
+// Every refusal here with a 401 puts which check made it, a fixed code, on the request's log line
+// (`authRefusal`); the answer does not say. Nothing of the token is logged.
 
 const BEARER = /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/;
 const MAX_HEADER_LENGTH = 4096;
 
 export { NOT_AUTHENTICATED };
+
+/** What goes on the request's log line, for an error that refuses here. */
+function refusalOf(error: unknown): string | undefined {
+  if (error instanceof UnauthenticatedError) return error.reason;
+  return error instanceof TokenCheckError ? `token_check_failed:${error.fault}` : undefined;
+}
+
+/** The refusal of a token that did not verify. Anything the verifier did not judge is a fault of ours. */
+function unverified(error: unknown): Error {
+  if (error instanceof TokenExpiredError) {
+    return new UnauthenticatedError(EXPIRED, { code: "TOKEN_EXPIRED", reason: "token_expired" });
+  }
+  if (error instanceof TokenInvalidError) {
+    return new UnauthenticatedError(NOT_AUTHENTICATED, { invalidToken: true, reason: `token_invalid:${error.reason}` });
+  }
+  return error instanceof TokenCheckError ? error : new TokenCheckError(error);
+}
 
 /** Extracts the token, or undefined if the header is missing, too long, or not exactly `Bearer <jwt>`. */
 function bearerToken(req: Request): string | undefined {
@@ -73,9 +95,16 @@ function authenticator<Claims>(
   admit: Admit<Claims> = async () => undefined,
 ): RequestHandler {
   return async (req, res, next) => {
+    const log: LogContext = logContextOf(req) ?? {};
+    const refuse = (error: unknown) => {
+      const refusal = refusalOf(error);
+      if (refusal !== undefined) log.authRefusal = refusal;
+      next(error);
+    };
     const token = bearerToken(req);
     if (token === undefined) {
-      next(new UnauthenticatedError(NOT_AUTHENTICATED));
+      const reason = req.headers.authorization === undefined ? "no_token" : "authorization_malformed";
+      refuse(new UnauthenticatedError(NOT_AUTHENTICATED, { reason }));
       return;
     }
 
@@ -83,17 +112,12 @@ function authenticator<Claims>(
     try {
       claims = await verify(token);
     } catch (error) {
-      next(
-        error instanceof TokenExpiredError
-          ? new UnauthenticatedError(EXPIRED, { code: "TOKEN_EXPIRED" })
-          : new UnauthenticatedError(NOT_AUTHENTICATED, { invalidToken: true }),
-      );
+      refuse(unverified(error));
       return;
     }
 
     // The claims have been through the Zod schema, so this cannot fail on shape; it still
     // goes through the factory, which is the only way to a genuine context.
-    const log: LogContext = logContextOf(req) ?? {};
     let built: Built;
     let companyId: CompanyId;
     try {
@@ -113,7 +137,7 @@ function authenticator<Claims>(
       const version = await checkTenant(companyId);
       sessionId = await admit(claims, companyId, version, log.requestId);
     } catch (error) {
-      next(error);
+      refuse(error);
       return;
     }
     const context = createExecutionContext({

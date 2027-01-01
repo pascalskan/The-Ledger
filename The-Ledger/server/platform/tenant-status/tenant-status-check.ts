@@ -22,7 +22,7 @@ export function createTenantStatusCheck(
     }
     if (standing === null) {
       // A validly signed token that names no company is treated as an invalid token.
-      throw new UnauthenticatedError(NOT_AUTHENTICATED, { invalidToken: true });
+      throw new UnauthenticatedError(NOT_AUTHENTICATED, { invalidToken: true, reason: "unknown_company" });
     }
     switch (standing.status) {
       case "active":

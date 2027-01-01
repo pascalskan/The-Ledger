@@ -24,7 +24,8 @@ export interface TokenSubject {
 /** Resolves when the request may proceed as the token says; rejects with the refusal. */
 export type CheckUser = (subject: TokenSubject, companyLifecycleVersion: number) => Promise<void>;
 
-const unauthenticated = () => new UnauthenticatedError(NOT_AUTHENTICATED, { invalidToken: true });
+const unauthenticated = (reason: string) =>
+  new UnauthenticatedError(NOT_AUTHENTICATED, { invalidToken: true, reason });
 
 export function createUserAuthorityCheck(registries: Pick<Registries, "runner" | "platformPorts">): CheckUser {
   async function read({ companyId, userId, sessionId, requestId }: TokenSubject): Promise<UserAuthority | null> {
@@ -51,16 +52,19 @@ export function createUserAuthorityCheck(registries: Pick<Registries, "runner" |
   return async (subject, companyLifecycleVersion) => {
     const authority = await read(subject);
     // 2: a missing or inactive user, or a session that is unknown, revoked or expired.
-    if (authority === null || authority.status !== "active") throw unauthenticated();
+    if (authority === null || authority.status !== "active") throw unauthenticated("user_missing_or_inactive");
     const { session } = authority;
-    if (!session || session.live !== true) throw unauthenticated();
+    if (!session) throw unauthenticated("session_missing");
+    if (session.live !== true) throw unauthenticated("session_not_live");
     // 3: versions that cannot be compared.
     if (!Number.isInteger(session.tenantLifecycleVersion) || !Number.isInteger(companyLifecycleVersion)) {
       throw new UserAuthorityCheckError({ cause: new Error("A lifecycle version is not an integer") });
     }
     // 4: a session older than the company's last suspension. A higher one passes: the cache may be behind.
-    if (session.tenantLifecycleVersion < companyLifecycleVersion) throw unauthenticated();
+    if (session.tenantLifecycleVersion < companyLifecycleVersion) throw unauthenticated("older_than_suspension");
     // 5: the role has changed since the token was signed: the client refreshes.
-    if (authority.role !== subject.role) throw new UnauthenticatedError(EXPIRED, { code: "TOKEN_EXPIRED" });
+    if (authority.role !== subject.role) {
+      throw new UnauthenticatedError(EXPIRED, { code: "TOKEN_EXPIRED", reason: "role_changed" });
+    }
   };
 }
