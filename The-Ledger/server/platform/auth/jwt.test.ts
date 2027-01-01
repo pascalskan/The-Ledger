@@ -1,5 +1,5 @@
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
-import { SignJWT, UnsecuredJWT } from "jose";
+import { decodeJwt, SignJWT, UnsecuredJWT } from "jose";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadApiConfig, type FullApiConfig } from "../config";
 import { importAuthKeys, type AuthKeys } from "./keys";
@@ -146,6 +146,33 @@ describe("signing", () => {
 describe("platform token verification (G0-32)", () => {
   it("accepts a well-formed token", async () => {
     await expect(verifyPlatformToken(await craft(), auth.platform)).resolves.toEqual(platformClaims);
+  });
+
+  it.each(["staff", "portal"] as const)("%s: a token signed as the second ticks is valid", async (surface) => {
+    // A clock that has moved on a second at every reading: two readings would give a lifetime of 901.
+    let now = Date.now();
+    const tick = () => (now += 1000);
+    class Ticking extends Date {
+      constructor(value?: number | string | Date) {
+        super(value ?? tick());
+      }
+      static override now = tick;
+    }
+    vi.stubGlobal("Date", Ticking);
+    let token: string;
+    try {
+      token =
+        surface === "staff"
+          ? await signPlatformToken(platformClaims, auth.platform)
+          : await signPortalToken(portalClaims, auth.portal);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const { iat, exp } = decodeJwt(token);
+    expect(exp! - iat!).toBe(900);
+    await expect(
+      surface === "staff" ? verifyPlatformToken(token, auth.platform) : verifyPortalToken(token, auth.portal),
+    ).resolves.toBeDefined();
   });
 
   it("(c) an expired token is TokenExpiredError, and only that case is distinguished", async () => {

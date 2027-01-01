@@ -147,6 +147,10 @@ export function verifyPortalToken(token: string, secret: JoseKey): Promise<Porta
   return verifyToken(token, secret, { algorithm: "HS256", audience: PORTAL_AUDIENCE }, portalClaimsSchema);
 }
 
+// One reading for `iat` and `exp`: with two, a second that ticks between them makes the lifetime
+// 901, which checkTiming refuses for the whole life of the token.
+const now = () => Math.floor(Date.now() / 1000);
+
 /**
  * Signs a platform access token. The claims are validated with the same schema the verifier
  * uses, so the platform can never sign a token it would then refuse. `iss`, `aud`, `iat` and
@@ -157,6 +161,7 @@ export async function signPlatformToken(
   keys: Pick<PlatformKeys, "privateKey">,
 ): Promise<string> {
   const valid = platformClaimsSchema.parse(claims);
+  const issuedAt = now();
   return new SignJWT({
     company_id: valid.company_id,
     role: valid.role,
@@ -167,20 +172,21 @@ export async function signPlatformToken(
     .setSubject(valid.sub)
     .setIssuer(TOKEN_ISSUER)
     .setAudience(PLATFORM_AUDIENCE)
-    .setIssuedAt()
-    .setExpirationTime(`${TOKEN_LIFETIME_SECONDS}s`)
+    .setIssuedAt(issuedAt)
+    .setExpirationTime(issuedAt + TOKEN_LIFETIME_SECONDS)
     .sign(keys.privateKey);
 }
 
 /** Signs a portal access token. First called by Phase 6a (portal login). */
 export async function signPortalToken(claims: PortalTokenClaims, secret: JoseSigningKey): Promise<string> {
   const valid = portalClaimsSchema.parse(claims);
+  const issuedAt = now();
   return new SignJWT({ company_id: valid.company_id, client_id: valid.client_id, role: valid.role, sid: valid.sid })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(valid.sub)
     .setIssuer(TOKEN_ISSUER)
     .setAudience(PORTAL_AUDIENCE)
-    .setIssuedAt()
-    .setExpirationTime(`${TOKEN_LIFETIME_SECONDS}s`)
+    .setIssuedAt(issuedAt)
+    .setExpirationTime(issuedAt + TOKEN_LIFETIME_SECONDS)
     .sign(secret);
 }
