@@ -25,8 +25,8 @@ export interface UploadRepository<Uow> {
   /** The row locked. */
   lock(uow: Uow, uploadId: string): Promise<UploadRecord | null>;
   complete(uow: Uow, uploadId: string, storageKey: string, sizeBytes: number): Promise<void>;
-  /** What this person asked to upload since, finished or not. */
-  recent(uow: Uow, uploadedBy: string, days: number): Promise<{ createdAt: Date; sizeBytes: number }[]>;
+  /** What this person asked to upload since, finished or not, at the sizes asked for, and the time now. */
+  recent(uow: Uow, uploadedBy: string, days: number): Promise<{ createdAt: Date; sizeBytes: number; now: Date }[]>;
   /** Completed ones only, newest first: of a job, or the site's own documents. */
   listCompleted(
     uow: Uow,
