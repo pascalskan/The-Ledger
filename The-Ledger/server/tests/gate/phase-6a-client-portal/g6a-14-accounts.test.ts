@@ -229,8 +229,7 @@ describe('§6.2: what staff are told of an account', () => {
   });
 });
 
-// Plan and code differ: §6 "every schema refuses unknown fields"; the account list ignores an unknown query field.
-it.fails('§6: the account list refuses a query field it does not take', async () => {
+it('§6: the account list refuses a query field it does not take', async () => {
   expect((await staff(gate, 'get', '/client-portal/accounts?companyId=x', ceo)).status).toBe(400);
 });
 
